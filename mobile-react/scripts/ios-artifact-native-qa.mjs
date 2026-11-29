@@ -178,7 +178,7 @@ export function hostedContext(env, platform = process.platform) {
   assert.equal(env.SOURCE_SHA, env.GITHUB_SHA)
   assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, env.ARTIFACT_DEVICE_TARGET), 'Explicit supported native target required')
   const target = env.ARTIFACT_DEVICE_TARGET
-  assert.ok(['layout', 'server-setup', 'devicehub-discovery', 'duo-postures'].includes(env.ARTIFACT_SUITE), 'Explicit native suite required')
+  assert.ok(['layout', 'offline-chat', 'server-setup', 'devicehub-discovery', 'duo-postures'].includes(env.ARTIFACT_SUITE), 'Explicit native suite required')
   const suite = env.ARTIFACT_SUITE
   assert.ok(suite !== 'server-setup' || ['phone', 'ipad'].includes(target), 'Authenticated suite is restricted to ordinary phone/iPad')
   assert.ok(!['devicehub-discovery', 'duo-postures'].includes(suite) || ['duo', 'duo-27-1'].includes(target), 'DeviceHub discovery requires an explicit Duo')
@@ -551,23 +551,28 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       report.status = report.realServerSetup.status === 'passed' ? 'passed_pending_visual_review' : 'failed'
       return report
     }
-    const configured = path.join(products, `${context.target}-form.xctestrun`)
-    run('python3', [configureScript, xctestrun, configured, '--pose', pose, '--source', context.source,
-      '--target', context.target, '--phase', 'form'], 30_000)
-    report.xctestrun = configured
-    report.resultBundle = path.join(directory, `${context.target}-form.xcresult`)
-    run('xcodebuild', ['test-without-building', '-xctestrun', configured,
-      '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
-      '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal',
-      '-resultBundlePath', report.resultBundle], 600_000)
-    const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.resultBundle], 30_000))
-    write('test-summary.json', summary)
-    assert.equal(summary.totalTestCount, 1, 'Exactly one native test must actually execute')
-    assert.equal(summary.passedTests, 1)
-    assert.equal(summary.failedTests, 0)
-    assert.equal(summary.skippedTests, 0, 'A skipped disposable-device guard is not acceptance')
-    report.formTestResult = 'passed'
-    await capture('after-form')
+    if (context.suite === 'layout') {
+      const configured = path.join(products, `${context.target}-form.xctestrun`)
+      run('python3', [configureScript, xctestrun, configured, '--pose', pose, '--source', context.source,
+        '--target', context.target, '--phase', 'form'], 30_000)
+      report.xctestrun = configured
+      report.resultBundle = path.join(directory, `${context.target}-form.xcresult`)
+      run('xcodebuild', ['test-without-building', '-xctestrun', configured,
+        '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
+        '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal',
+        '-resultBundlePath', report.resultBundle], 600_000)
+      const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.resultBundle], 30_000))
+      write('test-summary.json', summary)
+      assert.equal(summary.totalTestCount, 1, 'Exactly one native test must actually execute')
+      assert.equal(summary.passedTests, 1)
+      assert.equal(summary.failedTests, 0)
+      assert.equal(summary.skippedTests, 0, 'A skipped disposable-device guard is not acceptance')
+      report.formTestResult = 'passed'
+      await capture('after-form')
+    } else {
+      assert.equal(context.suite, 'offline-chat')
+      report.formTestResult = 'not_requested'
+    }
     report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
     write('offline-chat-fixture.json', report.offlineFixture)
     const chatConfiguration = path.join(products, `${context.target}-offline-chat.xctestrun`)
@@ -597,7 +602,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     if (owned && !report.privatePhaseStarted) await capture('failure')
   } finally {
     if (owned) {
-      try { report.offlineServerCleanup = !['layout', 'duo-postures'].includes(context.suite) ? { status: 'not_requested' } : cleanupOfflineFixture(owned) }
+      try { report.offlineServerCleanup = !['layout', 'offline-chat', 'duo-postures'].includes(context.suite) ? { status: 'not_requested' } : cleanupOfflineFixture(owned) }
       catch (error) {
         report.offlineServerCleanup = { status: 'failed', error: String(error.message).slice(0, 2000) }
         report.status = 'failed'

@@ -483,6 +483,7 @@ for (const scenario of ['running', 'already-stopped', 'exit-race', 'still-runnin
 for (const { failure, target, suite = 'layout' } of [
   ...[null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete'].map(failure => ({ failure, target: 'duo' })),
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
+  ...[null, 'chat-xctest'].map(failure => ({ failure, target: 'ipad', suite: 'offline-chat' })),
   ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
   ...[null, 'pose-relaunch', 'pose-discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
   ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
@@ -531,13 +532,16 @@ for (const { failure, target, suite = 'layout' } of [
         if (suite === 'layout') {
           assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
           assert.ok(evidence['test-summary.json'])
+        } else if (suite === 'offline-chat') {
+          assert.equal(nativeRuns, 0)
+          assert.equal(evidence['test-summary.json'], undefined)
         } else assert.ok(stages.includes('host:observe'))
         seeds += 1
         if (failure === 'seed') throw new Error('Existing user cache refused')
         return { label: 'synthetic-offline-layout-only', credentialsWritten: false }
       },
       cleanupOfflineFixture: () => {
-        assert.ok(['layout', 'duo-postures'].includes(suite), 'Server suite must never use the offline fixture cleanup path')
+        assert.ok(['layout', 'offline-chat', 'duo-postures'].includes(suite), 'Server suite must never use the offline fixture cleanup path')
         if (failure === 'offline-cleanup') throw new Error('Responder cleanup failed')
         return { status: seeds ? 'stopped' : 'not_started' }
       },
@@ -551,10 +555,10 @@ for (const { failure, target, suite = 'layout' } of [
           assert.equal(args[0], 'test-without-building')
           assert.ok(args.includes(`platform=iOS Simulator,id=${udid}`))
           nativeRuns += 1
-          assert.ok(args.includes(nativeRuns === 1
+          assert.ok(args.includes(nativeRuns === 1 && suite === 'layout'
             ? '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal'
             : '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing'))
-          if (failure === 'xctest' || (failure === 'chat-xctest' && nativeRuns === 2)) throw new Error('native assertion failed')
+          if (failure === 'xctest' || (failure === 'chat-xctest' && (suite === 'offline-chat' || nativeRuns === 2))) throw new Error('native assertion failed')
           return ''
         }
         assert.equal(command, 'xcrun')
@@ -629,6 +633,13 @@ for (const { failure, target, suite = 'layout' } of [
       assert.deepEqual(report.stages.map(stage => stage.stage), ['before-tests'])
       assert.doesNotMatch(JSON.stringify(evidence), /secret-fixture-token/)
       assert.equal(report.credentialScope, 'ephemeral-loopback-fixture')
+    } else if (suite === 'offline-chat') {
+      assert.equal(seeds, 1)
+      assert.equal(nativeRuns, 1)
+      assert.equal(privateRuns, 0)
+      assert.equal(report.formTestResult, 'not_requested')
+      assert.equal(report.offlineChatTestResult, failure ? undefined : 'passed')
+      assert.equal(report.offlineServerCleanup.status, 'stopped')
     } else if (!failure) {
       assert.equal(verifies, 3)
       assert.equal(seeds, 1)

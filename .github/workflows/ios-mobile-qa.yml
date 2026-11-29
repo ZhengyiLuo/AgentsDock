@@ -27,7 +27,7 @@ on:
         description: Explicit installed-app suite; authenticated fixture runs separately from layout
         required: false
         type: choice
-        options: [layout, server-setup, devicehub-discovery, duo-postures]
+        options: [layout, offline-chat, server-setup, devicehub-discovery, duo-postures]
         default: layout
   # Register this workflow only. A push must never prepare an app.
   push:
@@ -42,11 +42,11 @@ concurrency:
     ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
         inputs.source_sha == github.sha && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' &&
-        ((inputs.artifact_suite == 'layout' && contains(fromJSON('["duo","duo-27-1","phone","ipad","phone-and-ipad","all-supported"]'), inputs.artifact_device_target)) ||
+        (((inputs.artifact_suite == 'layout' || inputs.artifact_suite == 'offline-chat') && contains(fromJSON('["duo","duo-27-1","phone","ipad","phone-and-ipad","all-supported"]'), inputs.artifact_device_target)) ||
          (inputs.artifact_suite == 'server-setup' && contains(fromJSON('["phone","ipad","phone-and-ipad"]'), inputs.artifact_device_target)) ||
          ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && contains(fromJSON('["duo","duo-27-1"]'), inputs.artifact_device_target))) &&
         ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && 'agentsdock-ios-devicehub-discovery' ||
-         (inputs.artifact_suite == 'server-setup' && 'agentsdock-ios-server-setup-qa' || 'agentsdock-ios-layout-qa')) ||
+         format('agentsdock-ios-{0}-qa', inputs.artifact_suite)) ||
         'agentsdock-ios-mobile-qa' }}
   cancel-in-progress: false
 
@@ -344,7 +344,7 @@ jobs:
             *) exit 1 ;;
           esac
           case "$ARTIFACT_SUITE:$ARTIFACT_TARGET_REQUEST:$ARTIFACT_DEVICE_TARGET" in
-            layout:*) ;;
+            layout:*|offline-chat:*) ;;
             server-setup:phone:phone|server-setup:ipad:ipad|server-setup:phone-and-ipad:phone|server-setup:phone-and-ipad:ipad) ;;
             devicehub-discovery:duo:duo|devicehub-discovery:duo-27-1:duo-27-1|duo-postures:duo:duo|duo-postures:duo-27-1:duo-27-1) ;;
             *) exit 1 ;;

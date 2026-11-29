@@ -110,7 +110,7 @@ test('native evidence survives test failures and cleanup targets only its orches
 })
 
 test('authenticated setup is explicit, isolated and cannot upload its private tree', () => {
-  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, server-setup, devicehub-discovery, duo-postures\]\n        default: layout/)
+  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, offline-chat, server-setup, devicehub-discovery, duo-postures\]\n        default: layout/)
   assert.match(job, /ARTIFACT_SUITE: \$\{\{ inputs\.artifact_suite \}\}/)
   const runtimeStep = job.split('name: Prepare only the isolated real-server fixture runtime\n')[1].split('\n      - ')[0]
   assert.match(runtimeStep, /if: inputs\.artifact_suite == 'server-setup'/)
@@ -139,15 +139,15 @@ test('complete artifact requests cannot replace a source build pending in its se
     artifact_suite: 'layout', artifact_device_target: 'all-supported' }
   const group = (inputChanges = {}, githubChanges = {}) => runInNewContext(expression,
     { inputs: { ...inputs, ...inputChanges }, github: { ...github, ...githubChanges },
-      startsWith: (value, prefix) => value.startsWith(prefix), contains: (array, value) => array.includes(value), fromJSON: JSON.parse })
+      startsWith: (value, prefix) => value.startsWith(prefix), contains: (array, value) => array.includes(value), fromJSON: JSON.parse,
+      format: (pattern, value) => pattern.replace('{0}', value) })
   const source = group({ artifact_run_id: '', artifact_source_sha: '' })
   assert.equal(source, 'agentsdock-ios-mobile-qa')
   assert.equal(group(), 'agentsdock-ios-layout-qa')
+  assert.equal(group({ artifact_suite: 'offline-chat' }), 'agentsdock-ios-offline-chat-qa')
   assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-server-setup-qa')
   assert.equal(group({ artifact_suite: 'devicehub-discovery', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
   assert.equal(group({ artifact_suite: 'duo-postures', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
-  // Layout and authentication intentionally share their own queue. GitHub can
-  // replace pending runs within that queue, so the caller serializes dispatches.
   for (const changes of [{ artifact_run_id: '' }, { artifact_source_sha: '' }, { source_sha: 'c'.repeat(40) },
     { artifact_suite: 'unknown' }, { artifact_device_target: 'unknown' },
     { artifact_suite: 'server-setup', artifact_device_target: 'duo' },
