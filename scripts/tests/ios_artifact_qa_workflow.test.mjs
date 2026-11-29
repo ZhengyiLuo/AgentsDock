@@ -51,6 +51,8 @@ test('reuse validates provenance before building only an isolated UI test runner
 })
 
 test('native evidence survives test failures and cleanup targets only its orchestrator receipt', () => {
+  assert.match(job, /timeout-minutes: 40/)
+  assert.match(job, /- id: native\n        name: [^\n]+\n        timeout-minutes: 30\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs --cleanup/)
   assert.match(job, /always\(\) && steps\.native\.outcome != '' && steps\.native\.outcome != 'skipped'/)

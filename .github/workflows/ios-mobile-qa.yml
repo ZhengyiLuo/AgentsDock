@@ -390,7 +390,7 @@ jobs:
 
       - id: native
         name: Exercise the same candidate on one fresh default-pose Duo
-        timeout-minutes: 18
+        timeout-minutes: 30
         run: node mobile-react/scripts/ios-artifact-native-qa.mjs
 
       - name: Always remove only the artifact test's owned Duo

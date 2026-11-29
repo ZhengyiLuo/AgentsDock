@@ -226,7 +226,7 @@ export function cleanupOwnedDevice({ run, owned, context }) {
   return { status: 'deleted', udid: owned.udid, shutdown }
 }
 
-export function assertSeedBoundary({ owned, context, devices, launchctl }) {
+function assertSeedDevice({ owned, context, devices }) {
   validateOwnership(owned, context)
   const matches = Object.entries(devices).flatMap(([runtime, values]) => values
     .filter(device => device.udid === owned.udid).map(device => ({ ...device, runtime })))
@@ -236,8 +236,41 @@ export function assertSeedBoundary({ owned, context, devices, launchctl }) {
   assert.equal(actual.runtime, owned.runtime)
   assert.equal(actual.deviceTypeIdentifier, owned.deviceType)
   assert.equal(actual.state, 'Booted')
-  assert.ok(!launchctl.split('\n').some(line => /^\s*[1-9][0-9]*\s/.test(line) && line.includes(`UIKitApplication:${BUNDLE_ID}[`)),
-    'Stop the exact owned app before writing its cache')
+}
+
+function ownedAppPID(launchctl) {
+  const pids = launchctl.split('\n').filter(line => line.includes(`UIKitApplication:${BUNDLE_ID}[`))
+    .map(line => /^\s*([1-9][0-9]*)\s/.exec(line)?.[1]).filter(Boolean)
+  assert.ok(pids.length <= 1, 'Expected at most one running owned app process')
+  return pids.length ? Number(pids[0]) : null
+}
+
+export function assertSeedBoundary({ owned, context, devices, launchctl }) {
+  assertSeedDevice({ owned, context, devices })
+  assert.equal(ownedAppPID(launchctl), null, 'Stop the exact owned app before writing its cache')
+}
+
+export function stopOwnedAppForSeed({ owned, context, run }) {
+  validateOwnership(owned, context)
+  const devices = () => JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices
+  const processes = () => run('xcrun', ['simctl', 'spawn', owned.udid, 'launchctl', 'list'], 30_000)
+  assertSeedDevice({ owned, context, devices: devices() })
+  const previousPID = ownedAppPID(processes())
+  let status = 'already_stopped'
+  if (previousPID != null) {
+    try {
+      run('xcrun', ['simctl', 'terminate', owned.udid, BUNDLE_ID], 30_000)
+      status = 'terminated'
+    } catch (error) {
+      // XCTest can exit the AUT between the observation and terminate. Only
+      // that explicit error plus a fresh absence observation permits seeding.
+      if (!/found nothing to terminate|no such process|(?:app|application).*not running/i.test(String(error.message))
+        || ownedAppPID(processes()) != null) throw error
+      status = 'exited_during_termination'
+    }
+  }
+  assertSeedBoundary({ owned, context, devices: devices(), launchctl: processes() })
+  return { status, previousPID, appStopped: true, udid: owned.udid }
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
@@ -419,10 +452,7 @@ async function main() {
         validateOwnership(owned, context)
         assert.equal(verification.source, owned.source)
         assert.ok(verification.offlineContract, 'Source-pinned offline cache contract is required')
-        run('xcrun', ['simctl', 'terminate', owned.udid, BUNDLE_ID], 30_000)
-        assertSeedBoundary({ owned, context,
-          devices: JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices,
-          launchctl: run('xcrun', ['simctl', 'spawn', owned.udid, 'launchctl', 'list'], 30_000) })
+        write('offline-app-stop.json', stopOwnedAppForSeed({ owned, context, run }))
         const installed = realpathSync(run('xcrun', ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'app'], 30_000).trim())
         assert.ok(installed.includes(`/Devices/${owned.udid}/data/Containers/Bundle/Application/`))
         assert.equal(hash(path.join(installed, 'AgentsDock')), verification.manifest.executableSHA256)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { assertSeedBoundary, captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, ownedDeviceHubEvidence, runArtifactNativeQA, simulatorDisplays, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { assertSeedBoundary, captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, ownedDeviceHubEvidence, runArtifactNativeQA, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -271,6 +271,37 @@ test('offline seeding requires current exact ownership, a booted device, and a s
   assert.throws(() => assertSeedBoundary({ owned: { ...owned, source: 'e'.repeat(40) }, context, devices, launchctl: '' }))
   assert.throws(() => assertSeedBoundary({ owned, context, devices, launchctl: `12345 0 UIKitApplication:${BUNDLE_ID}[0x123]\n` }))
 })
+
+for (const scenario of ['running', 'already-stopped', 'exit-race', 'still-running', 'unrelated-error', 'false-success']) {
+  test(`offline seed app stop handles ${scenario} without hiding termination failures`, () => {
+    const calls = []
+    let observations = 0
+    const invoke = () => stopOwnedAppForSeed({ owned, context, run(command, args) {
+      assert.equal(command, 'xcrun')
+      calls.push(args)
+      if (args[1] === 'list') return JSON.stringify({ devices: { [runtime.identifier]: [actual] } })
+      assert.equal(args[2], owned.udid)
+      if (args[1] === 'spawn') {
+        observations += 1
+        const running = scenario !== 'already-stopped' && (observations === 1 || ['still-running', 'false-success'].includes(scenario))
+        return `999 0 UIKitApplication:unrelated.app[0]\n${running ? `123 0 UIKitApplication:${BUNDLE_ID}[0]` : `- 0 UIKitApplication:${BUNDLE_ID}[0]`}\n`
+      }
+      assert.deepEqual(args, ['simctl', 'terminate', owned.udid, BUNDLE_ID])
+      if (['exit-race', 'still-running'].includes(scenario)) throw new Error('No such process: found nothing to terminate')
+      if (scenario === 'unrelated-error') throw new Error('Connection to simulator service failed')
+      return ''
+    } })
+    if (['still-running', 'unrelated-error', 'false-success'].includes(scenario)) assert.throws(invoke)
+    else {
+      const result = invoke()
+      assert.equal(result.status, { running: 'terminated', 'already-stopped': 'already_stopped', 'exit-race': 'exited_during_termination' }[scenario])
+      assert.equal(result.appStopped, true)
+      assert.equal(result.previousPID, scenario === 'already-stopped' ? null : 123)
+      assert.ok(observations >= 2, 'A final fresh stopped observation is required')
+    }
+    assert.equal(calls.filter(args => args[1] === 'terminate').length, scenario === 'already-stopped' ? 0 : 1)
+  })
+}
 
 for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete']) {
   test(`artifact native QA preserves ownership and cleanup across ${failure ?? 'success'}`, async () => {
