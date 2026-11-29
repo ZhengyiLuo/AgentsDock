@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { stripTypeScriptTypes } from 'node:module'
@@ -105,7 +105,9 @@ test('seeding refuses populated profiles, credentials, chats and drafts rather t
 })
 
 test('real AsyncStorage file layout round-trips only in the owned stopped-app container', () => {
-  const temporary = mkdtempSync(path.join(os.tmpdir(), 'offline-chat-cache-'))
+  // macOS TMPDIR commonly starts with /var, an alias for /private/var.
+  // Canonicalize the test root while retaining the real container symlink guard.
+  const temporary = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'offline-chat-cache-')))
   try {
     const container = path.join(temporary, 'Devices', owned.udid, 'data/Containers/Data/Application', 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE')
     mkdirSync(container, { recursive: true })
