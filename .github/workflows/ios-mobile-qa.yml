@@ -81,6 +81,7 @@ jobs:
           pnpm test:side-chat
           node scripts/run-history-tests.mjs src/lib/chat-layout.test.ts
           node scripts/run-component-tests.mjs tests/adaptive-chat-workspace.test.tsx
+          node --test tests/markdown-reconciliation.test.mjs tests/markdown-content-compact.test.mjs tests/timeline-text-selection.test.mjs
           node --test tests/server-manual-connection.test.mjs tests/server-profiles.test.mjs tests/interaction-reliability.test.mjs
           node --test tests/expo-ui-touch-lifecycle.test.mjs tests/media-save-config.test.mjs tests/server-qr-scanner.test.mjs tests/backend-mark.test.mjs
 
