@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const workflow = readFileSync(new URL('../../.github/workflows/ios-mobile-qa.yml', import.meta.url), 'utf8')
+// Keep every original packaging guard scoped to the unchanged default job.
+// Artifact reuse has independent execution/provenance tests in its own file.
+const workflow = readFileSync(new URL('../../.github/workflows/ios-mobile-qa.yml', import.meta.url), 'utf8').split('\n  artifact:\n')[0]
 const shellBodies = [...workflow.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)]
   .map(match => match[1].split('\n').map(line => line.slice(10)).join('\n'))
 const guard = shellBodies[0]
@@ -16,6 +18,7 @@ test('only a canonical manually dispatched exact SHA may prepare a native QA app
   assert.match(workflow, /DEVELOPER_DIR: \/Applications\/Xcode_27\.2\.app\/Contents\/Developer/)
   assert.match(workflow, /persist-credentials: false/)
   assert.match(workflow, /cancel-in-progress: false/)
+  assert.match(workflow, /&& inputs\.artifact_run_id == '' && inputs\.artifact_source_sha == ''/)
   assert.equal((workflow.match(/test "\$RUNNER_ENVIRONMENT" = github-hosted/g) ?? []).length, 2)
   assert.equal((workflow.match(/\[\[ "\$SOURCE_SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/g) ?? []).length, 2)
   assert.equal((workflow.match(/test "\$\(git rev-parse HEAD\)" = "\$SOURCE_SHA"/g) ?? []).length, 3)

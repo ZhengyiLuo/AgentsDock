@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, launchedPID, processIsAlive, selectDuoRuntime } from './ios-duo-smoke.mjs'
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const SHA = /^[0-9a-f]{40}$/
+const SHA256 = /^[0-9a-f]{64}$/
+const REPOSITORY = 'ZhengyiLuo/AgentsDock'
+
+export function simulatorDisplays(output) {
+  const displays = new Map()
+  // Parse documented enumerate metadata, not port UUIDs or display dimensions.
+  // Integrated screens are capture targets; virtual TVOut/CarPlay/Scene entries
+  // remain diagnostic metadata and are never mistaken for a physical pose.
+  const blocks = output.matchAll(/(?:^|\n)[ \t]+\([0-9]+\) [^\n]*:\n([^]*?)(?=\n[ \t]+\([0-9]+\) [^\n]*:\n|\nPort:|$)/g)
+  for (const [, body] of blocks) {
+    const field = name => new RegExp(`^[ \\t]*${name}:[ \\t]*([^\\r\\n]+)$`, 'm').exec(body)?.[1].trim()
+    const id = field('Screen ID')
+    if (!id) continue
+    assert.match(id, /^[1-9][0-9]*$/)
+    assert.ok(Number.isSafeInteger(Number(id)))
+    const pixels = /^\{([0-9]+),[ \t]*([0-9]+)\}$/.exec(field('Pixel Size') ?? '')
+    const display = { id, name: field('Name') ?? '', deviceName: field('Device Name') ?? '', type: field('Screen Type') ?? '',
+      pixels: pixels ? { width: Number(pixels[1]), height: Number(pixels[2]) } : null,
+      orientation: field('UI Orientation') ?? 'unreported' }
+    assert.equal(displays.has(id), false, 'Display IDs must be unique')
+    displays.set(id, display)
+  }
+  assert.ok(displays.size > 0 && displays.size <= 32, 'No bounded display metadata was enumerated')
+  return [...displays.values()]
+}
+
+export function captureSimulatorDisplays({ run, udid, directory, stage }) {
+  const displays = simulatorDisplays(run('xcrun', ['simctl', 'io', udid, 'enumerate'], 30_000))
+  const targets = displays.filter(display => display.type === 'Integrated')
+  assert.ok(targets.length > 0, 'No integrated Simulator display was enumerated')
+  const screenshots = [], errors = []
+  for (const display of targets) {
+    const file = `${stage}-display-${display.id}.png`
+    try {
+      run('xcrun', ['simctl', 'io', udid, 'screenshot', `--display=${display.id}`, path.join(directory, file)], 30_000)
+      screenshots.push(file)
+    } catch (error) { errors.push({ displayId: display.id, error: String(error.message).slice(0, 2000) }) }
+  }
+  return { displays, screenshots, errors, postureInference: 'none' }
+}
+
+export function hostedContext(env, platform = process.platform) {
+  assert.equal(platform, 'darwin', 'Native QA runs only on a macOS hosted runner')
+  assert.equal(env.GITHUB_ACTIONS, 'true')
+  assert.equal(env.RUNNER_ENVIRONMENT, 'github-hosted')
+  assert.equal(env.GITHUB_REPOSITORY, REPOSITORY)
+  assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch')
+  assert.match(env.GITHUB_RUN_ID ?? '', /^[0-9]+$/)
+  assert.match(env.GITHUB_RUN_ATTEMPT ?? '', /^[0-9]+$/)
+  assert.match(env.ARTIFACT_SOURCE_SHA ?? '', SHA)
+  assert.equal(env.ARTIFACT_SOURCE_SHA.length, 40)
+  assert.match(env.SOURCE_SHA ?? '', SHA)
+  assert.equal(env.SOURCE_SHA.length, 40)
+  assert.equal(env.SOURCE_SHA, env.GITHUB_SHA)
+  return { runID: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
+    infrastructureSource: env.SOURCE_SHA,
+    source: env.ARTIFACT_SOURCE_SHA,
+    name: `AgentsDock-Duo-Artifact-QA-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` }
+}
+
+export function validateVerification(receipt, context, expectedApp, hashes) {
+  assert.equal(receipt.schemaVersion, 1)
+  assert.equal(receipt.verified, true, 'Artifact must have a successful verifier receipt')
+  assert.equal(receipt.repository, REPOSITORY)
+  assert.equal(receipt.workflow, '.github/workflows/ios-mobile-qa.yml')
+  assert.equal(receipt.source, context.source)
+  assert.equal(receipt.infrastructureSource, context.infrastructureSource)
+  assert.equal(receipt.manifest?.sourceCommit, context.source)
+  assert.equal(String(receipt.verificationRunID), context.runID, 'Verification must belong to this workflow run')
+  assert.equal(String(receipt.verificationRunAttempt), context.runAttempt, 'Verification must belong to this workflow attempt')
+  assert.equal(receipt.app, expectedApp)
+  assert.match(receipt.manifest?.executableSHA256 ?? '', SHA256)
+  assert.match(receipt.manifest?.javascriptSHA256 ?? '', SHA256)
+  assert.equal(hashes.executableSHA256, receipt.manifest.executableSHA256, 'Verified app executable changed')
+  assert.equal(hashes.javascriptSHA256, receipt.manifest.javascriptSHA256, 'Verified JavaScript changed')
+  return receipt
+}
+
+export function validateInstalledMetadata(info, manifest, architecture, executableBuild) {
+  assert.equal(info.CFBundleExecutable, 'AgentsDock')
+  assert.equal(manifest.bundleId, BUNDLE_ID)
+  assert.equal(info.CFBundleIdentifier, manifest.bundleId)
+  assert.equal(typeof manifest.version, 'string')
+  assert.equal(typeof manifest.build, 'string')
+  assert.equal(info.CFBundleShortVersionString, manifest.version)
+  assert.equal(info.CFBundleVersion, manifest.build)
+  assert.equal(manifest.platform, 'iPhoneSimulator')
+  assert.deepEqual(info.CFBundleSupportedPlatforms, ['iPhoneSimulator'])
+  assert.deepEqual(info.UIDeviceFamily, [1, 2])
+  assert.equal(info.UIRequiresFullScreen, false)
+  assert.equal(info.MinimumOSVersion, '16.4')
+  assert.equal(manifest.sdk, 'iphonesimulator27.2')
+  assert.equal(info.DTSDKName, manifest.sdk)
+  assert.equal(info.DTXcodeBuild, manifest.xcode)
+  assert.match(info.DTXcode ?? '', /^[0-9]{4}$/)
+  assert.ok(Number(info.DTXcode) >= 2720)
+  assert.equal(manifest.architecture, 'arm64')
+  assert.equal(architecture, manifest.architecture)
+  const records = field => [...executableBuild.matchAll(new RegExp(`^\\s*${field} (\\S+)\\s*$`, 'gm'))].map(match => match[1])
+  assert.deepEqual(records('platform'), ['IOSSIMULATOR'])
+  assert.deepEqual(records('sdk'), ['27.2'])
+  assert.deepEqual(records('minos'), ['16.4'])
+}
+
+export function validateOwnership(owned, context) {
+  assert.equal(owned.schemaVersion, 1)
+  assert.match(owned.udid ?? '', UUID)
+  for (const key of ['runID', 'runAttempt', 'source', 'infrastructureSource', 'name']) assert.equal(owned[key], context[key], `Owned device ${key} mismatch`)
+  assert.equal(owned.deviceType, DUO_DEVICE_TYPE)
+  assert.match(owned.runtime ?? '', /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-27-2(?:-[A-Za-z0-9-]+)?$/)
+}
+
+export function cleanupOwnedDevice({ run, owned, context }) {
+  validateOwnership(owned, context)
+  const inventory = JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices
+  const matches = Object.entries(inventory).flatMap(([runtime, devices]) => devices
+    .filter(device => device.udid === owned.udid).map(device => ({ ...device, runtime })))
+  assert.ok(matches.length <= 1, 'Owned UUID must be unique')
+  if (!matches.length) return { status: 'already_absent', udid: owned.udid }
+  const actual = matches[0]
+  assert.equal(actual.name, owned.name, 'Refusing to clean a renamed/unowned simulator')
+  assert.equal(actual.runtime, owned.runtime)
+  assert.equal(actual.deviceTypeIdentifier, owned.deviceType)
+  let shutdown = 'already_shutdown'
+  if (actual.state !== 'Shutdown') {
+    run('xcrun', ['simctl', 'shutdown', owned.udid], 60_000)
+    shutdown = 'passed'
+  }
+  run('xcrun', ['simctl', 'delete', owned.udid], 60_000)
+  return { status: 'deleted', udid: owned.udid, shutdown }
+}
+
+export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
+  captureAX, app, directory, products, xctestrun, configureScript, context }) {
+  const report = { schemaVersion: 1, status: 'failed', ...context, pose: 'default-unverified',
+    nativeAcceptance: 'pending', foldAcceptance: 'pending', visualReview: 'pending',
+    providerTurns: 0, savedCredentials: false, productRebuilt: false, screenshots: [], stages: [] }
+  let owned
+  const simctl = (args, timeout = 60_000) => run('xcrun', ['simctl', ...args], timeout)
+  const capture = async stage => {
+    const facts = { stage }
+    try {
+      facts.displayCapture = captureSimulatorDisplays({ run, udid: owned.udid, directory, stage })
+      report.screenshots.push(...facts.displayCapture.screenshots)
+    } catch (error) { facts.screenshotError = String(error.message).slice(0, 2000) }
+    try { facts.deviceHubAX = await captureAX(stage, owned) }
+    catch (error) { facts.deviceHubAX = { status: 'unavailable', error: String(error.message).slice(0, 2000) } }
+    report.stages.push(facts)
+  }
+  try {
+    const verification = verifyArtifact()
+    report.artifactRunId = verification.runId
+    report.artifactId = verification.artifactId
+    checkHeadroom()
+    const runtimes = JSON.parse(simctl(['list', 'runtimes', '--json'])).runtimes
+    const types = JSON.parse(simctl(['list', 'devicetypes', '--json'])).devicetypes
+    const runtime = selectDuoRuntime(runtimes, types)
+    const udid = simctl(['create', context.name, DUO_DEVICE_TYPE, runtime]).trim()
+    assert.match(udid, UUID, 'Create must return exactly one owned UUID')
+    owned = { schemaVersion: 1, ...context, udid, runtime, deviceType: DUO_DEVICE_TYPE }
+    // Persist ownership before boot, including run/attempt/source identity, so
+    // the always() cleanup step remains safe after interruption.
+    write('owned-device.json', owned)
+    report.device = owned
+    checkHeadroom()
+    simctl(['boot', udid])
+    const boot = simctl(['bootstatus', udid, '-b'], 300_000)
+    assert.doesNotMatch(boot, /migration failed/i, 'bootstatus can exit zero even after a migration failure')
+    const installVerification = verifyArtifact() // Rehash and recheck plist/Mach-O immediately before installation.
+    report.installBoundaryVerification = {
+      executableSHA256: installVerification.manifest.executableSHA256,
+      javascriptSHA256: installVerification.manifest.javascriptSHA256,
+      sdk: installVerification.manifest.sdk, source: installVerification.source,
+    }
+    simctl(['install', udid, app], 120_000)
+    report.initialAppPID = launchedPID(simctl(['launch', '--terminate-running-process', udid, BUNDLE_ID]))
+    await wait(5_000)
+    assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
+    await capture('before-tests')
+    const configured = path.join(products, 'duo-default-unverified.xctestrun')
+    run('python3', [configureScript, xctestrun, configured, '--pose', 'default-unverified', '--source', context.source], 30_000)
+    report.xctestrun = configured
+    report.resultBundle = path.join(directory, 'default-unverified.xcresult')
+    run('xcodebuild', ['test-without-building', '-xctestrun', configured,
+      '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
+      '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests',
+      '-resultBundlePath', report.resultBundle], 600_000)
+    const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.resultBundle], 30_000))
+    write('test-summary.json', summary)
+    assert.equal(summary.totalTestCount, 1, 'Exactly one native test must actually execute')
+    assert.equal(summary.passedTests, 1)
+    assert.equal(summary.failedTests, 0)
+    assert.equal(summary.skippedTests, 0, 'A skipped disposable-device guard is not acceptance')
+    report.uiTestResult = 'passed'
+    await capture('after-tests')
+    report.status = 'passed_pending_visual_and_fold_review'
+  } catch (error) {
+    report.error = String(error?.message ?? error).slice(0, 4000)
+    if (owned) await capture('failure')
+  } finally {
+    if (owned) {
+      try { report.cleanup = cleanupOwnedDevice({ run, owned, context }) }
+      catch (error) {
+        report.cleanup = { status: 'failed', error: String(error.message).slice(0, 2000) }
+        report.status = 'failed'
+      }
+    }
+    write('receipt.json', report)
+  }
+  return report
+}
+
+export function commandOutput(result, command, args) {
+  if (result.error) throw new Error(`${command} ${JSON.stringify(args)}: ${result.error.message}`, { cause: result.error })
+  if (result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.signal ?? 'unknown'}): ${String(result.stderr ?? '').slice(0, 2000)}`)
+  // bootstatus can report migration failure on stderr even with exit zero.
+  // Other commands return clean stdout for their JSON/plist consumers.
+  return command === 'xcrun' && args[0] === 'simctl' && args[1] === 'bootstatus'
+    ? `${result.stdout ?? ''}\n${result.stderr ?? ''}` : result.stdout ?? ''
+}
+
+async function main() {
+  const context = hostedContext(process.env)
+  assert.ok(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--cleanup'))
+  const temp = realpathSync(process.env.RUNNER_TEMP)
+  const directory = path.join(temp, 'agentsdock-ios-artifact-native-qa')
+  let callIndex = 0
+  const logPrefix = process.argv[2] === '--cleanup' ? 'cleanup-command' : 'command'
+  const run = (command, args, timeout = 60_000) => {
+    const sequence = `${logPrefix}-${String(++callIndex).padStart(3, '0')}`
+    if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}-started.json`), JSON.stringify({
+      command, args, timeout, killSignal: 'SIGKILL', startedAt: new Date().toISOString(),
+    }))
+    const result = spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    const failed = result.error || result.status !== 0
+    let loggedOutput = result.stdout ?? ''
+    if (command === 'xcrun' && args[0] === 'simctl' && args[1] === 'io' && args[3] === 'enumerate') {
+      // enumerate also contains unrelated host audio/rendering inventory.
+      try { loggedOutput = JSON.stringify({ displays: simulatorDisplays(loggedOutput) }) }
+      catch { loggedOutput = 'No recognized display metadata; raw host inventory omitted.' }
+    }
+    if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}${failed ? '-failed' : ''}.log`),
+      `${command} ${JSON.stringify(args)}\n${loggedOutput}\n${result.stderr ?? ''}`)
+    return commandOutput(result, command, args)
+  }
+  const write = (name, value) => writeFileSync(path.join(directory, name), `${JSON.stringify(value, null, 2)}\n`)
+  if (process.argv[2] === '--cleanup') {
+    let owned
+    try { owned = JSON.parse(readFileSync(path.join(directory, 'owned-device.json'), 'utf8')) }
+    catch (error) { if (error.code === 'ENOENT') return; throw error }
+    write('cleanup-receipt.json', cleanupOwnedDevice({ run, owned, context }))
+    return
+  }
+  mkdirSync(directory) // Refuse to replace evidence or start a second owned device.
+  const scriptDirectory = path.dirname(fileURLToPath(import.meta.url))
+  const appPath = path.join(temp, 'agentsdock-ios-qa-verified/unpacked/AgentsDock.app')
+  const products = path.join(temp, 'agentsdock-ios-ui-runner/DerivedData/Build/Products')
+  const configureScript = path.resolve(scriptDirectory, '../tests/installed-app-qa/configure_run.py')
+  try {
+    const app = realpathSync(appPath)
+    assert.equal(app, appPath, 'Verified app must be the exact unpacked artifact, not a symlink')
+    const xctestruns = readdirSync(products).filter(name => name.endsWith('.xctestrun'))
+    assert.equal(xctestruns.length, 1, 'Exactly one separately built runner xctestrun is required')
+    const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+    const verifyArtifact = () => {
+      const verification = JSON.parse(readFileSync(path.join(temp, 'agentsdock-ios-qa-verified/verification-receipt.json'), 'utf8'))
+      const info = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')]))
+      const binary = path.join(app, 'AgentsDock')
+      const architecture = run('/usr/bin/lipo', ['-archs', binary], 30_000).trim()
+      const executableBuild = run('xcrun', ['vtool', '-show-build', binary], 30_000)
+      validateInstalledMetadata(info, verification.manifest, architecture, executableBuild)
+      return validateVerification(verification, context, app, {
+        executableSHA256: hash(binary), javascriptSHA256: hash(path.join(app, 'main.jsbundle')),
+      })
+    }
+    const report = await runArtifactNativeQA({ run, write, app, directory, products, context, configureScript,
+      xctestrun: path.join(products, xctestruns[0]), verifyArtifact,
+      wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      checkHeadroom: () => {
+        const disk = statfsSync(temp)
+        const availableBytes = disk.bavail * disk.bsize
+        write('headroom.json', { availableBytes, requiredBytes: DUO_MINIMUM_FREE_BYTES })
+        assert.ok(availableBytes >= DUO_MINIMUM_FREE_BYTES, 'At least12GiB free is required; never clean unrelated data')
+      },
+      captureAX: async (stage, owned) => {
+        assert.ok(process.env.DEVELOPER_DIR, 'Explicit Xcode developer directory required')
+        const deviceHub = path.resolve(process.env.DEVELOPER_DIR, '../Applications/DeviceHub.app')
+        run('/usr/bin/open', ['-g', '-a', deviceHub], 15_000)
+        await new Promise(resolve => setTimeout(resolve, 2_000))
+        const snapshot = JSON.parse(run('/usr/bin/osascript', ['-l', 'JavaScript',
+          path.join(scriptDirectory, 'ios-devicehub-ax.js'), owned.name, '--hosted-full-window-trees'], 30_000))
+        write(`${stage}-devicehub-ax.json`, snapshot)
+        return { status: snapshot.status, path: `${stage}-devicehub-ax.json` }
+      },
+    })
+    console.log(JSON.stringify({ status: report.status, evidence: directory,
+      nativeAcceptance: report.nativeAcceptance, foldAcceptance: report.foldAcceptance }))
+    if (report.status === 'failed') process.exitCode = 1
+  } catch (error) {
+    write('preflight-error.json', { status: 'failed', ...context, error: String(error.message).slice(0, 4000) })
+    throw error
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1 })
+}

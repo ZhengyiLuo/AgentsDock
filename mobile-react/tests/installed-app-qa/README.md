@@ -1,0 +1,79 @@
+# Installed-app native QA
+
+This standalone XCUITest bundle launches an already-installed
+`com.zhengyiluo.ZenithDock`. It has no application build target or dependency,
+does not rebuild the candidate, and uses only public XCTest APIs.
+
+Use only a fresh disposable simulator with the reviewed artifact installed and
+independently verified. The runner types dummy unsaved server fields, exercises
+native Next focus transitions, captures control/keyboard geometry and screenshots,
+requests the four orientations, and checks Back/Close discard behavior. It never
+tests a server connection, saves credentials, or sends a message. A hittable letter
+key inside the keyboard must exist before keyboard clearance can pass.
+
+The device orientation getter and viewport aspect do not prove the app accepted a
+180-degree rotation. Direction remains unverified until separate screenshots or
+system evidence confirm it. The harness does not move the hinge; the first hosted
+run uses `default-unverified`. Closed, book, tabletop and open pose acceptance stays
+pending until the actual Device Hub controls and resulting app have been inspected.
+
+## Reuse a verified app in hosted QA
+
+The registered `ios-mobile-qa.yml` workflow has an optional artifact mode. Supply
+`source_sha` as the exact reviewed infrastructure commit selected for the workflow,
+plus both `artifact_run_id` and `artifact_source_sha` for the existing unsigned
+app. Leaving both artifact inputs empty keeps the original product packaging job.
+Providing only one fails closed. Artifact mode requires a GitHub-hosted ARM64 Mac
+with Xcode 27.2 and an installed iOS 27.2 runtime that explicitly supports Duo.
+Before any simulator boot, the job verifies Xcode first-launch readiness and, if
+needed, runs the standard component setup on that disposable hosted Mac. It then
+checks readiness again and retains the setup logs. No local setup is performed.
+
+The verifier checks canonical repository/workflow/run provenance, successful
+packaging steps, artifact name/digest/size, safe archive paths, the source-pinned
+app configuration, native platform/SDK and executable/JavaScript hashes, followed
+by the framework ABI check. It does not require a later smoke test to have passed.
+The UI runner rechecks the verified app immediately before installation. GitHub
+authentication is confined to the download step with read-only Actions access.
+
+The job builds only this test runner and creates one new disposable simulator.
+Its result bundle, screenshots, bounded Device Hub observations and verification
+receipt are retained even when UI tests fail. A separate always-cleanup step
+validates the ownership receipt before deleting that exact simulator. The test
+requires actual software letter keys; a missing keyboard or accessibility access
+is a recorded test limitation rather than evidence of fold support.
+
+Full-display captures enumerate the owned simulator's actual integrated screen
+IDs and pass each ID explicitly to `simctl screenshot`. Both displays are
+attempted, including when one is powered off; failures are recorded per display.
+Screen dimensions never establish a fold posture. Command-start receipts and
+bounded hard timeouts retain the failing operation before cleanup begins.
+
+## Build only the runner
+
+Use the runner's existing CocoaPods Ruby/xcodeproj installation; do not install
+dependencies. Copy these source files to an isolated runner-temp directory, then
+run `ruby create_project.rb` there. Build with:
+
+```sh
+xcodebuild build-for-testing \
+  -project DuoInstalledAppQA.xcodeproj -scheme DuoInstalledAppTests \
+  -configuration Debug -sdk iphonesimulator \
+  -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath "$RUNNER_TEMP/agentsdock-ios-ui-runner/DerivedData" \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES IPHONEOS_DEPLOYMENT_TARGET=16.4 \
+  CLANG_MODULE_CACHE_PATH="$RUNNER_TEMP/agentsdock-ios-ui-runner/ModuleCache.noindex" \
+  SWIFT_MODULECACHE_PATH="$RUNNER_TEMP/agentsdock-ios-ui-runner/ModuleCache.noindex" \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+```
+
+`configure_run.py` writes a pose-labeled copy of the generated `.xctestrun` beside
+the original so `__TESTROOT__` continues to resolve. The hosted orchestrator invokes
+`test-without-building` with one exact newly owned UUID and disabled parallelism,
+retains evidence, and removes only its recorded simulator. The separate
+`--cleanup` entry point checks the current run/attempt and actual device identity
+before acting. It never uses a generic `booted` selector or deletes other devices.
+
+The input artifact verification, standalone runner build, native test outcome and
+remaining fold/visual acceptance are distinct evidence. A green workflow does not
+establish fold posture acceptance or authorize a release.

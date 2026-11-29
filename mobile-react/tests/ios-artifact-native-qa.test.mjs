@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, runArtifactNativeQA, simulatorDisplays, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
+
+const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
+  GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '123456', GITHUB_RUN_ATTEMPT: '2', ARTIFACT_SOURCE_SHA: 'a'.repeat(40),
+  SOURCE_SHA: 'd'.repeat(40), GITHUB_SHA: 'd'.repeat(40) }
+const context = hostedContext(env, 'darwin')
+const udid = '12345678-1234-1234-1234-123456789ABC'
+const runtime = { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4', version: '27.2', isAvailable: true,
+  supportedDeviceTypes: [{ identifier: DUO_DEVICE_TYPE }] }
+const app = '/runner/verified/unpacked/AgentsDock.app'
+const hashes = { executableSHA256: 'b'.repeat(64), javascriptSHA256: 'c'.repeat(64) }
+const verification = { schemaVersion: 1, verified: true, source: context.source,
+  infrastructureSource: context.infrastructureSource,
+  verificationRunID: context.runID, verificationRunAttempt: context.runAttempt, app,
+  repository: 'ZhengyiLuo/AgentsDock', workflow: '.github/workflows/ios-mobile-qa.yml',
+  runId: '111111', artifactId: '222222', manifest: { sourceCommit: context.source, ...hashes } }
+const owned = { schemaVersion: 1, ...context, udid, runtime: runtime.identifier, deviceType: DUO_DEVICE_TYPE }
+const actual = { udid, name: context.name, deviceTypeIdentifier: DUO_DEVICE_TYPE, state: 'Booted' }
+// Minimal public display metadata from the SDK27.2 enumerate format. Host port,
+// renderer, audio inventory and UUIDs are intentionally excluded.
+const displayEnumeration = `Port:
+    Class: DisplayAdapter
+    Connected Screens:
+    (1) LCD:
+        Screen ID: 1
+        Name: LCD
+        Device Name: primary
+        Screen Type: Integrated
+        Pixel Size: {1398, 2034}
+        UI Orientation: Portrait
+    (2) TVOut:
+        Screen ID: 2
+        Name: TVOut
+        Device Name: external-0
+        Screen Type: TVOut
+        Pixel Size: {720, 480}
+        UI Orientation: Ambiguous
+    (3) LCD-1:
+        Screen ID: 3
+        Name: LCD-1
+        Device Name: primary-1
+        Screen Type: Integrated
+        Pixel Size: {2007, 2853}
+        UI Orientation: Portrait
+Port:
+    Class: Audio
+`
+
+test('Duo captures each enumerated integrated display explicitly without guessing IDs or posture', () => {
+  const enumeration = displayEnumeration.replace('Screen ID: 1', 'Screen ID: 11').replace('Screen ID: 3', 'Screen ID: 29')
+  const displays = simulatorDisplays(enumeration)
+  assert.deepEqual(displays.map(display => display.id), ['11', '2', '29'])
+  const calls = []
+  const capture = captureSimulatorDisplays({ udid, directory: '/evidence', stage: 'pose', run(command, args) {
+    calls.push([command, ...args])
+    if (args.at(-1) === 'enumerate') return enumeration
+    if (args.includes('--display=11')) throw new Error('display is not powered')
+    return ''
+  } })
+  assert.deepEqual(calls, [
+    ['xcrun', 'simctl', 'io', udid, 'enumerate'],
+    ['xcrun', 'simctl', 'io', udid, 'screenshot', '--display=11', '/evidence/pose-display-11.png'],
+    ['xcrun', 'simctl', 'io', udid, 'screenshot', '--display=29', '/evidence/pose-display-29.png'],
+  ])
+  assert.deepEqual(capture.screenshots, ['pose-display-29.png'])
+  assert.equal(capture.errors[0].displayId, '11')
+  assert.equal(capture.postureInference, 'none')
+  assert.throws(() => simulatorDisplays('Port:\n Class: Audio\n'))
+  assert.throws(() => simulatorDisplays(displayEnumeration.replace('Screen ID: 3', 'Screen ID: 1')))
+})
+
+test('hosted gate rejects local/self-hosted/other repository and non-dispatch execution', () => {
+  for (const [key, value] of [['GITHUB_ACTIONS', 'false'], ['RUNNER_ENVIRONMENT', 'self-hosted'],
+    ['GITHUB_REPOSITORY', 'someone/AgentsDock'], ['GITHUB_EVENT_NAME', 'push'], ['GITHUB_RUN_ID', ''],
+    ['GITHUB_RUN_ATTEMPT', ''], ['ARTIFACT_SOURCE_SHA', 'main'], ['SOURCE_SHA', 'a'.repeat(40)], ['GITHUB_SHA', ''],
+    ['SOURCE_SHA', `${'d'.repeat(40)}\n`]]) {
+    assert.throws(() => hostedContext({ ...env, [key]: value }, 'darwin'))
+  }
+  assert.throws(() => hostedContext(env, 'linux'))
+})
+
+test('artifact receipt must bind exact source, current verification run and current app bytes', () => {
+  assert.equal(validateVerification(verification, context, app, hashes), verification)
+  for (const patch of [{ verified: false }, { source: 'd'.repeat(40) }, { verificationRunID: 'other' },
+    { verificationRunAttempt: '1' }, { infrastructureSource: context.source }, { app: '/another/AgentsDock.app' }, { repository: 'other/repo' },
+    { workflow: 'other.yml' }, { manifest: { ...verification.manifest, sourceCommit: 'd'.repeat(40) } }]) {
+    assert.throws(() => validateVerification({ ...verification, ...patch }, context, app, hashes))
+  }
+  assert.throws(() => validateVerification(verification, context, app, { ...hashes, executableSHA256: 'd'.repeat(64) }))
+  assert.throws(() => validateVerification(verification, context, app, { ...hashes, javascriptSHA256: 'd'.repeat(64) }))
+})
+
+test('install-boundary plist/platform/SDK/version/Mach-O changes are rejected despite matching artifact hashes', () => {
+  const manifest = { ...verification.manifest, bundleId: BUNDLE_ID, version: '0.1.4', build: '199',
+    platform: 'iPhoneSimulator', architecture: 'arm64', sdk: 'iphonesimulator27.2', xcode: '27B52' }
+  const info = { CFBundleExecutable: 'AgentsDock', CFBundleIdentifier: BUNDLE_ID, CFBundleVersion: '199',
+    CFBundleShortVersionString: '0.1.4', CFBundleSupportedPlatforms: ['iPhoneSimulator'], UIDeviceFamily: [1, 2],
+    UIRequiresFullScreen: false, MinimumOSVersion: '16.4', DTSDKName: 'iphonesimulator27.2', DTXcodeBuild: '27B52', DTXcode: '2720' }
+  const build = '    platform IOSSIMULATOR\n       minos 16.4\n         sdk 27.2\n'
+  validateInstalledMetadata(info, manifest, 'arm64', build)
+  for (const patch of [{ CFBundleExecutable: 'Other' }, { CFBundleIdentifier: 'other.app' },
+    { CFBundleVersion: '198' }, { CFBundleShortVersionString: '0.1.3' }, { CFBundleSupportedPlatforms: ['iPhoneOS'] },
+    { UIDeviceFamily: [1] }, { UIRequiresFullScreen: true }, { MinimumOSVersion: '18.0' },
+    { DTSDKName: 'iphonesimulator26.5' }, { DTXcodeBuild: '17F113' }, { DTXcode: '2700' }]) {
+    assert.throws(() => validateInstalledMetadata({ ...info, ...patch }, manifest, 'arm64', build))
+  }
+  assert.throws(() => validateInstalledMetadata(info, manifest, 'x86_64', build))
+  for (const changed of [build.replace('IOSSIMULATOR', 'IOS'), build.replace('27.2', '26.5'), build.replace('16.4', '18.0')]) {
+    assert.throws(() => validateInstalledMetadata(info, manifest, 'arm64', changed))
+  }
+})
+
+test('27.2 runtime is insufficient unless it explicitly supports the Duo device type', () => {
+  const types = [{ identifier: DUO_DEVICE_TYPE }]
+  assert.throws(() => selectDuoRuntime([{ ...runtime, supportedDeviceTypes: undefined }], types))
+  assert.throws(() => selectDuoRuntime([{ ...runtime, supportedDeviceTypes: [] }], types))
+  assert.throws(() => selectDuoRuntime([{ ...runtime, supportedDeviceTypes: [{ identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro' }] }], types))
+  assert.equal(selectDuoRuntime([runtime], types), runtime.identifier)
+})
+
+test('cleanup rejects stale run, renamed device, wrong runtime or wrong type without mutations', () => {
+  for (const patch of [{ runID: 'other' }, { runAttempt: '1' }, { source: 'b'.repeat(40) }, { infrastructureSource: context.source }, { name: 'other' }, { udid: 'all' }]) {
+    const calls = []
+    assert.throws(() => cleanupOwnedDevice({ owned: { ...owned, ...patch }, context, run: (...args) => { calls.push(args) } }))
+    assert.equal(calls.length, 0)
+  }
+  for (const variant of [{ name: 'renamed' }, { deviceTypeIdentifier: 'other' }, { runtime: 'wrong-runtime' }]) {
+    const calls = []
+    assert.throws(() => cleanupOwnedDevice({ owned, context, run: (command, args) => {
+      calls.push(args)
+      return JSON.stringify({ devices: { [variant.runtime ?? runtime.identifier]: [{ ...actual, ...variant }] } })
+    } }))
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0], ['simctl', 'list', 'devices', '--json'])
+  }
+})
+
+test('cleanup is idempotent after exact owned UUID was removed', () => {
+  assert.equal(cleanupOwnedDevice({ owned, context, run: () => JSON.stringify({ devices: {} }) }).status, 'already_absent')
+})
+
+test('successful bootstatus stderr participates in migration rejection without corrupting JSON command stdout', () => {
+  const result = { status: 0, stdout: 'Finished booting', stderr: 'Data Migration Failed' }
+  assert.match(commandOutput(result, 'xcrun', ['simctl', 'bootstatus', udid, '-b']), /migration failed/i)
+  assert.equal(commandOutput({ ...result, stdout: '{"devices":{}}' }, 'xcrun', ['simctl', 'list', 'devices', '--json']), '{"devices":{}}')
+  assert.throws(() => commandOutput({ ...result, status: 1 }, 'xcrun', ['simctl', 'bootstatus', udid, '-b']))
+  assert.throws(() => commandOutput({ ...result, error: new Error('timeout') }, 'xcrun', ['simctl', 'bootstatus', udid, '-b']), /simctl.*bootstatus.*timeout/)
+  const module = readFileSync(new URL('../scripts/ios-artifact-native-qa.mjs', import.meta.url), 'utf8')
+  assert.match(module, /spawnSync\(command, args, \{ encoding: 'utf8', timeout, killSignal: 'SIGKILL'/)
+  assert.ok(module.indexOf('`${sequence}-started.json`') < module.indexOf('const result = spawnSync'), 'Record the exact operation before a command can hang')
+})
+
+for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'shutdown', 'delete']) {
+  test(`artifact native QA preserves ownership and cleanup across ${failure ?? 'success'}`, async () => {
+    const calls = [], evidence = {}, stages = []
+    let verifies = 0
+    let headroomChecks = 0
+    const report = await runArtifactNativeQA({
+      app, directory: '/runner/evidence', products: '/runner/products', xctestrun: '/runner/products/original.xctestrun',
+      configureScript: '/repo/tests/installed-app-qa/configure_run.py', context,
+      write(name, data) { evidence[name] = structuredClone(data); stages.push(`write:${name}`) },
+      wait: async () => {},
+      verifyArtifact() {
+        verifies += 1
+        if (failure === 'verification' || (failure === 'rehash' && verifies === 2)) throw new Error('hash or run identity mismatch')
+        return verification
+      },
+      checkHeadroom() {
+        headroomChecks += 1
+        if (failure === 'headroom' || (failure === 'headroom-after-create' && headroomChecks === 2)) throw new Error('low disk')
+      },
+      captureAX: async stage => ({ status: 'permission_denied', stage }),
+      run(command, args) {
+        calls.push([command, ...args]); stages.push(args[0] === 'simctl' ? args[1] : command)
+        if (command === 'python3') {
+          assert.ok(args.includes('default-unverified')); assert.ok(args.includes(context.source)); return ''
+        }
+        if (command === 'xcodebuild') {
+          assert.equal(args[0], 'test-without-building')
+          assert.ok(args.includes(`platform=iOS Simulator,id=${udid}`))
+          assert.ok(args.includes('-only-testing:DuoInstalledAppTests'))
+          if (failure === 'xctest') throw new Error('native assertion failed')
+          return ''
+        }
+        assert.equal(command, 'xcrun')
+        if (args[0] === 'xcresulttool') return JSON.stringify({ totalTestCount: 1, passedTests: failure === 'skipped-test' ? 0 : 1,
+          failedTests: 0, skippedTests: failure === 'skipped-test' ? 1 : 0 })
+        const operation = args[1]
+        if (operation === failure) throw new Error(`${failure} failed`)
+        if (operation === 'list') {
+          if (args[2] === 'runtimes') return JSON.stringify({ runtimes: [runtime] })
+          if (args[2] === 'devicetypes') return JSON.stringify({ devicetypes: [{ identifier: DUO_DEVICE_TYPE }] })
+          return JSON.stringify({ devices: { [runtime.identifier]: [actual, { ...actual, name: 'unrelated', udid: 'FFFFFFFF-1234-1234-1234-123456789ABC' }] } })
+        }
+        if (operation === 'create') return `${udid}\n`
+        if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
+        if (operation === 'bootstatus') return failure === 'migration' ? 'Data Migration Failed' : 'Finished booting'
+        if (operation === 'launch') return `${BUNDLE_ID}: 42\n`
+        if (operation === 'spawn') return failure === 'dead-app' ? 'PID Status Label\n' : `42 0 UIKitApplication:${BUNDLE_ID}[123]\n`
+        return ''
+      },
+    })
+    assert.equal(report.status, failure ? 'failed' : 'passed_pending_visual_and_fold_review')
+    assert.equal(report.nativeAcceptance, 'pending')
+    assert.equal(report.foldAcceptance, 'pending')
+    assert.equal(report.pose, 'default-unverified')
+    assert.ok(evidence['receipt.json'])
+    const created = !['verification', 'headroom', 'create'].includes(failure)
+    if (created) {
+      assert.equal(evidence['owned-device.json'].udid, udid)
+      if (stages.includes('boot')) assert.ok(stages.indexOf('write:owned-device.json') < stages.indexOf('boot'))
+      if (failure === 'shutdown') assert.deepEqual(calls.at(-1), ['xcrun', 'simctl', 'shutdown', udid])
+      else assert.deepEqual(calls.slice(-2), [['xcrun', 'simctl', 'shutdown', udid], ['xcrun', 'simctl', 'delete', udid]])
+    } else assert.ok(!calls.some(call => ['shutdown', 'delete'].includes(call[2])))
+    if (failure === 'rehash' || failure === 'migration') assert.ok(!calls.some(call => call[2] === 'install'))
+    if (failure === 'headroom-after-create') assert.ok(!calls.some(call => call[2] === 'boot'))
+    if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
+    if (!failure) {
+      assert.equal(verifies, 2)
+      assert.deepEqual(report.screenshots, ['before-tests-display-1.png', 'before-tests-display-3.png', 'after-tests-display-1.png', 'after-tests-display-3.png'])
+      assert.equal(report.uiTestResult, 'passed')
+    }
+    assert.ok(!calls.flat().some(value => ['all', 'booted', 'erase', 'build', 'build-for-testing', '-downloadPlatform'].includes(value)))
+  })
+}
+
+test('public harness contains no private local paths or private hinge APIs and preserves real keyboard/discard guards', () => {
+  const source = readFileSync(new URL('./installed-app-qa/DuoInstalledAppTests.swift', import.meta.url), 'utf8')
+  const readme = readFileSync(new URL('./installed-app-qa/README.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(source + readme, /\/Users\/zen|\/Volumes\/Zen|UIHinge|CoreSimulator|setHinge|objc_msgSend/)
+  assert.match(source, /key\.exists && key\.isHittable/)
+  assert.match(source, /contains\(frame\)/)
+  assert.match(source, /"appRotationDirectionVerified": false/)
+  assert.match(source, /Close-discard precondition/)
+  assert.doesNotMatch(source, /item\("server-profile-test"\)\.tap|item\("chat-send"\)/)
+})
