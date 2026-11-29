@@ -799,9 +799,12 @@ const styles = StyleSheet.create({
   statusGroupDot: { width: 8, height: 8, borderRadius: radius.round, flexShrink: 0 },
   root: { flex: 1, minWidth: 0 },
   sidebarDivider: { borderRightWidth: StyleSheet.hairlineWidth },
-  topActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
-  topRow: { minHeight: 44, marginHorizontal: spacing.lg, marginTop: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  serverSelector: { flex: 1, maxWidth: '50%', minWidth: 0 },
+  topActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.lg, marginLeft: 'auto' },
+  topRow: { minHeight: 44, marginHorizontal: spacing.lg, marginTop: spacing.xs, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  // A narrow split column gets a full-width server selector followed by the
+  // actions. Wider phone/home layouts keep both on one row without truncating
+  // the server name to one letter or shrinking the 44pt action targets.
+  serverSelector: { flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140, maxWidth: '100%' },
   searchButton: { width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   welcomeList: { flexGrow: 1 },
   welcome: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.lg },

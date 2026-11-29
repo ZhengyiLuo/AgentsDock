@@ -122,7 +122,7 @@ test('chat dates keep the activity source but use compact calendar labels and a 
 
 test('home puts the server title first and replaces the refresh button with pull to refresh', () => {
   assert.match(source, /<KeyboardAvoidingView[\s\S]*?<View style=\{styles\.topRow\}>\s*<View style=\{styles\.serverSelector\}>/)
-  assert.match(source, /serverSelector: \{ flex: 1, maxWidth: '50%', minWidth: 0 \}/)
+  assert.match(source, /serverSelector: \{ flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140, maxWidth: '100%' \}/)
   assert.doesNotMatch(source, /RefreshCw|label="Refresh chats"/)
   assert.match(source, /refreshing=\{refreshingScope === profileScope\}/)
   assert.match(source, /<ServerProfileSelector[\s\S]*?refreshing=\{refreshingScope === profileScope\}/)
@@ -146,9 +146,28 @@ test('top-right search opens a focused field and closing it clears the filter', 
   assert.match(source, /const closeSearch = useCallback\(\(\) => \{[\s\S]*?handleSearchChange\(''\)[\s\S]*?setSearchVisible\(false\)[\s\S]*?dismissSearchKeyboard\(\)/)
 })
 
+test('narrow split sidebars wrap actions instead of collapsing the server selector', () => {
+  const topRow = source.match(/topRow: \{([^\n]+)\}/)?.[1] ?? ''
+  const selector = source.match(/serverSelector: \{([^\n]+)\}/)?.[1] ?? ''
+  const actions = source.match(/topActions: \{([^\n]+)\}/)?.[1] ?? ''
+  assert.match(topRow, /flexDirection: 'row', flexWrap: 'wrap'/)
+  assert.match(topRow, /marginHorizontal: spacing\.lg/)
+  assert.match(topRow, /gap: spacing\.sm/)
+  assert.match(selector, /flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140, maxWidth: '100%'/)
+  assert.doesNotMatch(selector, /maxWidth: '50%'|minWidth: 0/)
+  assert.match(actions, /flexShrink: 0/)
+  assert.match(actions, /marginLeft: 'auto'/)
+  assert.match(source, /searchButton: \{ width: 44, height: 44/)
+  // With the shared 16pt margins/action gap and 8pt column gap: 220pt Duo
+  // sidebar wraps (188pt usable <252pt), 402pt phone stays on one row (370pt).
+  const required = 140 + 44 * 2 + 16 + 8
+  assert.ok(220 - 16 * 2 < required)
+  assert.ok(402 - 16 * 2 >= required)
+})
+
 test('new folder shares the top row to the left of search with wider spacing', () => {
   assert.match(source, /<View style=\{styles\.topActions\}>\s*<IconButton icon=\{FolderPlus\} testID="sidebar-new-folder"[\s\S]*?testID="sidebar-search-open"/)
-  assert.match(source, /topActions: \{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing\.lg \}/)
+  assert.match(source, /topActions: \{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing\.lg, marginLeft: 'auto' \}/)
   assert.doesNotMatch(source, /styles\.actions/)
 })
 
