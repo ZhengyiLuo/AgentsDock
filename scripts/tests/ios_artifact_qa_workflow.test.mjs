@@ -77,7 +77,11 @@ test('reuse validates provenance before building only an isolated UI test runner
   assert.match(job, /node --test [^\n]*tests\/ios-offline-chat-fixture\.test\.mjs [^\n]*tests\/ios-installed-app-harness\.test\.mjs/)
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('GH_TOKEN:'))
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('scripts/ios-artifact-native-qa.mjs'))
-  assert.match(job, /sudo -n \/usr\/bin\/env "DEVELOPER_DIR=\$DEVELOPER_DIR" \/usr\/bin\/xcodebuild -runFirstLaunch/)
+  assert.match(job, /if \[ "\$ARTIFACT_SUITE" = devicehub-discovery \] \|\| \[ "\$CHECK_BEFORE" -ne 0 \]; then/)
+  assert.match(job, /spawnSync\('\/usr\/bin\/sudo', \['-n', '\/usr\/bin\/env', `DEVELOPER_DIR=\$\{process\.env\.DEVELOPER_DIR\}`,[^]*?'\/usr\/bin\/xcodebuild', '-runFirstLaunch'\]/)
+  assert.match(job, /timeout: 300000, killSignal: 'SIGKILL'/)
+  assert.match(job, /setup-status\.json/)
+  assert.ok(job.indexOf('check-after.log') < job.indexOf('test "$SETUP_STATUS" -eq 0'))
   assert.equal((job.match(/-checkFirstLaunchStatus/g) ?? []).length, 2)
   assert.ok(job.indexOf('scripts/ios-qa-artifact.mjs') < job.indexOf('xcodebuild -quiet build-for-testing'))
   assert.match(job, /assert\.match\(execFileSync\('xcodebuild', \['-version'\]/)
@@ -131,7 +135,7 @@ test('artifact job shell and SDK checks parse without running any native or netw
   for (const body of bodies) {
     const shell = spawnSync('/bin/bash', ['--noprofile', '--norc', '-n'], { input: body, encoding: 'utf8' })
     assert.equal(shell.status, 0, shell.stderr)
-    const js = body.match(/node --input-type=module <<'JS'\n([^]*?)\nJS(?:\n|$)/)?.[1]
+    const js = body.match(/node --input-type=module <<'JS'(?: \|\| SETUP_STATUS=\$\?)?\n([^]*?)\nJS(?:\n|$)/)?.[1]
     if (js) {
       const checked = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: js, encoding: 'utf8' })
       assert.equal(checked.status, 0, checked.stderr)

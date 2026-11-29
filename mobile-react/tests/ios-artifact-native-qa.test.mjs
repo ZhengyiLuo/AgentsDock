@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { appPayloadHashes, assertSeedBoundary, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { appPayloadHashes, assertSeedBoundary, captureDeviceHubProcessDiagnostics, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -25,6 +25,57 @@ const owned = { schemaVersion: 1, ...context, udid, runtime: runtime.identifier,
 const actual = { udid, name: context.name, deviceTypeIdentifier: DUO_DEVICE_TYPE, state: 'Booted' }
 const axSnapshot = (windows = [], status = 'captured') => ({ bundleId: 'com.apple.dt.Devices', status,
   processes: [{ windowCount: windows.length, menuBarCount: 1, windows }] })
+
+test('DeviceHub diagnostics retain only bounded process identities and scoped component logs', () => {
+  const discovery = { ...context, suite: 'devicehub-discovery' }
+  const calls = [], evidence = {}
+  const result = captureDeviceHubProcessDiagnostics({ owned: { ...owned, ...discovery }, context: discovery,
+    stage: 'before', write: (name, value) => { evidence[name] = value },
+    run(command, args, timeout) {
+      calls.push([command, args, timeout])
+      if (command === '/usr/bin/pgrep') return '123\n456\n123\n'
+      if (command === '/bin/ps') return '123 1 00:01 /Applications/DeviceHub.app/DeviceHub\n456 1 00:02 DevicesSystemUpdater\n'
+      return ''
+    } })
+  assert.deepEqual(calls, [
+    ['/usr/bin/pgrep', ['-x', 'DevicesTrampoline|DeviceHub|DevicesSystemUpdater'], 10_000],
+    ['/bin/ps', ['-p', '123,456', '-o', 'pid=,ppid=,etime=,comm='], 10_000],
+    ['/usr/bin/log', ['show', '--style', 'compact', '--last', '10m', '--predicate',
+      'process == "DevicesTrampoline" OR process == "DeviceHub" OR process == "DevicesSystemUpdater"'], 20_000],
+  ])
+  assert.equal(result.processStatus, 'observed')
+  assert.equal(result.processes.length, 2)
+  assert.equal(result.logStatus, 'captured_in_command_log')
+  assert.equal(evidence['before-devicehub-processes.json'], result)
+})
+
+test('DeviceHub diagnostics reject wrong ownership or suite before running commands', () => {
+  const discovery = { ...context, suite: 'devicehub-discovery' }
+  const options = { owned: { ...owned, ...discovery }, context: discovery, stage: 'after',
+    write: () => assert.fail('No evidence write expected'), run: () => assert.fail('No process query expected') }
+  for (const changes of [{ context }, { owned: { ...options.owned, source: 'f'.repeat(40) } }, { stage: 'auth' }]) {
+    assert.throws(() => captureDeviceHubProcessDiagnostics({ ...options, ...changes }))
+  }
+})
+
+test('failed or malformed DeviceHub process queries still preserve diagnostic status', () => {
+  const discovery = { ...context, suite: 'devicehub-discovery' }
+  for (const output of [null, '0', '123;456', Array.from({ length: 17 }, (_, index) => String(index + 1)).join('\n')]) {
+    const calls = [], evidence = {}
+    const result = captureDeviceHubProcessDiagnostics({ owned: { ...owned, ...discovery }, context: discovery,
+      stage: 'after', write: (name, value) => { evidence[name] = value },
+      run(command) {
+        calls.push(command)
+        if (command === '/usr/bin/pgrep' && output !== null) return output
+        throw new Error('query unavailable')
+      } })
+    assert.deepEqual(calls, ['/usr/bin/pgrep', '/usr/bin/log'])
+    assert.equal(result.processStatus, 'no_matching_process_or_query_failed')
+    assert.equal(result.logStatus, 'query_failed')
+    assert.deepEqual(result.processes, [])
+    assert.equal(evidence['after-devicehub-processes.json'], result)
+  }
+})
 
 test('DeviceHub discovery requires exact owned evidence and does not infer selection from similar names or menus', () => {
   const snapshot = axSnapshot([{ role: 'AXWindow', children: [

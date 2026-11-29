@@ -254,6 +254,31 @@ export function captureHostDiagnostics({ run, write, owned, stage, includeSimula
   return { path: `${stage}-host-diagnostics.json`, simulatorLogRequested: includeSimulatorLog }
 }
 
+export function captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage }) {
+  validateOwnership(owned, context)
+  assert.equal(context.suite, 'devicehub-discovery')
+  assert.ok(['before', 'after'].includes(stage))
+  const report = { schemaVersion: 1, stage, udid: owned.udid, processes: [], logStatus: 'pending' }
+  try {
+    const found = run('/usr/bin/pgrep', ['-x', 'DevicesTrampoline|DeviceHub|DevicesSystemUpdater'], 10_000).trim()
+    const pids = [...new Set(found ? found.split(/\s+/) : [])]
+    assert.ok(pids.length <= 16)
+    assert.ok(pids.every(pid => /^[1-9][0-9]*$/.test(pid) && Number(pid) <= 2147483647))
+    if (pids.length) {
+      report.processes = run('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,ppid=,etime=,comm='], 10_000)
+        .split('\n').filter(Boolean).slice(0, 16).map(line => line.slice(0, 2048))
+    }
+    report.processStatus = pids.length ? 'observed' : 'not_observed'
+  } catch { report.processStatus = 'no_matching_process_or_query_failed' }
+  try {
+    run('/usr/bin/log', ['show', '--style', 'compact', '--last', '10m', '--predicate',
+      'process == "DevicesTrampoline" OR process == "DeviceHub" OR process == "DevicesSystemUpdater"'], 20_000)
+    report.logStatus = 'captured_in_command_log'
+  } catch { report.logStatus = 'query_failed' }
+  write(`${stage}-devicehub-processes.json`, report)
+  return report
+}
+
 export function appPayloadHashes(directory) {
   assert.equal(realpathSync(directory), directory, 'App must be a canonical directory')
   const files = {}
@@ -668,21 +693,26 @@ async function main() {
       },
       discoverDeviceHub: async owned => {
         validateOwnership(owned, context)
-        const configured = path.join(products, 'owned-devicehub-discovery.xctestrun')
-        run('python3', [configureScript, path.join(products, xctestruns[0]), configured,
-          '--owned-device', path.join(directory, 'owned-device.json')], 30_000)
-        const resultBundle = path.join(directory, 'devicehub-discovery.xcresult')
-        run('xcodebuild', ['test-without-building', '-xctestrun', configured,
-          '-destination', 'platform=macOS,arch=arm64', '-parallel-testing-enabled', 'NO',
-          '-only-testing:DeviceHubDiscoveryTests/DeviceHubDiscoveryTests/testDiscoverOwnedDevice',
-          '-resultBundlePath', resultBundle], 180_000)
-        const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', resultBundle], 30_000))
-        write('devicehub-test-summary.json', summary)
-        assert.equal(summary.totalTestCount, 1)
-        assert.equal(summary.passedTests, 1)
-        assert.equal(summary.failedTests, 0)
-        assert.equal(summary.skippedTests, 0)
-        return { status: 'completed_pending_control_review', resultBundle, foldAcceptance: 'not-tested' }
+        captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'before' })
+        try {
+          const configured = path.join(products, 'owned-devicehub-discovery.xctestrun')
+          run('python3', [configureScript, path.join(products, xctestruns[0]), configured,
+            '--owned-device', path.join(directory, 'owned-device.json')], 30_000)
+          const resultBundle = path.join(directory, 'devicehub-discovery.xcresult')
+          run('xcodebuild', ['test-without-building', '-xctestrun', configured,
+            '-destination', 'platform=macOS,arch=arm64', '-parallel-testing-enabled', 'NO',
+            '-only-testing:DeviceHubDiscoveryTests/DeviceHubDiscoveryTests/testDiscoverOwnedDevice',
+            '-resultBundlePath', resultBundle], 180_000)
+          const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', resultBundle], 30_000))
+          write('devicehub-test-summary.json', summary)
+          assert.equal(summary.totalTestCount, 1)
+          assert.equal(summary.passedTests, 1)
+          assert.equal(summary.failedTests, 0)
+          assert.equal(summary.skippedTests, 0)
+          return { status: 'completed_pending_control_review', resultBundle, foldAcceptance: 'not-tested' }
+        } finally {
+          captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'after' })
+        }
       },
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
       seedOfflineFixture: async (owned, verification) => {

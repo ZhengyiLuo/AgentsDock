@@ -374,12 +374,30 @@ jobs:
           set -euo pipefail
           STATUS_DIR="$RUNNER_TEMP/agentsdock-ios-ui-preflight"
           mkdir "$STATUS_DIR"
-          if ! xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1; then
+          CHECK_BEFORE=0
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1 || CHECK_BEFORE=$?
+          SETUP_STATUS=0
+          if [ "$ARTIFACT_SUITE" = devicehub-discovery ] || [ "$CHECK_BEFORE" -ne 0 ]; then
             # Only this already-validated disposable GitHub-hosted Mac is changed.
-            sudo -n /usr/bin/env "DEVELOPER_DIR=$DEVELOPER_DIR" /usr/bin/xcodebuild -runFirstLaunch \
-              >"$STATUS_DIR/setup.log" 2>&1
+            # Shared readiness does not prove that the selected DeviceHub UI is initialized.
+            node --input-type=module <<'JS' || SETUP_STATUS=$?
+          import { spawnSync } from 'node:child_process';
+          import { closeSync, openSync, writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          const directory = path.join(process.env.RUNNER_TEMP, 'agentsdock-ios-ui-preflight');
+          const log = openSync(path.join(directory, 'setup.log'), 'wx', 0o600);
+          const result = spawnSync('/usr/bin/sudo', ['-n', '/usr/bin/env', `DEVELOPER_DIR=${process.env.DEVELOPER_DIR}`,
+            '/usr/bin/xcodebuild', '-runFirstLaunch'], { stdio: ['ignore', log, log], timeout: 300000, killSignal: 'SIGKILL' });
+          closeSync(log);
+          writeFileSync(path.join(directory, 'setup-status.json'), JSON.stringify({ suite: process.env.ARTIFACT_SUITE,
+            status: result.status, signal: result.signal, errorCode: result.error?.code ?? null, timeoutMs: 300000 }) + '\n');
+          process.exitCode = result.status === 0 && !result.error ? 0 : 1;
+          JS
           fi
-          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1
+          CHECK_AFTER=0
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1 || CHECK_AFTER=$?
+          test "$SETUP_STATUS" -eq 0
+          test "$CHECK_AFTER" -eq 0
 
       - id: verified
         name: Download and verify only the pinned unsigned candidate
