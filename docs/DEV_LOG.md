@@ -1,5 +1,36 @@
 # Public development log
 
+## 2026-11-28 — Verified beta.9 desktop/server candidate
+
+- Accepted package source `caf04593e0f1a80224e756d169af08aedd3b1991`, version
+  `1.0.12-beta.9`, native build 1279. Includes PR #190's bounded workspace
+  dragging and the completed sending, connection, multiple Side chat, file/chat
+  split and Codex imported-history fixes from the preceding candidate.
+- [Native package preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46231514472)
+  passed on universal macOS, Linux x64/ARM64 and Windows x64. Mac packages are
+  signed and notarized; Windows follows the existing unsigned policy. All 16
+  assets agree with checksum inventory
+  `ef919ba3e1cf332b42ed24ae999469ed9a1eaf021828f2164f54e626a85b84bf`.
+- [Matched npm native acceptance](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46231517304)
+  passed on macOS and Linux, including installed runtime, repeated installation,
+  service lifecycle and cache independence. Original artifact ZIP digests and
+  report source/version identities were independently checked.
+- Seven isolated checks loaded the exact signed Mac package's main, preload and
+  renderer through offscreen Electron, using production IPC, authenticated
+  server routes and persistence. Passed workspace drag bounds and wheel scroll,
+  light/dark file/chat layouts, automatic Send now after Stop cleanup for both
+  providers, acknowledgement waiting, Side chat sizing and disconnected server
+  controls. Provider callbacks were synthetic; this is not live-provider or
+  Gatekeeper acceptance. Existing provider credentials were unchanged.
+- The screenshot's Claude separate-turn rejection is absent from the signed
+  runtime. Requests now retain automatic delivery when Claude becomes ready.
+  This requires the paired server update. Live Claude latency and interruption
+  parity remain unverified because the available test sign-in is expired.
+- Native upgrade/rollback rehearsals and public distribution are pending. Their
+  scoped reports do not establish populated provider-history migration, actual
+  busy-provider upgrades, logout/reboot or native Windows updater acceptance.
+  No existing installation or production server was changed.
+
 ## 2026-11-27 — Prepare beta.8 Mac candidate and verify desktop controls
 
 - Frozen product source: `71b179a39e35688da75b1ca743d17b44c9c120e3`;
