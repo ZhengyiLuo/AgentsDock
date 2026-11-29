@@ -13,7 +13,7 @@ import {
 import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller'
 import { ScreenStack, ScreenStackItem } from 'react-native-screens'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Text as SvgText } from 'react-native-svg'
 import { ArrowLeft, Check, ChevronDown, MoreHorizontal, Plus, ScanLine, Server, Wifi } from 'lucide-react-native'
 import {
@@ -159,9 +159,9 @@ export function ServerProfilesSheet({ visible, onClose, ...props }: ServerProfil
         onDismissed={onClose}
         style={styles.sheet}
       >
-        <SafeAreaView style={styles.sheetSafeArea} edges={['bottom']}>
-          <ServerProfilesManager {...props} onSelected={onClose} onClose={onClose} onScannerVisibilityChange={setScannerVisible} />
-        </SafeAreaView>
+        {/* ScreenStackItem owns its native safe-area content. Keep header and
+            scroll view direct native children so formSheet can resize them. */}
+        <ServerProfilesManager {...props} onSelected={onClose} onClose={onClose} onScannerVisibilityChange={setScannerVisible} />
       </ScreenStackItem> : null}
     </ScreenStack>
   </View>
@@ -182,6 +182,7 @@ export function ServerProfilesManager({
   onScannerVisibilityChange,
 }: ServerProfilesManagerProps) {
   const colors = usePalette()
+  const insets = useSafeAreaInsets()
   const [draft, setDraft] = useState<ServerProfileDraftValues | null>(() => initialServerProfileDraft(initialMode, profiles, activeProfileId))
   const urlInput = useRef<TextInput>(null)
   const tokenInput = useRef<TextInput>(null)
@@ -448,7 +449,7 @@ export function ServerProfilesManager({
   ><Text style={[typography.caption, { color: feedback.tone === 'error' ? colors.red : feedback.tone === 'success' ? colors.green : colors.text }]}>{t(feedback.message)}</Text></View> : null
 
   return <>
-    <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
+    <View collapsable={false} style={[styles.sheetHeader, { borderColor: colors.border }]}>
       {draft ? <IconButton icon={ArrowLeft} disabled={Boolean(busy)} onPress={closeEditor} label={scanning ? 'Back to add server' : 'Back to servers'} testID="server-editor-back" /> : null}
       <View style={styles.sheetHeadingCopy}>
         <Text testID="server-management-title" accessibilityRole="header" style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={1}>{t(scanning ? 'Scan QR code' : draft ? draft.profileId ? 'Edit server' : 'Add server' : 'Servers')}</Text>
@@ -458,11 +459,12 @@ export function ServerProfilesManager({
     {/* A floating/expanded sheet may not resize when the keyboard opens. Track
         the focused field, with one inset owner, rather than assuming it does. */}
     <KeyboardAwareScrollView
+    mode={Platform.OS === 'ios' ? 'layout' : 'insets'}
     ref={formScroll}
     onLayout={ensureFocusedFieldVisible}
     testID="server-profile-scroll"
     style={styles.manager}
-    contentContainerStyle={styles.managerContent}
+    contentContainerStyle={[styles.managerContent, { paddingBottom: spacing.xl + (Platform.OS === 'ios' ? insets.bottom : 0) }]}
     // The controller measures the caret, not the secure field's bottom edge.
     // Reserve the input's padding too when iPad expands its shortcut bar.
     bottomOffset={spacing.xl + spacing.lg}
@@ -791,7 +793,6 @@ const styles = StyleSheet.create({
   sheet: { flex: 1 },
   androidBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000066' },
   androidSheet: { height: '90%', width: '100%', maxWidth: 760, alignSelf: 'center', borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, overflow: 'hidden' },
-  sheetSafeArea: { flex: 1 },
   sheetHeader: { minHeight: 64, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   sheetHeadingCopy: { flex: 1, minWidth: 0 },
   sheetTitle: { ...typography.title, fontWeight: fontWeight.semibold },

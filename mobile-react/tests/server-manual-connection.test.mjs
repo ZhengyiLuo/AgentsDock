@@ -14,7 +14,7 @@ const mocks = {
   '@expo/ui/community/menu': `export const MenuView='Menu';`,
   'react-native-screens': `export const ScreenStack='ScreenStack',ScreenStackItem='ScreenStackItem';`,
   'react-native-keyboard-controller': `export const KeyboardAwareScrollView='Scroll';`,
-  'react-native-safe-area-context': `export const SafeAreaView='SafeArea';`,
+  'react-native-safe-area-context': `export const SafeAreaView='SafeArea'; export const useSafeAreaInsets=()=>({top:0,left:0,right:0,bottom:34});`,
   'react-native-svg': `export default 'Svg'; export const Circle='Circle',Text='SvgText';`,
   'lucide-react-native': `export const ArrowLeft='ArrowLeft',Check='Check',ChevronDown='ChevronDown',MoreHorizontal='MoreHorizontal',Pencil='Pencil',Plus='Plus',ScanLine='ScanLine',Server='Server',Wifi='Wifi',X='X';`,
   './ServerQrScanner': `export const ServerQrScanner='Scanner';`,
@@ -53,6 +53,7 @@ test('server fields use focus-aware scrolling and Next reaches the secure token 
   try {
     const scroll = tree.root.findByType('Scroll')
     assert.equal(scroll.props.testID, 'server-profile-scroll')
+    assert.equal(scroll.props.mode, 'layout', 'native formSheet requires a real scroll-content spacer, not competing insets')
     assert.equal(scroll.props.bottomOffset, 40, 'caret clearance also protects the secure field padding')
     assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, false, 'one keyboard inset owner')
     assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled')
@@ -69,6 +70,23 @@ test('server fields use focus-aware scrolling and Next reaches the secure token 
     assert.equal(input(tree, 'server-profile-token').props.value, 'unsent-test-token')
     assert.equal(button(tree, 'Add').props.disabled, true)
   } finally { await act(async () => tree.unmount()) }
+})
+
+test('iOS formSheet exposes header and scroll as direct native children and keeps bottom clearance in content', async () => {
+  let tree
+  try {
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesSheet, {
+      profiles: [], activeProfileId: null, initialMode: 'add', visible: true, onClose() {}, ...noActions,
+    })) })
+    const nativeStack = tree.toJSON().children.find(node => node.type === 'ScreenStack')
+    const nativeSheet = nativeStack.children.find(node => node.props.screenId === 'servers-drawer')
+    assert.deepEqual(nativeSheet.children.map(node => node.type), ['View', 'Scroll'], 'no RNCSafeAreaView may hide header/scroll from native formSheet discovery')
+    const [header, scroll] = nativeSheet.children
+    assert.equal(header.props.collapsable, false, 'header must retain its own native view')
+    assert.equal(scroll.props.mode, 'layout')
+    assert.equal(Object.assign({}, ...scroll.props.contentContainerStyle).paddingBottom, 24 + 34)
+    assert.equal(tree.root.findAllByType('SafeArea').length, 0, 'ScreenStackItem supplies the native safe-area root')
+  } finally { if (tree) await act(async () => tree.unmount()) }
 })
 
 test('settled keyboard and sheet layout coalesce a focus recheck and cancel it on dismissal', async () => {
@@ -109,6 +127,8 @@ test('Android uses a modal without native formSheet touch offsets and resets on 
     assert.ok(input(tree, 'server-profiles-android-sheet'))
     assert.equal(tree.root.findByType('Scroll').props.keyboardShouldPersistTaps, 'handled')
     assert.equal(tree.root.findByType('Scroll').props.keyboardDismissMode, 'on-drag')
+    assert.equal(tree.root.findByType('Scroll').props.mode, 'insets', 'Android retains its existing inset-based keyboard behavior')
+    assert.equal(Object.assign({}, ...tree.root.findByType('Scroll').props.contentContainerStyle).paddingBottom, 24, 'Android keeps safe-area padding solely on its existing sheet wrapper')
     await act(async () => input(tree, 'server-profile-name').props.onChangeText('Unsaved'))
     await act(async () => tree.root.findByType('Modal').props.onRequestClose())
     assert.equal(closed, 1)
