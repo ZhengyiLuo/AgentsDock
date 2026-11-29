@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { appPayloadHashes, assertSeedBoundary, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { appPayloadHashes, assertSeedBoundary, captureDeviceHubProcessDiagnostics, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -25,6 +25,57 @@ const owned = { schemaVersion: 1, ...context, udid, runtime: runtime.identifier,
 const actual = { udid, name: context.name, deviceTypeIdentifier: DUO_DEVICE_TYPE, state: 'Booted' }
 const axSnapshot = (windows = [], status = 'captured') => ({ bundleId: 'com.apple.dt.Devices', status,
   processes: [{ windowCount: windows.length, menuBarCount: 1, windows }] })
+
+test('DeviceHub diagnostics retain only bounded process identities and scoped component logs', () => {
+  const discovery = { ...context, suite: 'devicehub-discovery' }
+  const calls = [], evidence = {}
+  const result = captureDeviceHubProcessDiagnostics({ owned: { ...owned, ...discovery }, context: discovery,
+    stage: 'before', write: (name, value) => { evidence[name] = value },
+    run(command, args, timeout) {
+      calls.push([command, args, timeout])
+      if (command === '/usr/bin/pgrep') return '123\n456\n123\n'
+      if (command === '/bin/ps') return '123 1 00:01 /Applications/DeviceHub.app/DeviceHub\n456 1 00:02 DevicesSystemUpdater\n'
+      return ''
+    } })
+  assert.deepEqual(calls, [
+    ['/usr/bin/pgrep', ['-x', 'DevicesTrampoline|DeviceHub|DevicesSystemUpdater'], 10_000],
+    ['/bin/ps', ['-p', '123,456', '-o', 'pid=,ppid=,etime=,comm='], 10_000],
+    ['/usr/bin/log', ['show', '--style', 'compact', '--last', '10m', '--predicate',
+      'process == "DevicesTrampoline" OR process == "DeviceHub" OR process == "DevicesSystemUpdater"'], 20_000],
+  ])
+  assert.equal(result.processStatus, 'observed')
+  assert.equal(result.processes.length, 2)
+  assert.equal(result.logStatus, 'captured_in_command_log')
+  assert.equal(evidence['before-devicehub-processes.json'], result)
+})
+
+test('DeviceHub diagnostics reject wrong ownership or suite before running commands', () => {
+  const discovery = { ...context, suite: 'devicehub-discovery' }
+  const options = { owned: { ...owned, ...discovery }, context: discovery, stage: 'after',
+    write: () => assert.fail('No evidence write expected'), run: () => assert.fail('No process query expected') }
+  for (const changes of [{ context }, { owned: { ...options.owned, source: 'f'.repeat(40) } }, { stage: 'auth' }]) {
+    assert.throws(() => captureDeviceHubProcessDiagnostics({ ...options, ...changes }))
+  }
+})
+
+test('failed or malformed DeviceHub process queries still preserve diagnostic status', () => {
+  const discovery = { ...context, suite: 'devicehub-discovery' }
+  for (const output of [null, '0', '123;456', Array.from({ length: 17 }, (_, index) => String(index + 1)).join('\n')]) {
+    const calls = [], evidence = {}
+    const result = captureDeviceHubProcessDiagnostics({ owned: { ...owned, ...discovery }, context: discovery,
+      stage: 'after', write: (name, value) => { evidence[name] = value },
+      run(command) {
+        calls.push(command)
+        if (command === '/usr/bin/pgrep' && output !== null) return output
+        throw new Error('query unavailable')
+      } })
+    assert.deepEqual(calls, ['/usr/bin/pgrep', '/usr/bin/log'])
+    assert.equal(result.processStatus, 'no_matching_process_or_query_failed')
+    assert.equal(result.logStatus, 'query_failed')
+    assert.deepEqual(result.processes, [])
+    assert.equal(evidence['after-devicehub-processes.json'], result)
+  }
+})
 
 test('DeviceHub discovery requires exact owned evidence and does not infer selection from similar names or menus', () => {
   const snapshot = axSnapshot([{ role: 'AXWindow', children: [
@@ -432,7 +483,9 @@ for (const scenario of ['running', 'already-stopped', 'exit-race', 'still-runnin
 for (const { failure, target, suite = 'layout' } of [
   ...[null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete'].map(failure => ({ failure, target: 'duo' })),
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
+  ...[null, 'chat-xctest'].map(failure => ({ failure, target: 'ipad', suite: 'offline-chat' })),
   ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
+  ...[null, 'pose-relaunch', 'pose-discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
   ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
 ]) {
   test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}`, async () => {
@@ -460,8 +513,11 @@ for (const { failure, target, suite = 'layout' } of [
         if (failure === 'headroom' || (failure === 'headroom-after-create' && headroomChecks === 2)) throw new Error('low disk')
       },
       captureAX: async stage => ({ status: 'permission_denied', stage }),
-      discoverDeviceHub: async () => {
-        assert.equal(suite, 'devicehub-discovery')
+      runPoseDraft: (_owned, phase, pose) => { stages.push(`${phase}:${pose}`) },
+      discoverDeviceHub: async (_owned, action = 'observe') => {
+        stages.push(`host:${action}`)
+        assert.ok(['devicehub-discovery', 'duo-postures'].includes(suite))
+        if (failure === 'pose-discovery') throw new Error('Owned DeviceHub unavailable')
         if (failure === 'discovery') throw new Error('Discovery unavailable')
         return { status: 'completed_pending_control_review', foldAcceptance: 'not-tested' }
       },
@@ -473,14 +529,19 @@ for (const { failure, target, suite = 'layout' } of [
       },
       seedOfflineFixture: async (_owned, verified) => {
         assert.equal(verified.source, context.source)
-        assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
-        assert.ok(evidence['test-summary.json'])
+        if (suite === 'layout') {
+          assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
+          assert.ok(evidence['test-summary.json'])
+        } else if (suite === 'offline-chat') {
+          assert.equal(nativeRuns, 0)
+          assert.equal(evidence['test-summary.json'], undefined)
+        } else assert.ok(stages.includes('host:observe'))
         seeds += 1
         if (failure === 'seed') throw new Error('Existing user cache refused')
         return { label: 'synthetic-offline-layout-only', credentialsWritten: false }
       },
       cleanupOfflineFixture: () => {
-        assert.equal(suite, 'layout', 'Server suite must never use the offline fixture cleanup path')
+        assert.ok(['layout', 'offline-chat', 'duo-postures'].includes(suite), 'Server suite must never use the offline fixture cleanup path')
         if (failure === 'offline-cleanup') throw new Error('Responder cleanup failed')
         return { status: seeds ? 'stopped' : 'not_started' }
       },
@@ -494,10 +555,10 @@ for (const { failure, target, suite = 'layout' } of [
           assert.equal(args[0], 'test-without-building')
           assert.ok(args.includes(`platform=iOS Simulator,id=${udid}`))
           nativeRuns += 1
-          assert.ok(args.includes(nativeRuns === 1
+          assert.ok(args.includes(nativeRuns === 1 && suite === 'layout'
             ? '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal'
             : '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing'))
-          if (failure === 'xctest' || (failure === 'chat-xctest' && nativeRuns === 2)) throw new Error('native assertion failed')
+          if (failure === 'xctest' || (failure === 'chat-xctest' && (suite === 'offline-chat' || nativeRuns === 2))) throw new Error('native assertion failed')
           return ''
         }
         assert.equal(command, 'xcrun')
@@ -516,12 +577,15 @@ for (const { failure, target, suite = 'layout' } of [
         if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
         if (operation === 'bootstatus') return failure === 'migration' ? 'Data Migration Failed' : 'Finished booting'
         if (operation === 'launch') return `${BUNDLE_ID}: 42\n`
+        if (operation === 'spawn' && failure === 'pose-relaunch' && stages.includes('host:open')) {
+          return `43 0 UIKitApplication:${BUNDLE_ID}[123]\n`
+        }
         if (operation === 'spawn') return failure === 'dead-app' ? 'PID Status Label\n' : `42 0 UIKitApplication:${BUNDLE_ID}[123]\n`
         return ''
       },
     })
     assert.equal(report.status, failure ? 'failed' : suite === 'devicehub-discovery' ? 'discovery_completed_pending_review'
-      : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
+      : suite === 'duo-postures' ? 'passed_pending_pose_visual_review' : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
     assert.equal(report.nativeAcceptance, 'pending')
     assert.equal(report.foldAcceptance, isDuo ? 'pending' : 'not-applicable-standard-device')
     assert.equal(report.duoAcceptance, isDuo ? 'pending' : 'not-tested')
@@ -540,12 +604,26 @@ for (const { failure, target, suite = 'layout' } of [
     if (failure === 'rehash' || failure === 'migration') assert.ok(!calls.some(call => call[2] === 'install'))
     if (failure === 'headroom-after-create') assert.ok(!calls.some(call => call[2] === 'boot'))
     if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
-    if (suite === 'devicehub-discovery') {
+    if (suite === 'duo-postures') {
+      assert.equal(seeds, failure === 'pose-discovery' ? 0 : 1)
+      if (!failure) {
+        assert.equal(report.draftAndProcessRetained, true)
+        assert.ok(stages.indexOf('pose-prepare:default-unverified') < stages.indexOf('host:open'))
+        assert.deepEqual(stages.filter(name => name.startsWith('host:')),
+          ['host:observe', 'host:open', 'host:partial', 'host:rotate-left', 'host:rotate-right', 'host:rotate-right', 'host:closed'])
+        assert.ok(stages.includes('pose-verify:partially-open-tabletop'))
+        assert.ok(stages.includes('pose-verify:closed'))
+      } else {
+        assert.equal(report.draftAndProcessRetained, undefined)
+        assert.ok(!stages.includes('host:partial'))
+      }
+    } else if (suite === 'devicehub-discovery') {
       assert.equal(verifies, 2)
       assert.equal(seeds, 0)
       assert.equal(nativeRuns, 0)
       assert.equal(privateRuns, 0)
       assert.deepEqual(report.stages.map(stage => stage.stage), ['before-tests', failure ? 'failure' : 'after-devicehub-discovery'])
+      assert.ok(report.stages.every(stage => stage.deviceHubAX.status === 'native-runner-owns-discovery'))
       if (!failure) assert.equal(report.deviceHubDiscovery.foldAcceptance, 'not-tested')
     } else if (suite === 'server-setup') {
       assert.equal(privateRuns, 1)
@@ -555,6 +633,13 @@ for (const { failure, target, suite = 'layout' } of [
       assert.deepEqual(report.stages.map(stage => stage.stage), ['before-tests'])
       assert.doesNotMatch(JSON.stringify(evidence), /secret-fixture-token/)
       assert.equal(report.credentialScope, 'ephemeral-loopback-fixture')
+    } else if (suite === 'offline-chat') {
+      assert.equal(seeds, 1)
+      assert.equal(nativeRuns, 1)
+      assert.equal(privateRuns, 0)
+      assert.equal(report.formTestResult, 'not_requested')
+      assert.equal(report.offlineChatTestResult, failure ? undefined : 'passed')
+      assert.equal(report.offlineServerCleanup.status, 'stopped')
     } else if (!failure) {
       assert.equal(verifies, 3)
       assert.equal(seeds, 1)

@@ -40,6 +40,11 @@ class RealServerFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.hosted_context(self.env, "linux")
 
+    def test_previous_candidate_cannot_reuse_the_new_authenticated_acceptance_pin(self):
+        with self.assertRaises(ValueError):
+            fixture.hosted_context({**self.env, "ARTIFACT_SOURCE_SHA":
+                                    "80893ce23716b9a196f1905742c3d5afa096d8ae"}, "darwin")
+
     def test_exact_owned_run_and_uuid_are_required(self):
         file = self.root / "owned-device.json"
         file.write_text(json.dumps(self.context))

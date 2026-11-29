@@ -14,13 +14,17 @@ parser.add_argument('input', type=Path)
 parser.add_argument('output', type=Path)
 parser.add_argument('--pose', required=True, choices=['default-unverified', 'closed', 'partially-open-book', 'partially-open-tabletop', 'open', 'not-applicable-standard-device'])
 parser.add_argument('--source', required=True)
-parser.add_argument('--phase', choices=['form', 'offline-chat', 'real-server'], default='form')
+parser.add_argument('--phase', choices=['form', 'offline-chat', 'real-server', 'pose-prepare', 'pose-verify'], default='form')
 parser.add_argument('--target', choices=['duo', 'duo-27-1', 'phone', 'ipad'], default='duo')
 parser.add_argument('--fixture-receipt', type=Path)
 parser.add_argument('--fixture-token-file', type=Path)
 args = parser.parse_args()
 if (args.target in ['duo', 'duo-27-1']) == (args.pose == 'not-applicable-standard-device'):
     parser.error('phone/ipad require not-applicable-standard-device; duo requires a Duo pose label')
+if args.phase in ['pose-prepare', 'pose-verify'] and args.target not in ['duo', 'duo-27-1']:
+    parser.error('posture actions require an owned iPhone Duo')
+if args.phase == 'pose-verify' and args.pose == 'default-unverified':
+    parser.error('pose-verify requires a posture supplied by the host')
 if not re.fullmatch(r'[0-9a-f]{40}', args.source):
     parser.error('--source must be the verified full app source commit')
 if args.output.exists():
@@ -74,6 +78,8 @@ data = plistlib.loads(args.input.read_bytes())
 method = {
     'form': 'testUnsavedServerFormKeyboardRotationsAndDismissal',
     'offline-chat': 'testOfflineChatSidebarDraftAndResizing',
+    'pose-prepare': 'testPrepareRetainedDraftForPosture',
+    'pose-verify': 'testVerifyRetainedDraftAfterPosture',
     'real-server': 'testRealServerAddAuthenticationRetryAndPersistence',
 }[args.phase]
 count = 0

@@ -14,10 +14,10 @@ class DeviceHubConfigurationTests(unittest.TestCase):
         self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
             'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'ARM64', 'GITHUB_REPOSITORY': 'ZhengyiLuo/AgentsDock',
             'GITHUB_EVENT_NAME': 'workflow_dispatch', 'ARTIFACT_SUITE': 'devicehub-discovery',
-            'ARTIFACT_DEVICE_TARGET': 'duo-27-1',
+            'ARTIFACT_DEVICE_TARGET': 'duo-27-1', 'RUNNER_TEMP': '/runner/temp',
             'SOURCE_SHA': self.source, 'GITHUB_SHA': self.source, 'ARTIFACT_SOURCE_SHA': 'b' * 40,
             'GITHUB_RUN_ID': '1234', 'GITHUB_RUN_ATTEMPT': '1'}
-        self.owned = {'schemaVersion': 1, 'target': 'duo-27-1', 'source': 'b' * 40,
+        self.owned = {'schemaVersion': 1, 'target': 'duo-27-1', 'suite': 'devicehub-discovery', 'source': 'b' * 40,
             'infrastructureSource': self.source, 'runID': '1234', 'runAttempt': '1',
             'name': 'AgentsDock-Duo-27-1-Artifact-QA-1234-1',
             'udid': '00000000-0000-0000-0000-000000000001',
@@ -40,6 +40,9 @@ class DeviceHubConfigurationTests(unittest.TestCase):
         self.assertNotIn('SkipTestIdentifiers', output)
         self.assertFalse(output['ParallelizationEnabled'])
         self.assertEqual(output['EnvironmentVariables']['DEVICEHUB_QA_DEVICE_UUID'], self.owned['udid'])
+        self.assertEqual(output['EnvironmentVariables']['DEVICEHUB_QA_EVIDENCE_DIR'],
+                         '/runner/temp/agentsdock-ios-artifact-native-qa')
+        self.assertEqual(output['EnvironmentVariables']['DEVICEHUB_QA_ARTIFACT_SOURCE'], self.owned['source'])
 
     def test_refuses_local_self_hosted_and_stale_sources(self):
         for key, value in [('GITHUB_ACTIONS', 'false'), ('RUNNER_ENVIRONMENT', 'self-hosted'),
@@ -74,8 +77,23 @@ class DeviceHubConfigurationTests(unittest.TestCase):
         self.inventory['devices'][self.owned['runtime']] = [self.device, self.device]
         with self.assertRaises(AssertionError): self.configured()
 
+    def test_actions_require_posture_suite_and_live_unique_name_and_uuid(self):
+        def call(action):
+            return module.configure(copy.deepcopy(self.data), self.owned, self.inventory, self.environment,
+                                    '/Applications/SelectedXcode.app/Contents/Applications/DeviceHub.app', action, 2121)
+        with self.assertRaises(AssertionError): call('open')
+        self.owned['suite'] = self.environment['ARTIFACT_SUITE'] = 'duo-postures'
+        self.assertEqual(call('rotate-left')['Target']['EnvironmentVariables']['DEVICEHUB_QA_ACTION'], 'rotate-left')
+        with self.assertRaises(AssertionError): call('delete')
+        self.inventory['devices'][self.owned['runtime']].append(dict(self.device, udid='other'))
+        with self.assertRaises(AssertionError): call('closed')
+
     def test_refuses_multiple_test_targets(self):
         self.data['Other'] = copy.deepcopy(self.data['Target'])
+        with self.assertRaises(AssertionError): self.configured()
+
+    def test_refuses_receipt_from_other_suite_before_injecting_checkpoint_path(self):
+        self.owned['suite'] = 'server-setup'
         with self.assertRaises(AssertionError): self.configured()
 
 

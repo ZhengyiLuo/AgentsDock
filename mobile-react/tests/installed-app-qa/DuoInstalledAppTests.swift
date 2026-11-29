@@ -121,11 +121,11 @@ final class DuoInstalledAppTests: XCTestCase {
                 "status": requestAndAxisObserved ? "native-request-and-axis-observed-app-direction-unverified" : "orientation-request-not-confirmed",
             ])
             capture(label + "-rotation")
-            if orientation == .portraitUpsideDown && !requestAndAxisObserved {
+            if !isDuoTarget && orientation == .portraitUpsideDown && !requestAndAxisObserved {
                 // iPhone may reject upside-down. Never report this as a pass.
                 continue
             }
-            try require(requestAndAxisObserved, "Requested native orientation/axis not observed; inspect frames and image")
+            try checkRequestedRotation(orientation, actual: actual, axisObserved: requestAndAxisObserved)
             // Do not tap or manually scroll the token after rotating: that could
             // conceal the automatic keyboard-following regression.
             try expectTokenClear(label)
@@ -136,8 +136,8 @@ final class DuoInstalledAppTests: XCTestCase {
         try wait("Home did not background the owned app") { self.app.state != .runningForeground }
         app.activate()
         try wait("Owned app did not reactivate") { self.app.state == .runningForeground }
-        try require(!fieldIsBlank(item("server-profile-token")), "Background transition lost the unsaved dummy token")
-        try tap(item("server-profile-token"))
+        try expectSecureFieldLength(item("server-profile-token"), equals: dummyToken.count)
+        try focusTokenInForm()
         try expectTokenClear(stage)
 
         stage = "back-cancels-unsaved-form"
@@ -151,7 +151,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try require(fieldIsBlank(item("server-profile-token")), "Canceled token remained in a fresh draft")
 
         stage = "close-while-keyboard-visible"
-        try tap(item("server-profile-token"))
+        try focusTokenInForm()
         try wait("Full software keyboard did not appear") { self.visibleAlphabeticKey() != nil }
         item("server-profile-token").typeText(dummyToken)
         try expectSecureFieldLength(item("server-profile-token"), equals: dummyToken.count)
@@ -216,16 +216,23 @@ final class DuoInstalledAppTests: XCTestCase {
                 "status": requestAndAxisObserved ? "native-request-and-axis-observed-app-direction-unverified" : "orientation-request-not-confirmed",
             ])
             capture(stage + "-rotation")
-            if orientation != .portraitUpsideDown || requestAndAxisObserved {
-                try require(requestAndAxisObserved, "Chat orientation request/axis was not observed")
+            if isDuoTarget || orientation != .portraitUpsideDown || requestAndAxisObserved {
+                try checkRequestedRotation(orientation, actual: actual, axisObserved: requestAndAxisObserved)
             }
             // No refocus/scroll after rotation: automatic keyboard avoidance
             // and exact draft retention must work without a recovery tap.
             try expectComposerClear(stage, draft: draft)
             if try exerciseSidebarIfAvailable(stage, draft: draft) { sidebarCycles += 1 }
         }
-        observations.append(["stage": "offline-sidebar-coverage", "completedHideShowCycles": sidebarCycles])
-        try require(sidebarCycles > 0, "No expanded sidebar was exercised; this pose has incomplete sidebar coverage")
+        observations.append(["stage": "offline-sidebar-coverage", "completedHideShowCycles": sidebarCycles,
+                             "expandedSidebarExercised": sidebarCycles > 0])
+        if sidebarCycles == 0 {
+            // A Duo outer display can keep a compact chat across all rotations.
+            // Require the compact navigation entry; the round-trip below must
+            // then recover each chat's original draft via real list rows.
+            try require(isDuoTarget && app.buttons["Chats"].isHittable,
+                        "Neither an expanded sidebar nor Duo compact chat navigation was exercised")
+        }
 
         // Verify drafts stay owned by their chat, including a real compact Back
         // navigation if the final viewport uses stacked navigation.
@@ -244,6 +251,109 @@ final class DuoInstalledAppTests: XCTestCase {
         try expectDraft(claudeDraft)
         capture("offline-claude-draft-return")
         stage = "offline-chat-completed"
+    }
+
+    private let postureDraft = "UNSENT posture check\nBook and tabletop\nKeep this entire draft."
+
+    func testPrepareRetainedDraftForPosture() throws {
+        try activateRunningPostureApp(for: "pose-prepare")
+        try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
+        let input = item("chat-composer-input")
+        try require(fieldIsBlank(input), "Posture fixture already contains a draft")
+        try tap(input)
+        try waitForPostureKeyboard()
+        try waitForStableFrame(input)
+        input.typeText(postureDraft)
+        try expectDraft(postureDraft)
+        try checkPostureComposer()
+        stage = "posture-draft-prepared"
+    }
+
+    func testVerifyRetainedDraftAfterPosture() throws {
+        try activateRunningPostureApp(for: "pose-verify")
+        // Check identity and text before any tap, scroll, or refocus. Typing
+        // again would hide a remount or draft loss during the host's action.
+        try expectDraft(postureDraft)
+        try require(selectedChatReply(offlineCodexID) != nil, "Posture transition lost the active fixture chat")
+        let keyboardWasVisible = visibleAlphabeticKey(in: ownedKeyboardFrames()) != nil
+        observations.append(["stage": "after-posture-before-refocus", "exactDraftRetained": true,
+                             "keyboardVisibleBeforeRefocus": keyboardWasVisible])
+        if !keyboardWasVisible { try tap(item("chat-composer-input")) }
+        try waitForPostureKeyboard()
+        try checkPostureComposer()
+        stage = "posture-draft-verified"
+    }
+
+    private func checkRequestedRotation(_ requested: UIDeviceOrientation, actual: UIDeviceOrientation,
+                                        axisObserved: Bool) throws {
+        if isDuoTarget {
+            // A Duo's active pane can retain its aspect when the device turns.
+            // Record the app frame separately and exercise its real controls.
+            try require(actual == requested, "Duo device did not report the requested rotation")
+        } else {
+            try require(axisObserved, "Requested native orientation/axis not observed; inspect frames and image")
+        }
+    }
+
+    private func activateRunningPostureApp(for expected: String) throws {
+        try require(isDuoTarget && phase == expected, "Posture check requires the owned Duo phase")
+        stage = expected
+        let state = app.state
+        try require([.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(state),
+                    "Posture check requires the same running app")
+        if state != .runningForeground { app.activate() }
+        try wait("Owned app did not resume") { self.app.state == .runningForeground }
+    }
+
+    private func waitForPostureKeyboard() throws {
+        try wait("Posture check requires visible, hittable software letter keys") {
+            self.visibleAlphabeticKey(in: self.ownedKeyboardFrames()) != nil
+        }
+    }
+
+    private func checkPostureComposer() throws {
+        let input = item("chat-composer-input"), dock = item("chat-composer-dock")
+        let chat = item("workspace-chat"), toolbar = item("chat-composer-toolbar"), send = item("chat-send")
+        try waitForStableFrame(input)
+        try waitForStableFrame(dock)
+        let owners = app.windows.containing(.any, identifier: "chat-composer-input").allElementsBoundByIndex
+        guard let window = owners.filter({ $0.exists && !$0.frame.isEmpty }).min(by: {
+            $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+        }) else { throw NSError(domain: "DuoInstalledAppQA", code: 4,
+                                userInfo: [NSLocalizedDescriptionKey: "Cannot locate the window containing the composer"]) }
+        func clear(_ element: XCUIElement) -> Bool {
+            guard element.exists else { return false }
+            // Accessibility element frames use screen coordinates. The owned
+            // keyboard can sit beside or below the app's pane when folded.
+            let frame = element.frame, keyboards = ownedKeyboardFrames()
+            return !frame.isEmpty && window.frame.contains(frame) && chat.frame.contains(frame) &&
+                dock.frame.contains(frame) && !keyboards.isEmpty && keyboards.allSatisfy { $0.intersection(frame).isEmpty }
+        }
+        let body = item("chat-available-body"), shelves = item("chat-interaction-shelves")
+        let height = body.exists ? body.frame.height - (shelves.exists ? shelves.frame.height : 0) : 0
+        let scrollable = height > 0 && height < 124 && dock.frame.height <= height + 0.5 &&
+            !dock.frame.isEmpty && window.frame.contains(dock.frame) && chat.frame.contains(dock.frame) &&
+            ownedKeyboardFrames().allSatisfy { $0.intersection(dock.frame).isEmpty }
+        func reveal(_ controls: [XCUIElement], inputEnd: Bool) throws {
+            if scrollable {
+                for _ in 0..<3 where !controls.allSatisfy(clear) {
+                    if inputEnd { dock.swipeDown() } else { dock.swipeUp() }
+                    try waitForStableFrame(controls[0])
+                }
+            }
+            try require(controls.allSatisfy(clear), "Composer control is outside its pane or covered by the keyboard")
+        }
+        try reveal([input], inputEnd: true)
+        try require(input.isHittable, "Composer input cannot be tapped")
+        let inputFrame = input.frame
+        try reveal([toolbar, send], inputEnd: false)
+        try require(!send.isEnabled, "Offline posture fixture unexpectedly allows sending")
+        try expectDraft(postureDraft)
+        observations.append(["stage": "posture-composer", "window": rect(window.frame), "chat": rect(chat.frame),
+                             "dock": rect(dock.frame), "input": rect(inputFrame), "toolbar": rect(toolbar.frame),
+                             "send": rect(send.frame), "keyboards": ownedKeyboardFrames().map(rect),
+                             "scrollableTinyComposer": scrollable, "draftRetained": true])
+        if scrollable { try reveal([input], inputEnd: true) }
     }
 
     /// This phase runs against an owned real AgentsServer. The host keeps its
@@ -456,15 +566,27 @@ final class DuoInstalledAppTests: XCTestCase {
         let row = item("chat-row-" + sessionID)
         try require(row.label.contains(title), "Refusing a row without the expected synthetic title")
         try tap(row)
-        try wait("Synthetic chat did not open with the selected title") {
-            self.item("chat-composer-input").isHittable &&
-                self.item("workspace-chat").staticTexts[title].firstMatch.exists
+        // On iPad the header can draw the correct title without exposing a
+        // StaticText nested beneath the workspace AX node. Wait for the chosen
+        // chat's unique rendered message instead. Test hittability when the
+        // field is actually tapped, after the navigation transition settles.
+        try wait("Selected fixture chat did not render its own reply and composer", timeout: 25) {
+            self.selectedChatReply(sessionID) != nil && self.syntheticText(self.offlineCanary) != nil &&
+                self.item("chat-composer-input").exists
         }
-        try wait("Synthetic canary/reply are absent from the selected chat") {
-            self.syntheticText(self.offlineCanary) != nil && self.syntheticText(self.offlineReply) != nil
-        }
+        try waitForStableFrame(item("chat-composer-input"))
         try require(!item("chat-send").isEnabled, "Offline fixture unexpectedly allows sending")
         capture("selected-" + sessionID)
+    }
+
+    private func selectedChatReply(_ sessionID: String) -> XCUIElement? {
+        let backend: String
+        switch sessionID {
+        case offlineCodexID: backend = "codex"
+        case offlineClaudeID: backend = "claude"
+        default: return nil
+        }
+        return syntheticText(offlineReply + " Selected chat: " + backend + ".")
     }
 
     private func syntheticText(_ text: String) -> XCUIElement? {
@@ -693,6 +815,22 @@ final class DuoInstalledAppTests: XCTestCase {
         element.tap()
     }
 
+    private func focusTokenInForm() throws {
+        let token = item("server-profile-token"), scroll = item("server-profile-scroll")
+        // A freshly opened or resumed landscape form may start at its top with
+        // the keyboard closed. Reach the field through the form's own scroll.
+        // An open keyboard must already leave the focused field accessible.
+        if !token.isHittable && ownedKeyboardFrames().isEmpty {
+            try require(scroll.exists && scroll.isHittable, "Server editor cannot scroll to the token")
+            for _ in 0..<3 {
+                if token.isHittable { break }
+                scroll.swipeUp()
+                try waitForStableFrame(token)
+            }
+        }
+        try tap(token)
+    }
+
     private func waitForStableFrame(_ element: XCUIElement) throws {
         var previous: CGRect?
         var stable = 0
@@ -739,13 +877,17 @@ final class DuoInstalledAppTests: XCTestCase {
             .max(by: { $0.width * $0.height < $1.width * $1.height }) ?? app.frame
     }
 
-    private func visibleKeyboardFrames() -> [CGRect] {
+    private func ownedKeyboardFrames() -> [CGRect] {
         app.keyboards.allElementsBoundByIndex.filter { $0.exists }.map(\.frame)
-            .filter { $0.width > 0 && $0.height > 0 && $0.intersects(self.app.frame) }
+            .filter { $0.width > 0 && $0.height > 0 }
     }
 
-    private func visibleAlphabeticKey() -> XCUIElement? {
-        let frames = visibleKeyboardFrames()
+    private func visibleKeyboardFrames() -> [CGRect] {
+        ownedKeyboardFrames().filter { $0.intersects(app.frame) }
+    }
+
+    private func visibleAlphabeticKey(in keyboardFrames: [CGRect]? = nil) -> XCUIElement? {
+        let frames = keyboardFrames ?? visibleKeyboardFrames()
         guard !frames.isEmpty else { return nil }
         // English is an explicit harness prerequisite. Letter keys distinguish
         // a real expanded keyboard from the collapsed accessory/password bar.

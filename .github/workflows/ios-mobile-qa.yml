@@ -27,7 +27,7 @@ on:
         description: Explicit installed-app suite; authenticated fixture runs separately from layout
         required: false
         type: choice
-        options: [layout, server-setup, devicehub-discovery]
+        options: [layout, offline-chat, server-setup, devicehub-discovery, duo-postures]
         default: layout
   # Register this workflow only. A push must never prepare an app.
   push:
@@ -38,7 +38,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.artifact_suite == 'devicehub-discovery' && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' && 'agentsdock-ios-devicehub-discovery' || 'agentsdock-ios-mobile-qa' }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+        inputs.source_sha == github.sha && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' &&
+        (((inputs.artifact_suite == 'layout' || inputs.artifact_suite == 'offline-chat') && contains(fromJSON('["duo","duo-27-1","phone","ipad","phone-and-ipad","all-supported"]'), inputs.artifact_device_target)) ||
+         (inputs.artifact_suite == 'server-setup' && contains(fromJSON('["phone","ipad","phone-and-ipad"]'), inputs.artifact_device_target)) ||
+         ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && contains(fromJSON('["duo","duo-27-1"]'), inputs.artifact_device_target))) &&
+        ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && 'agentsdock-ios-devicehub-discovery' ||
+         format('agentsdock-ios-{0}-qa', inputs.artifact_suite)) ||
+        'agentsdock-ios-mobile-qa' }}
   cancel-in-progress: false
 
 jobs:
@@ -315,7 +324,7 @@ jobs:
   artifact:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && (inputs.artifact_run_id != '' || inputs.artifact_source_sha != '')
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 55 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -356,9 +365,9 @@ jobs:
             *) exit 1 ;;
           esac
           case "$ARTIFACT_SUITE:$ARTIFACT_TARGET_REQUEST:$ARTIFACT_DEVICE_TARGET" in
-            layout:*) ;;
+            layout:*|offline-chat:*) ;;
             server-setup:phone:phone|server-setup:ipad:ipad|server-setup:phone-and-ipad:phone|server-setup:phone-and-ipad:ipad) ;;
-            devicehub-discovery:duo:duo|devicehub-discovery:duo-27-1:duo-27-1) ;;
+            devicehub-discovery:duo:duo|devicehub-discovery:duo-27-1:duo-27-1|duo-postures:duo:duo|duo-postures:duo-27-1:duo-27-1) ;;
             *) exit 1 ;;
           esac
 
@@ -395,12 +404,30 @@ jobs:
           set -euo pipefail
           STATUS_DIR="$RUNNER_TEMP/agentsdock-ios-ui-preflight"
           mkdir "$STATUS_DIR"
-          if ! xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1; then
+          CHECK_BEFORE=0
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1 || CHECK_BEFORE=$?
+          SETUP_STATUS=0
+          if [ "$ARTIFACT_SUITE" = devicehub-discovery ] || [ "$ARTIFACT_SUITE" = duo-postures ] || [ "$CHECK_BEFORE" -ne 0 ]; then
             # Only this already-validated disposable GitHub-hosted Mac is changed.
-            sudo -n /usr/bin/env "DEVELOPER_DIR=$DEVELOPER_DIR" /usr/bin/xcodebuild -runFirstLaunch \
-              >"$STATUS_DIR/setup.log" 2>&1
+            # Shared readiness does not prove that the selected DeviceHub UI is initialized.
+            node --input-type=module <<'JS' || SETUP_STATUS=$?
+          import { spawnSync } from 'node:child_process';
+          import { closeSync, openSync, writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          const directory = path.join(process.env.RUNNER_TEMP, 'agentsdock-ios-ui-preflight');
+          const log = openSync(path.join(directory, 'setup.log'), 'wx', 0o600);
+          const result = spawnSync('/usr/bin/sudo', ['-n', '/usr/bin/env', `DEVELOPER_DIR=${process.env.DEVELOPER_DIR}`,
+            '/usr/bin/xcodebuild', '-runFirstLaunch'], { stdio: ['ignore', log, log], timeout: 300000, killSignal: 'SIGKILL' });
+          closeSync(log);
+          writeFileSync(path.join(directory, 'setup-status.json'), JSON.stringify({ suite: process.env.ARTIFACT_SUITE,
+            status: result.status, signal: result.signal, errorCode: result.error?.code ?? null, timeoutMs: 300000 }) + '\n');
+          process.exitCode = result.status === 0 && !result.error ? 0 : 1;
+          JS
           fi
-          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1
+          CHECK_AFTER=0
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1 || CHECK_AFTER=$?
+          test "$SETUP_STATUS" -eq 0
+          test "$CHECK_AFTER" -eq 0
 
       - id: verified
         name: Download and verify only the pinned unsigned candidate
@@ -459,7 +486,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       - name: Build only the separate DeviceHub discovery runner
-        if: inputs.artifact_suite == 'devicehub-discovery'
+        if: inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures'
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/agentsdock-devicehub-ui-runner"
@@ -487,7 +514,7 @@ jobs:
 
       - id: native
         name: Exercise the same candidate on one fresh explicitly selected device
-        timeout-minutes: 30
+        timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 45 || 30 }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}

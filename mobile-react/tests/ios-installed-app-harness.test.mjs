@@ -69,8 +69,25 @@ for (const phase of ['form', 'offline-chat']) {
   })
 }
 
+test('host posture phases select independent prepare and verify methods for a Duo', t => {
+  for (const [phase, pose, method] of [
+    ['pose-prepare', 'default-unverified', 'testPrepareRetainedDraftForPosture'],
+    ['pose-verify', 'partially-open-tabletop', 'testVerifyRetainedDraftAfterPosture'],
+  ]) {
+    const f = fixture(t)
+    const result = f.invoke(['--target', 'duo-27-1', '--phase', phase, '--pose', pose])
+    assert.equal(result.status, 0, result.stderr)
+    const target = f.read(f.output).TestConfigurations[0].TestTargets[0]
+    assert.deepEqual(target.OnlyTestIdentifiers, [`DuoInstalledAppTests/${method}`])
+    assert.equal(target.EnvironmentVariables.DUO_QA_POSE, pose)
+    assert.equal(target.EnvironmentVariables.DUO_QA_PHASE, phase)
+  }
+})
+
 test('unknown phase/target and mismatched pose cannot mislabel native acceptance', t => {
   for (const args of [
+    ['--phase', 'pose-verify', '--pose', 'default-unverified'],
+    ['--phase', 'pose-prepare', '--target', 'phone', '--pose', 'not-applicable-standard-device'],
     ['--phase', 'live-chat'], ['--target', 'desktop'], ['--target', 'phone'], ['--target', 'ipad'],
     ['--target', 'duo', '--pose', 'not-applicable-standard-device'],
     ['--target', 'duo-27-1', '--pose', 'not-applicable-standard-device'],

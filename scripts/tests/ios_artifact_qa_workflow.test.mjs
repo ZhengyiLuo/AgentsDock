@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 const workflow = readFileSync(new URL('../../.github/workflows/ios-mobile-qa.yml', import.meta.url), 'utf8')
 const job = workflow.split('\n  artifact:\n')[1]
@@ -77,7 +78,11 @@ test('reuse validates provenance before building only an isolated UI test runner
   assert.match(job, /node --test [^\n]*tests\/ios-offline-chat-fixture\.test\.mjs [^\n]*tests\/ios-installed-app-harness\.test\.mjs/)
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('GH_TOKEN:'))
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('scripts/ios-artifact-native-qa.mjs'))
-  assert.match(job, /sudo -n \/usr\/bin\/env "DEVELOPER_DIR=\$DEVELOPER_DIR" \/usr\/bin\/xcodebuild -runFirstLaunch/)
+  assert.match(job, /if \[ "\$ARTIFACT_SUITE" = devicehub-discovery \] \|\| \[ "\$ARTIFACT_SUITE" = duo-postures \] \|\| \[ "\$CHECK_BEFORE" -ne 0 \]; then/)
+  assert.match(job, /spawnSync\('\/usr\/bin\/sudo', \['-n', '\/usr\/bin\/env', `DEVELOPER_DIR=\$\{process\.env\.DEVELOPER_DIR\}`,[^]*?'\/usr\/bin\/xcodebuild', '-runFirstLaunch'\]/)
+  assert.match(job, /timeout: 300000, killSignal: 'SIGKILL'/)
+  assert.match(job, /setup-status\.json/)
+  assert.ok(job.indexOf('check-after.log') < job.indexOf('test "$SETUP_STATUS" -eq 0'))
   assert.equal((job.match(/-checkFirstLaunchStatus/g) ?? []).length, 2)
   assert.ok(job.indexOf('scripts/ios-qa-artifact.mjs') < job.indexOf('xcodebuild -quiet build-for-testing'))
   assert.match(job, /assert\.match\(execFileSync\('xcodebuild', \['-version'\]/)
@@ -89,8 +94,8 @@ test('reuse validates provenance before building only an isolated UI test runner
 })
 
 test('native evidence survives test failures and cleanup targets only its orchestrator receipt', () => {
-  assert.match(job, /timeout-minutes: 40/)
-  assert.match(job, /- id: native\n        name: [^\n]+\n        timeout-minutes: 30\n/)
+  assert.ok(job.includes("timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 55 || 40 }}"))
+  assert.match(job, /- id: native\n        name: [^\n]+\n        timeout-minutes: \$\{\{ inputs\.artifact_suite == 'duo-postures' && 45 \|\| 30 \}\}\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs --cleanup/)
   assert.match(job, /always\(\) && steps\.native\.outcome != '' && steps\.native\.outcome != 'skipped'/)
@@ -105,7 +110,7 @@ test('native evidence survives test failures and cleanup targets only its orches
 })
 
 test('authenticated setup is explicit, isolated and cannot upload its private tree', () => {
-  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, server-setup, devicehub-discovery\]\n        default: layout/)
+  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, offline-chat, server-setup, devicehub-discovery, duo-postures\]\n        default: layout/)
   assert.match(job, /ARTIFACT_SUITE: \$\{\{ inputs\.artifact_suite \}\}/)
   const runtimeStep = job.split('name: Prepare only the isolated real-server fixture runtime\n')[1].split('\n      - ')[0]
   assert.match(runtimeStep, /if: inputs\.artifact_suite == 'server-setup'/)
@@ -116,7 +121,6 @@ test('authenticated setup is explicit, isolated and cannot upload its private tr
 })
 
 test('DeviceHub discovery has an independent bounded runner and concurrency group', () => {
-  assert.match(workflow, /group: \$\{\{ inputs\.artifact_suite == 'devicehub-discovery' && inputs\.artifact_run_id != '' && inputs\.artifact_source_sha != '' && 'agentsdock-ios-devicehub-discovery' \|\| 'agentsdock-ios-mobile-qa' \}\}/)
   assert.match(workflow, /cancel-in-progress: false/)
   const step = job.split('name: Build only the separate DeviceHub discovery runner\n')[1].split('\n      - ')[0]
   assert.match(step, /if: inputs\.artifact_suite == 'devicehub-discovery'/)
@@ -126,12 +130,39 @@ test('DeviceHub discovery has an independent bounded runner and concurrency grou
   assert.match(job, /python3 -m unittest discover -s mobile-react\/tests\/devicehub-qa -p test_configure\.py/)
 })
 
+test('complete artifact requests cannot replace a source build pending in its separate group', () => {
+  const expression = workflow.match(/concurrency:\n  group: >-\n    \$\{\{ ([^]*?) \}\}\n  cancel-in-progress: false/)?.[1]
+  assert.ok(expression)
+  const github = { event_name: 'workflow_dispatch', repository: 'ZhengyiLuo/AgentsDock',
+    ref: 'refs/heads/release/qa', sha: 'a'.repeat(40) }
+  const inputs = { source_sha: github.sha, artifact_run_id: '123', artifact_source_sha: 'b'.repeat(40),
+    artifact_suite: 'layout', artifact_device_target: 'all-supported' }
+  const group = (inputChanges = {}, githubChanges = {}) => runInNewContext(expression,
+    { inputs: { ...inputs, ...inputChanges }, github: { ...github, ...githubChanges },
+      startsWith: (value, prefix) => value.startsWith(prefix), contains: (array, value) => array.includes(value), fromJSON: JSON.parse,
+      format: (pattern, value) => pattern.replace('{0}', value) })
+  const source = group({ artifact_run_id: '', artifact_source_sha: '' })
+  assert.equal(source, 'agentsdock-ios-mobile-qa')
+  assert.equal(group(), 'agentsdock-ios-layout-qa')
+  assert.equal(group({ artifact_suite: 'offline-chat' }), 'agentsdock-ios-offline-chat-qa')
+  assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-server-setup-qa')
+  assert.equal(group({ artifact_suite: 'devicehub-discovery', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
+  assert.equal(group({ artifact_suite: 'duo-postures', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
+  for (const changes of [{ artifact_run_id: '' }, { artifact_source_sha: '' }, { source_sha: 'c'.repeat(40) },
+    { artifact_suite: 'unknown' }, { artifact_device_target: 'unknown' },
+    { artifact_suite: 'server-setup', artifact_device_target: 'duo' },
+    { artifact_suite: 'devicehub-discovery', artifact_device_target: 'phone' }]) assert.equal(group(changes), source)
+  for (const changes of [{ event_name: 'push' }, { repository: 'fork/AgentsDock' }, { ref: 'refs/pull/1/head' }]) {
+    assert.equal(group({}, changes), source)
+  }
+})
+
 test('artifact job shell and SDK checks parse without running any native or network action', () => {
   assert.equal(bodies.length, 6)
   for (const body of bodies) {
     const shell = spawnSync('/bin/bash', ['--noprofile', '--norc', '-n'], { input: body, encoding: 'utf8' })
     assert.equal(shell.status, 0, shell.stderr)
-    const js = body.match(/node --input-type=module <<'JS'\n([^]*?)\nJS(?:\n|$)/)?.[1]
+    const js = body.match(/node --input-type=module <<'JS'(?: \|\| SETUP_STATUS=\$\?)?\n([^]*?)\nJS(?:\n|$)/)?.[1]
     if (js) {
       const checked = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: js, encoding: 'utf8' })
       assert.equal(checked.status, 0, checked.stderr)
