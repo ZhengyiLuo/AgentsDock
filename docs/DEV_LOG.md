@@ -34,8 +34,21 @@
   actual busy/queued provider work, interactive setup and logout/reboot remain
   unobserved. Reports preserve publicationEligible/releaseAcceptance false;
   native Windows updater acceptance is also not established.
-- Public distribution is in progress. No existing installation or production
-  server was changed.
+- [Matched npm publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46234179064)
+  passed, publishing both `agentsdock` and `@agentsdock/server`. Their public
+  archive bytes match the accepted receipts; both `beta` tags are beta.9 and
+  both stable `latest` tags remain 1.0.11. A fresh isolated scripts-disabled
+  registry installation and installed CLI help passed.
+- [Desktop publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46234843521)
+  reverified all four native platforms and published the unchanged build 1279
+  to the [canonical release](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.12-beta.9)
+  and [legacy desktop feed](https://github.com/ZhengyiLuo/AgentsDock-Releases/releases/tag/v1.0.12-beta.9).
+  Both public pages respond anonymously, all 16 assets on each feed match the
+  accepted checksum inventory, and the source tag resolves to the frozen source.
+  The [signed server bridge](https://github.com/ZhengyiLuo/AgentsServer/releases/tag/v1.0.12-beta.9)
+  is public with identical runtime contents and executable permissions. Stable
+  desktop feeds remain 1.0.11. No existing installation or production server
+  was changed. The provider and migration acceptance limitations above remain.
 
 ## 2026-11-27 — Prepare beta.8 Mac candidate and verify desktop controls
 
