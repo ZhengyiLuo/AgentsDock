@@ -62,7 +62,7 @@ test('DeviceHub AX capture is bounded, read-only and excludes other application 
   assert.match(source, /applicationProcesses\.whose\(\{ bundleIdentifier: bundleId \}\)/)
   assert.match(source, /maxNodes = 500/)
   assert.match(source, /maxDepth = 14/)
-  assert.match(source, /deadlineMs = 20000/)
+  assert.match(source, /deadlineMs = args\[2\] === '--readiness-probe' \? 6000 : 20000/)
   assert.match(source, /title\.includes\(windowNameScope\)/)
   assert.match(source, /hostedFullWindows = args\[1\] === '--hosted-full-window-trees'/)
   assert.match(source, /item\.ownedWindowMatches = matchingWindows/)

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, runArtifactNativeQA, simulatorDisplays, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { runInNewContext } from 'node:vm'
+import { captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, ownedDeviceHubEvidence, runArtifactNativeQA, simulatorDisplays, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -20,6 +21,113 @@ const verification = { schemaVersion: 1, verified: true, source: context.source,
   runId: '111111', artifactId: '222222', manifest: { sourceCommit: context.source, ...hashes } }
 const owned = { schemaVersion: 1, ...context, udid, runtime: runtime.identifier, deviceType: DUO_DEVICE_TYPE }
 const actual = { udid, name: context.name, deviceTypeIdentifier: DUO_DEVICE_TYPE, state: 'Booted' }
+const axSnapshot = (windows = [], status = 'captured') => ({ bundleId: 'com.apple.dt.Devices', status,
+  processes: [{ windowCount: windows.length, menuBarCount: 1, windows }] })
+
+test('DeviceHub discovery requires exact owned evidence and does not infer selection from similar names or menus', () => {
+  const snapshot = axSnapshot([{ role: 'AXWindow', children: [
+    { role: 'AXRow', selected: true, children: [{ role: 'AXStaticText', value: owned.name }] },
+    { role: 'AXRow', name: `${owned.name}-unrelated`, selected: true },
+    { role: 'AXButton', identifier: udid.toLowerCase() },
+    { role: 'AXRow', identifier: `TableRow.Device.${udid.toLowerCase()}`, selected: true },
+  ] }])
+  assert.deepEqual(ownedDeviceHubEvidence(snapshot, owned).matches.map(item => [item.matchedBy, item.selected]),
+    [['name', true], ['uuid', false], ['uuid', true]])
+  const evidence = ownedDeviceHubEvidence(snapshot, owned)
+  assert.equal(evidence.selectionStatus, 'observed_selected')
+  assert.equal(evidence.selectionPerformed, false)
+  assert.equal(evidence.postureActionsPerformed, false)
+  assert.equal(ownedDeviceHubEvidence(axSnapshot([{ name: `${owned.name}-other` }]), owned).matches.length, 0)
+  for (const identifier of [`prefix.TableRow.Device.${udid}`, `TableRow.Device.${udid}-other`, `TableRow.Other.${udid}`]) {
+    assert.equal(ownedDeviceHubEvidence(axSnapshot([{ role: 'AXRow', identifier, selected: true }]), owned).matches.length, 0)
+  }
+  assert.equal(ownedDeviceHubEvidence({ ...axSnapshot(), menuDetails: [{ name: owned.name }] }, owned).matches.length, 0)
+  assert.equal(ownedDeviceHubEvidence(axSnapshot([{ title: owned.name }]), owned).selectionStatus, 'observed_not_confirmed')
+  assert.throws(() => ownedDeviceHubEvidence({ ...snapshot, bundleId: 'other.app' }, owned))
+  assert.equal(ownedDeviceHubEvidence(axSnapshot(Array.from({ length: 1000 }, () => ({ name: owned.name }))), owned).matches.length, 16)
+})
+
+for (const scenario of ['delayed-ready', 'permission-denied', 'no-windows', 'wrong-target', 'hung-probes', 'launch-failed']) {
+  test(`DeviceHub foreground discovery preserves bounded ${scenario} evidence without UI mutations`, async () => {
+    const evidence = {}, calls = [], waits = []
+    let clock = 0, probes = 0
+    const result = await captureDeviceHubReadiness({ owned, stage: 'before-tests',
+      deviceHub: '/Xcode/DeviceHub.app', script: '/repo/ios-devicehub-ax.js', now: () => clock,
+      write: (name, value) => { evidence[name] = structuredClone(value) },
+      wait: async ms => { waits.push(ms); clock += ms },
+      run(command, args, timeout) {
+        assert.ok(timeout > 0 && Number.isInteger(timeout) && timeout <= 45_000 - clock)
+        calls.push([command, args, timeout])
+        if (command === '/usr/bin/open') {
+          assert.deepEqual(args, ['-a', '/Xcode/DeviceHub.app'])
+          if (scenario === 'launch-failed') throw new Error('Launch Services unavailable')
+          clock += 1000
+          return ''
+        }
+        assert.equal(command, '/usr/bin/osascript')
+        assert.deepEqual(args, ['-l', 'JavaScript', '/repo/ios-devicehub-ax.js', owned.name,
+          '--hosted-full-window-trees', '--readiness-probe'])
+        probes += 1
+        if (scenario === 'hung-probes') { clock += timeout; throw new Error('probe timed out') }
+        clock += 100
+        if (scenario === 'permission-denied') return JSON.stringify(axSnapshot([], 'permission_denied'))
+        if (scenario === 'no-windows') return JSON.stringify(axSnapshot([], 'no_ui'))
+        if (scenario === 'wrong-target') return JSON.stringify(axSnapshot([{ role: 'AXWindow', name: `${owned.name}-other` }]))
+        return JSON.stringify(probes < 3 ? axSnapshot([], 'no_ui') : axSnapshot([{ role: 'AXWindow', name: owned.name }]))
+      },
+    })
+    assert.ok(clock <= 45_000, `Discovery exceeded its total deadline: ${clock}`)
+    const report = evidence['before-tests-devicehub-readiness.json']
+    assert.equal(report.selectionPerformed, false)
+    assert.equal(report.postureActionsPerformed, false)
+    const expected = { 'delayed-ready': 'owned_target_observed', 'permission-denied': 'permission_denied',
+      'no-windows': 'window_readiness_timeout', 'wrong-target': 'windows_ready_owned_target_missing',
+      'hung-probes': 'window_readiness_timeout', 'launch-failed': 'launch_failed' }[scenario]
+    assert.equal(result.status, expected)
+    if (scenario === 'delayed-ready') {
+      assert.equal(probes, 3)
+      assert.equal(report.attempts[0].status, 'no_ui')
+      assert.equal(report.attempts[2].exactTargetMatches, 1)
+      assert.ok(evidence['before-tests-devicehub-ax-03.json'])
+      assert.equal(result.ownedTarget.selectionStatus, 'observed_not_confirmed')
+    }
+    if (scenario === 'permission-denied') { assert.equal(probes, 1); assert.equal(waits.length, 0) }
+    if (scenario === 'hung-probes') assert.equal(report.attempts[0].status, 'probe_failed')
+    if (scenario === 'launch-failed') assert.equal(probes, 0)
+  })
+}
+
+test('hosted AX discovery bounds selected/value/actions and never invokes an action', () => {
+  const source = readFileSync(new URL('../scripts/ios-devicehub-ax.js', import.meta.url), 'utf8')
+  let actionQueries = 0
+  const element = { properties: () => ({ role: 'AXRow', name: owned.name }),
+    attributes: { byName: key => ({ value: () => ({ AXIdentifier: udid, AXSelected: true, AXValue: 'v'.repeat(500) })[key] }) },
+    actions: () => { actionQueries += 1; return Array.from({ length: 20 }, () => ({ name: () => 'a'.repeat(100) })) },
+    uiElements: () => [] }
+  const process = { windows: () => [{ ...element, name: () => owned.name }], menuBars: () => [],
+    name: () => 'DeviceHub', unixId: () => 123 }
+  const Application = name => {
+    assert.equal(name, 'System Events')
+    return { applicationProcesses: { whose: query => {
+      assert.equal(query.bundleIdentifier, 'com.apple.dt.Devices')
+      return () => [process]
+    } } }
+  }
+  const inspect = runInNewContext(`${source}\nrun`, { Application })
+  const hosted = JSON.parse(inspect([owned.name, '--hosted-full-window-trees', '--readiness-probe']))
+  const row = hosted.processes[0].windows[0]
+  assert.equal(row.selected, true)
+  assert.equal(row.value.length, 256)
+  assert.equal(row.actions.length, 8)
+  assert.equal(row.actions[0].length, 80)
+  assert.equal(hosted.readOnly, true)
+  const local = JSON.parse(inspect([owned.name]))
+  assert.equal(local.processes[0].windows[0].selected, undefined)
+  assert.equal(local.processes[0].windows[0].value, undefined)
+  assert.equal(local.processes[0].windows[0].actions, undefined)
+  assert.equal(actionQueries, 1)
+})
+
 // Minimal public display metadata from the SDK27.2 enumerate format. Host port,
 // renderer, audio inventory and UUIDs are intentionally excluded.
 const displayEnumeration = `Port:

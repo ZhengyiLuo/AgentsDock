@@ -49,6 +49,91 @@ export function captureSimulatorDisplays({ run, udid, directory, stage }) {
   return { displays, screenshots, errors, postureInference: 'none' }
 }
 
+export function ownedDeviceHubEvidence(snapshot, owned) {
+  assert.equal(snapshot.bundleId, 'com.apple.dt.Devices')
+  assert.match(owned.udid, UUID)
+  assert.ok(typeof owned.name === 'string' && owned.name.length > 0)
+  const matches = []
+  let nodes = 0
+  const visit = (node, ancestors, location, depth) => {
+    if (!node || typeof node !== 'object' || ++nodes > 500 || depth > 14 || matches.length >= 16) return
+    const fields = ['name', 'title', 'identifier', 'value']
+    // TableRow.Device.<UUID> is an observed DeviceHub AX identifier, not a
+    // guessed command or substring match against an unrelated device row.
+    const exactRow = typeof node.identifier === 'string' &&
+      node.identifier.toLowerCase() === `TableRow.Device.${owned.udid}`.toLowerCase()
+    const matchedBy = exactRow || fields.some(key => typeof node[key] === 'string' && node[key].toLowerCase() === owned.udid.toLowerCase())
+      ? 'uuid' : fields.some(key => node[key] === owned.name) ? 'name' : null
+    if (matchedBy) matches.push({ matchedBy, location, role: node.role ?? 'unreported',
+      selected: node.selected === true || ancestors.some(parent => parent.role === 'AXRow' && parent.selected === true) })
+    if (Array.isArray(node.children)) node.children.slice(0, 500).forEach((child, index) =>
+      visit(child, [...ancestors, node], `${location}.${index}`, depth + 1))
+  }
+  const processes = Array.isArray(snapshot.processes) ? snapshot.processes.slice(0, 8) : []
+  processes.forEach((process, processIndex) => {
+    if (Array.isArray(process.windows)) process.windows.slice(0, 32).forEach((window, windowIndex) =>
+      visit(window, [], `${processIndex}.${windowIndex}`, 0))
+  })
+  return { windowsPresent: processes.some(process => process.windowCount > 0), matches,
+    selectionStatus: matches.some(match => match.selected) ? 'observed_selected'
+      : matches.length ? 'observed_not_confirmed' : 'not_observed',
+    selectionPerformed: false, postureActionsPerformed: false }
+}
+
+export async function captureDeviceHubReadiness({ run, write, wait, owned, stage, deviceHub, script,
+  now = () => performance.now() }) {
+  const started = now()
+  const remaining = () => Math.max(0, Math.floor(45_000 - (now() - started)))
+  const report = { schemaVersion: 1, status: 'starting', deadlineMs: 45_000,
+    ownedDevice: { name: owned.name, udid: owned.udid }, attempts: [],
+    selectionPerformed: false, postureActionsPerformed: false }
+  let snapshot
+  try {
+    // This function is called only after the hosted runner/ownership gates.
+    // Foreground launch allows the disposable runner to create a real window.
+    run('/usr/bin/open', ['-a', deviceHub], Math.min(15_000, remaining()))
+    for (let attempt = 1; attempt <= 45 && remaining() > 0; attempt += 1) {
+      const entry = { attempt, elapsedMs: Math.round(now() - started) }
+      try {
+        snapshot = JSON.parse(run('/usr/bin/osascript', ['-l', 'JavaScript', script,
+          owned.name, '--hosted-full-window-trees', '--readiness-probe'], Math.min(8_000, remaining())))
+        const file = `${stage}-devicehub-ax-${String(attempt).padStart(2, '0')}.json`
+        write(file, snapshot)
+        entry.path = file
+        entry.status = snapshot.status
+        if (snapshot.status === 'permission_denied') {
+          report.status = 'permission_denied'
+          report.attempts.push(entry)
+          break
+        }
+        report.ownedTarget = ownedDeviceHubEvidence(snapshot, owned)
+        entry.windowsPresent = report.ownedTarget.windowsPresent
+        entry.exactTargetMatches = report.ownedTarget.matches.length
+        if (['captured', 'partial'].includes(snapshot.status) && report.ownedTarget.windowsPresent && entry.exactTargetMatches > 0) {
+          report.status = 'owned_target_observed'
+          report.attempts.push(entry)
+          break
+        }
+      } catch (error) {
+        entry.status = 'probe_failed'
+        entry.error = String(error.message).slice(0, 2000)
+      }
+      report.attempts.push(entry)
+      if (remaining() > 0) await wait(Math.min(1_000, remaining()))
+    }
+    if (report.status === 'starting') report.status = report.ownedTarget?.windowsPresent
+      ? 'windows_ready_owned_target_missing' : 'window_readiness_timeout'
+  } catch (error) {
+    report.status = 'launch_failed'
+    report.error = String(error.message).slice(0, 2000)
+  }
+  report.elapsedMs = Math.round(now() - started)
+  if (snapshot) write(`${stage}-devicehub-ax.json`, snapshot)
+  write(`${stage}-devicehub-readiness.json`, report)
+  return { status: report.status, path: `${stage}-devicehub-readiness.json`,
+    ownedTarget: report.ownedTarget ?? null }
+}
+
 export function hostedContext(env, platform = process.platform) {
   assert.equal(platform, 'darwin', 'Native QA runs only on a macOS hosted runner')
   assert.equal(env.GITHUB_ACTIONS, 'true')
@@ -294,13 +379,11 @@ async function main() {
       },
       captureAX: async (stage, owned) => {
         assert.ok(process.env.DEVELOPER_DIR, 'Explicit Xcode developer directory required')
+        validateOwnership(owned, context)
         const deviceHub = path.resolve(process.env.DEVELOPER_DIR, '../Applications/DeviceHub.app')
-        run('/usr/bin/open', ['-g', '-a', deviceHub], 15_000)
-        await new Promise(resolve => setTimeout(resolve, 2_000))
-        const snapshot = JSON.parse(run('/usr/bin/osascript', ['-l', 'JavaScript',
-          path.join(scriptDirectory, 'ios-devicehub-ax.js'), owned.name, '--hosted-full-window-trees'], 30_000))
-        write(`${stage}-devicehub-ax.json`, snapshot)
-        return { status: snapshot.status, path: `${stage}-devicehub-ax.json` }
+        return captureDeviceHubReadiness({ run, write, owned, stage, deviceHub,
+          wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+          script: path.join(scriptDirectory, 'ios-devicehub-ax.js') })
       },
     })
     console.log(JSON.stringify({ status: report.status, evidence: directory,
