@@ -9,6 +9,13 @@
   multiple chat panes are not included.
 - Keep the active chat mounted through rotation, resizing, and sidebar toggles
   so layout changes do not discard unsent composer state.
+- Observe active UIKit division and occlusion regions for folded displays.
+  Place book-mode chat and navigation in separate usable panels and keep
+  tabletop content in the usable upper panel. Bound composer, goal, queue and
+  interaction shelves by the space remaining after keyboard avoidance; very
+  short windows retain a scrollable input and toolbar.
+- Require Xcode 27 and iOS SDK 27.1 or newer in both Simulator and TestFlight
+  packaging, including verification of the compiled application's SDK metadata.
 - Refresh only native text paragraphs whose measured width changes, preventing
   right-edge clipping after rotation while retaining the chat, draft and
   streaming paragraphs at unchanged widths.
@@ -19,8 +26,8 @@
 - Reproduced the existing token-field occlusion in the native iPad Simulator
   by rotating with the keyboard open. Added focus-navigation, width-boundary,
   and mounted-draft regressions. Candidate native acceptance and TestFlight
-  0.1.4 (199) availability are pending; exact iPhone Duo runtime acceptance is
-  not yet available.
+  0.1.4 (199) availability are pending; exact iPhone Duo folded/tabletop native
+  acceptance remains pending.
 
 ## 2026-11-28 — Keep workspace tab dragging within the tab strip
 

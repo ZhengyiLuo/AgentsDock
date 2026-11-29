@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AccessibilityInfo, ActivityIndicator, BackHandler, Linking, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Linking, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import { useShallow } from 'zustand/react/shallow'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
@@ -9,6 +9,8 @@ import { AlertCircle, Settings, X } from 'lucide-react-native'
 import { trackEvent } from '../lib/analytics'
 import { dismissAppKeyboard, useAppKeyboardLifecycle } from '../lib/app-keyboard'
 import { chatWorkspaceLayout } from '../lib/chat-layout'
+import { workspaceRegionFrames } from '../lib/workspace-regions'
+import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
 import { shouldPresentServerSetup } from '../lib/first-launch'
 import { fullscreenModalTopPadding } from '../lib/fullscreen-modal-layout'
 import { profileNamespace } from '../lib/server-profiles'
@@ -84,6 +86,8 @@ function AppShellContent() {
   const switchServerProfile = useAppStore(state => state.switchServerProfile)
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [sidebarVisible, setSidebarVisible] = useState(true)
+  const [nativeGeometry, setNativeGeometry] = useState<LayoutGeometrySnapshot | null>(null)
+  const [workspaceViewport, setWorkspaceViewport] = useState<{ width: number; height: number; y: number; windowWidth: number; windowHeight: number } | null>(null)
   const [inspectorVisible, setInspectorVisible] = useState(true)
   const [settings, setSettings] = useState(false)
   const settingsNextServerGeneration = useRef<number | null>(null)
@@ -109,12 +113,26 @@ function AppShellContent() {
   const [modalGeneration, setModalGeneration] = useState(profileGeneration)
   const modalScopeCurrent = modalGeneration === profileGeneration
   const availableWidth = Math.max(0, width - insets.left - insets.right)
-  const chatLayout = chatWorkspaceLayout(availableWidth, height)
-  const compact = chatLayout.compact
-  const showInspector = chatLayout.inlineInspectorAvailable && inspectorVisible
+  const viewportCurrent = workspaceViewport?.windowWidth === width && workspaceViewport?.windowHeight === height
+  const workspaceWidth = viewportCurrent ? workspaceViewport.width : availableWidth
+  const workspaceHeight = viewportCurrent ? workspaceViewport.height : Math.max(0, height - insets.top)
+  const workspaceTop = viewportCurrent ? workspaceViewport.y : 0
   const showSidebar = sidebarVisible || !selected
-  const chatWidth = availableWidth - (compact || !showSidebar ? 0 : chatLayout.sidebarWidth)
+  const regionFrames = workspaceRegionFrames(workspaceWidth, workspaceHeight, nativeGeometry, showSidebar)
+  const chatLayout = chatWorkspaceLayout(workspaceWidth, workspaceHeight)
+  const compact = regionFrames?.compact ?? chatLayout.compact
+  const inlineInspectorAvailable = !regionFrames && chatLayout.inlineInspectorAvailable
+  const showInspector = inlineInspectorAvailable && inspectorVisible
+  const chatWidth = regionFrames?.chat.width ?? workspaceWidth - (compact || !showSidebar ? 0 : chatLayout.sidebarWidth)
     - (showInspector && selected ? chatLayout.inspectorWidth : 0)
+  const chatHeight = regionFrames?.chat.height ?? workspaceHeight
+  const chatTop = workspaceTop + (regionFrames?.chat.y ?? 0)
+  const chatBottomSafeArea = regionFrames && regionFrames.chat.y + regionFrames.chat.height < workspaceHeight - 1 ? 0 : insets.bottom
+  const measureWorkspace = useCallback((event: LayoutChangeEvent) => {
+    const { width: nextWidth, height: nextHeight, y } = event.nativeEvent.layout
+    setWorkspaceViewport(current => current?.width === nextWidth && current.height === nextHeight && current.y === y && current.windowWidth === width && current.windowHeight === height
+      ? current : { width: nextWidth, height: nextHeight, y, windowWidth: width, windowHeight: height })
+  }, [height, width])
   const profileConnectionSignature = JSON.stringify(profiles.map(profile => [profile.id, profile.serverURL, profile.serverURLs, profile.serverIdentity, profile.credentialVersion, profile.serverConfigured]))
   const reachabilitySignature = useRef(profileConnectionSignature)
   useEffect(() => {
@@ -433,15 +451,17 @@ function AppShellContent() {
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
   const sidebar = <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onNewChat={() => void quickNewChat()} onOpenChat={() => { trackEvent('chat_opened'); openMobileChat() }} />
   const chat = selected
-    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} compact={compact} contentWidth={chatWidth} sidebarVisible={showSidebar} onToggleSidebar={() => setSidebarVisible(value => !value)} inlineInspectorAvailable={chatLayout.inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
+    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={() => setSidebarVisible(value => !value)} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
     : <NoChat connecting={connecting} onSettings={() => openServers('manage')} />
 
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>
     <AndroidUpdateCoordinator />
     {error && !showServerSetup ? <View testID="global-error-slot" style={styles.errorSlot}><View style={[styles.error, { backgroundColor: colors.surface, borderColor: colors.red }]}><AlertCircle size={17} color={colors.red} /><View style={styles.errorContent}><Text style={[styles.errorText, { color: colors.text }]} numberOfLines={canCancelPendingServerUpdate ? 4 : 3}>{error}</Text>{canCancelPendingServerUpdate ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel scheduled server update" accessibilityHint="Cancels the pending update so messages can be sent again" accessibilityState={{ disabled: cancelingServerUpdate, busy: cancelingServerUpdate }} testID="error-cancel-server-update" disabled={cancelingServerUpdate} onPress={() => { void cancelCurrentServerUpdate() }} style={({ pressed }) => [styles.errorAction, { backgroundColor: colors.raised, borderColor: colors.border, opacity: cancelingServerUpdate ? 0.45 : pressed ? 0.68 : 1 }]}>{cancelingServerUpdate ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[styles.errorActionText, { color: colors.blue }]} localize>Cancel update</Text>}</Pressable> : null}</View>{!canCancelPendingServerUpdate ? <IconButton icon={Settings} size={15} onPress={openSettings} label="Settings" testID="error-settings" /> : null}<IconButton icon={X} size={15} onPress={clearError} disabled={cancelingServerUpdate} label="Dismiss" testID="error-dismiss" /></View></View> : null}
-    <AdaptiveChatWorkspace compact={compact} chatOpen={modalScopeCurrent && mobileChatOpen && Boolean(selected)} sidebarVisible={showSidebar} sidebarWidth={chatLayout.sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
+    <AdaptiveChatWorkspace compact={compact} chatOpen={modalScopeCurrent && mobileChatOpen && Boolean(selected)} sidebarVisible={showSidebar} sidebarWidth={regionFrames?.sidebar.width ?? chatLayout.sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
+      regionFrames={regionFrames} onLayout={measureWorkspace}
+      geometryObserver={<LayoutGeometryObserver onGeometryChange={setNativeGeometry} />}
       sidebar={sidebar}
-      chat={<MobileChatPane compact={compact} active={!compact || mobileChatOpen} width={availableWidth} backgroundColor={colors.background} onClose={closeMobileChat}>{chat}</MobileChatPane>}
+      chat={<MobileChatPane compact={compact} active={!compact || mobileChatOpen} width={chatWidth} backgroundColor={colors.background} onClose={closeMobileChat}>{chat}</MobileChatPane>}
       inspector={showInspector && selected && !isWelcomeSession(selected.id) ? <Inspector key={`inspector:${connectionKey}:${selected.id}`} sessionId={selected.id} onDigest={() => openInspectorAction('digest')} onJob={jobId => openInspectorAction('job', jobId)} onTerminal={() => openInspectorAction('terminal')} onProcesses={() => openInspectorAction('processes')} onTmux={() => openInspectorAction('tmux')} /> : null}
     />
 

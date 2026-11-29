@@ -12,8 +12,8 @@ test('only a canonical manually dispatched exact SHA may prepare a native QA app
   assert.match(workflow, /branches: \[release\/mobile-goal-queue-190\]/)
   assert.match(workflow, /paths: \[\.github\/workflows\/ios-mobile-qa\.yml\]/)
   assert.match(workflow, /if: github\.event_name == 'workflow_dispatch' && github\.repository == 'ZhengyiLuo\/AgentsDock' && \(github\.ref == 'refs\/heads\/main' \|\| startsWith\(github\.ref, 'refs\/heads\/release\/'\)\)/)
-  assert.match(workflow, /runs-on: macos-26/)
-  assert.match(workflow, /DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer/)
+  assert.match(workflow, /runs-on: xcode-27/)
+  assert.match(workflow, /DEVELOPER_DIR: \/Applications\/Xcode_27\.2\.app\/Contents\/Developer/)
   assert.match(workflow, /persist-credentials: false/)
   assert.match(workflow, /cancel-in-progress: false/)
   assert.equal((workflow.match(/test "\$RUNNER_ENVIRONMENT" = github-hosted/g) ?? []).length, 2)
@@ -24,6 +24,7 @@ test('only a canonical manually dispatched exact SHA may prepare a native QA app
     'actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0',
     'pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271',
     'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+    'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
     'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
   ])
 })
@@ -77,11 +78,11 @@ test('dependency generation and native verification precede an unsigned Simulato
   assert.match(workflow, /CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build/)
   assert.match(workflow, /-derivedDataPath "\$RUNNER_TEMP\/agentsdock-ios-qa-derived-data"/)
   assert.ok(workflow.indexOf('pnpm verify:ios-native') < workflow.indexOf('xcodebuild -quiet'))
-  assert.ok(workflow.indexOf('pnpm verify:ios-archive-abi') < workflow.indexOf('uses: actions/upload-artifact@'))
+  assert.ok(workflow.indexOf('pnpm verify:ios-archive-abi') < workflow.indexOf('name: Retain only the reviewed Simulator candidate'))
 })
 
-test('artifact is exactly the app and manifest, with source and program hashes but no runtime state', () => {
-  assert.equal((workflow.match(/uses: actions\/upload-artifact@/g) ?? []).length, 1)
+test('candidate artifact is exactly the app and manifest, separate from bounded smoke evidence', () => {
+  assert.equal((workflow.match(/uses: actions\/upload-artifact@/g) ?? []).length, 2)
   assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/agentsdock-ios-simulator-qa\.tar\.gz/)
   assert.match(workflow, /-C "\$STAGE" AgentsDock\.app manifest\.json/)
   assert.match(workflow, /sourceCommit: process\.env\.SOURCE_SHA/)
@@ -96,7 +97,7 @@ test('artifact is exactly the app and manifest, with source and program hashes b
 })
 
 test('inline shell and manifest JavaScript parse without building, signing or network access', () => {
-  assert.equal(shellBodies.length, 6)
+  assert.equal(shellBodies.length, 8)
   let javaScriptBodies = 0
   for (const body of shellBodies) {
     const bash = spawnSync('/bin/bash', ['--noprofile', '--norc', '-n'], { input: body, encoding: 'utf8' })
@@ -107,5 +108,19 @@ test('inline shell and manifest JavaScript parse without building, signing or ne
     const syntax = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: js, encoding: 'utf8' })
     assert.equal(syntax.status, 0, syntax.stderr)
   }
-  assert.equal(javaScriptBodies, 1)
+  assert.equal(javaScriptBodies, 4)
+})
+
+test('native Duo startup follows the SDK check, fails packaging on launch failure, and preserves only its evidence', () => {
+  assert.match(workflow, /run: node scripts\/ios-duo-smoke\.mjs\n/)
+  assert.match(workflow, /run: node scripts\/ios-duo-smoke\.mjs --cleanup/)
+  assert.match(workflow, /name: agentsdock-ios-duo-smoke-\$\{\{ inputs\.source_sha \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/)
+  assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/agentsdock-ios-duo-smoke\//)
+  assert.match(workflow, /always\(\) && steps\.duo\.outcome != '' && steps\.duo\.outcome != 'skipped'/)
+  assert.ok(workflow.indexOf('name: Require the built app to use the Duo SDK') < workflow.indexOf('id: duo'))
+  assert.ok(workflow.indexOf('id: duo') < workflow.indexOf('name: Verify and package only the app'))
+  assert.doesNotMatch(workflow, /continue-on-error|simctl.*(?:booted|delete all|erase all)/)
+  for (const file of ['layout-geometry.test.ts', 'workspace-regions.test.ts', 'composer-viewport-regression.test.ts', 'layout-geometry-native.test.mjs', 'layout-geometry-observer.test.mjs', 'ios-duo-smoke.test.mjs']) assert.ok(workflow.includes(file))
+  assert.match(workflow, /AgentsDockLayoutGeometryModule\\\.swift in Sources/)
+  assert.match(workflow, /AgentsDockLayoutGeometryView\\\.swift in Sources/)
 })

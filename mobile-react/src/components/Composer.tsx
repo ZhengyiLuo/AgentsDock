@@ -114,7 +114,7 @@ type AttachmentImageSource = { uri: string; headers?: Record<string, string> }
 type ComposerSelection = { start: number; end: number }
 type ComposerMentionTrigger = ChatMentionTrigger | TeamMentionTrigger
 
-export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp, onSideChat }: { sessionId: string; keyboardVisible: boolean; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void }) {
+export function Composer({ sessionId, keyboardVisible, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat }: { sessionId: string; keyboardVisible: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void }) {
   const welcome = isWelcomeSession(sessionId)
   const colors = usePalette()
   const locale = useLanguageStore(state => state.locale)
@@ -167,7 +167,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp, onSide
   const reloadProvider = useAppStore(state => state.reloadProvider)
   const updateSession = useAppStore(state => state.updateSession)
   const runtime = useAppStore(state => state.runtime)
-  const { refresh: refreshCodexRuntime } = useCodexRuntime()
+  const { refresh: refreshCodexRuntime, supported: codexSupported, runtime: codexRuntime, session: codexSession } = useCodexRuntime()
   const { refresh: refreshClaudeRuntime } = useClaudeRuntime()
   const attachFiles = useAppStore(state => state.attachFiles)
   const removeUpload = useAppStore(state => state.removeUpload)
@@ -252,9 +252,10 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp, onSide
   // labeled controls; the first render stays compact to avoid a clipped flash.
   const compactToolbar = composerWidth === 0 || isCompactComposerToolbar(composerWidth)
   const denseToolbar = compactToolbar && (composerWidth === 0 ? width < 352 : isDenseComposerToolbar(composerWidth))
-  const viewportLimits = composerViewportLimits(width, height, keyboardVisible)
+  const viewportLimits = composerViewportLimits(availableWidth ?? width, viewportHeight ?? height, keyboardVisible, availableHeight)
   const displayedInputHeight = Math.min(composerInputHeight(draft, inputHeight), viewportLimits.inputMaxHeight)
   const hasAuxiliaryContent = mailCommandSuggested || references.length > 0 || teamReferences.length > 0 || queued.length > 0 || Boolean(queuedRunStatus) || uploads.length > 0 || pending.length > 0 || failed.length > 0
+  const hasCodexGoal = !welcome && backend === 'codex' && codexSupported && Boolean(codexSession && (codexRuntime ? codexRuntime.goal : codexSession.codex_goal))
   const validationRevision = client.validationRevision
   useEffect(() => {
     if (welcome || networkDisabled || !routeHintsSupported) return
@@ -867,14 +868,14 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp, onSide
 
   return (
     <View testID="chat-composer" style={[styles.shell, { backgroundColor: colors.background }]}>
-      {!welcome && backend === 'codex' ? <CodexGoalBar keyboardVisible={keyboardVisible} /> : null}
-      {hasAuxiliaryContent && viewportLimits.auxiliaryMaxHeight > 0 ? <ScrollView
+      {hasAuxiliaryContent || hasCodexGoal ? <ScrollView
         testID="composer-auxiliary-scroll"
-        style={[styles.auxiliaryScroll, { maxHeight: viewportLimits.auxiliaryMaxHeight }]}
+        style={[styles.auxiliaryScroll, { maxHeight: viewportLimits.auxiliaryMaxHeight }, viewportLimits.auxiliaryMaxHeight === 0 && { display: 'none' }]}
         contentContainerStyle={styles.auxiliaryContent}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
+        {hasCodexGoal ? <CodexGoalBar keyboardVisible={keyboardVisible} /> : null}
         {mailCommandSuggested ? <Pressable
           testID="chat-mail-command-suggestion"
           accessibilityRole="button"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useState } from 'react'
-import { AppState, Keyboard, Platform, StyleSheet, View } from 'react-native'
+import { AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, KeyboardController, useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import { runOnJS } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -22,7 +22,7 @@ import { sideChatSupported } from '../lib/side-chat'
 import { useFileViewer } from './file-viewer/FileViewerContext'
 import { SideChatSheet } from './SideChatSheet'
 
-export function ChatScreen({ sessionId, compact, contentWidth, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; compact: boolean; contentWidth?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
+export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { openWorkspace } = useFileViewer()
@@ -37,6 +37,16 @@ export function ChatScreen({ sessionId, compact, contentWidth, sidebarVisible, o
   // into the still keyboard-reduced viewport and hide the toolbar.
   const composerKeyboardConstrained = Platform.OS === 'ios' ? iosKeyboard.avoidanceEnabled : keyboardVisible
   const [keyboardSettleRequest, setKeyboardSettleRequest] = useState(0)
+  const [bodySize, setBodySize] = useState<{ width: number; height: number } | null>(null)
+  const [headerHeight, setHeaderHeight] = useState(0)
+  const [shelfHeight, setShelfHeight] = useState(0)
+  const bodyHeight = bodySize == null ? undefined : Math.min(bodySize.height,
+    viewportHeight == null ? bodySize.height : Math.max(0, viewportHeight - headerHeight))
+  const safeBottom = bottomSafeArea ?? insets.bottom
+  const dockBottom = Platform.OS === 'ios'
+    ? iosKeyboard.avoidanceEnabled ? 0 : safeBottom
+    : keyboardVisible ? 0 : safeBottom
+  const composerBodyHeight = bodyHeight == null ? undefined : Math.max(0, bodyHeight - shelfHeight - dockBottom)
   const backend = useAppStore(state => state.sessions.find(value => value.id === sessionId)?.backend)
   const health = useAppStore(state => state.health)
   const activeProfileId = useAppStore(state => state.activeProfileId)
@@ -121,8 +131,10 @@ export function ChatScreen({ sessionId, compact, contentWidth, sidebarVisible, o
   }, [])
   const content = (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <View onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setHeaderHeight(current => current === value ? current : value) }}>
       <ChatHeader sessionId={sessionId} compact={compact} contentWidth={contentWidth} sidebarVisible={sidebarVisible} onToggleSidebar={onToggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
+      </View>
       <KeyboardAvoidingView
             style={styles.body}
             behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
@@ -137,22 +149,33 @@ export function ChatScreen({ sessionId, compact, contentWidth, sidebarVisible, o
             // keyboard frames in full-screen coordinates. Correct that offset or
             // the composer toolbar can remain underneath the keyboard on notched
             // and Dynamic Island phones.
-            keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
+            keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + viewportTop : 0}
           >
+            <View testID="chat-available-body" style={styles.body} onLayout={event => {
+              const { width, height } = event.nativeEvent.layout
+              const next = { width: Math.floor(width), height: Math.floor(height) }
+              setBodySize(current => current?.width === next.width && current.height === next.height ? current : next)
+            }}>
             <View style={styles.timeline}>
               <Timeline sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
             </View>
+            <ScrollView testID="chat-interaction-shelves" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
+              onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setShelfHeight(current => current === value ? current : value) }}>
             {!welcome ? <CodexInteractionShelf /> : null}
             {!welcome ? <ClaudeInteractionShelf /> : null}
             {!welcome ? <GeminiInteractionShelf sessionId={sessionId} /> : null}
-            <View
-              style={[styles.composerDock, {
-                paddingBottom: Platform.OS === 'ios'
-                  ? iosKeyboard.avoidanceEnabled ? 0 : insets.bottom
-                  : keyboardVisible ? 0 : insets.bottom,
-              }]}
+            </ScrollView>
+            <ScrollView
+              testID="chat-composer-dock"
+              style={[styles.composerDock, { maxHeight: bodyHeight == null ? undefined : Math.max(0, bodyHeight - shelfHeight) }]}
+              contentContainerStyle={{ paddingBottom: dockBottom }}
+              // Very short resized windows cannot fit the minimum input and
+              // touch toolbar together. Keep both reachable by scrolling.
+              scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
+              keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
             >
-              <Composer sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={supportsSideChat ? () => { setOpenSideChatScope(sideChatScope); requestAnimationFrame(dismissAppKeyboard) } : undefined} />
+              <Composer sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? contentWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={supportsSideChat ? () => { setOpenSideChatScope(sideChatScope); requestAnimationFrame(dismissAppKeyboard) } : undefined} />
+            </ScrollView>
             </View>
       </KeyboardAvoidingView>
       {/* A temporary health/validation loss must not discard the open draft.
@@ -167,5 +190,5 @@ const styles = StyleSheet.create({
   root: { flex: 1, minWidth: 0 },
   body: { flex: 1, minHeight: 0 },
   timeline: { flex: 1, minHeight: 0, overflow: 'hidden' },
-  composerDock: { flexShrink: 0 },
+  composerDock: { flexGrow: 0, flexShrink: 0 },
 })

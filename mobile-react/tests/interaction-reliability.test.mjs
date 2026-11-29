@@ -64,6 +64,14 @@ const serverSearch = fs.readFileSync(path.resolve('src/lib/server-search.ts'), '
 const codexPermissionDefaults = fs.readFileSync(path.resolve('src/lib/codex-permissions.ts'), 'utf8')
 const codexPermissionMenu = fs.readFileSync(path.resolve('src/components/CodexPermissionMenu.tsx'), 'utf8')
 
+test('very short folded windows keep the minimum composer reachable by scrolling', () => {
+  assert.match(chatScreen, /<ScrollView[\s\S]*?testID="chat-composer-dock"/)
+  assert.match(chatScreen, /maxHeight: bodyHeight == null \? undefined : Math\.max\(0, bodyHeight - shelfHeight\)/)
+  assert.match(chatScreen, /scrollEnabled=\{composerBodyHeight != null && composerBodyHeight < 124\}/)
+  assert.match(chatScreen, /availableHeight=\{composerBodyHeight\}/)
+  assert.match(composer, /viewportLimits\.auxiliaryMaxHeight === 0 && \{ display: 'none' \}/)
+})
+
 test('send, steer, and queued run-now controls retain touch-safe targets and durable busy gates', () => {
   assert.match(composer, /testID="chat-stop"/)
   assert.match(composer, /testID="chat-send-now"/)
@@ -203,11 +211,13 @@ test('server bookkeeping packets update projections without churning the residen
 
 test('iOS keyboard avoidance keeps the composer toolbar above attachment pickers', () => {
   assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
-  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top : 0\}/)
+  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top \+ viewportTop : 0\}/)
   assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
   assert.match(chatScreen, /state !== 'active'\) cancelHideFallback\(\)/)
   assert.match(chatScreen, /state === 'active' \|\| state === 'inactive' \|\| state === 'background'/)
-  assert.match(chatScreen, /paddingBottom: Platform\.OS === 'ios'[\s\S]*?\? iosKeyboard\.avoidanceEnabled \? 0 : insets\.bottom/)
+  assert.match(chatScreen, /const safeBottom = bottomSafeArea \?\? insets\.bottom/)
+  assert.match(chatScreen, /const dockBottom = Platform\.OS === 'ios'[\s\S]*?\? iosKeyboard\.avoidanceEnabled \? 0 : safeBottom/)
+  assert.match(chatScreen, /paddingBottom: dockBottom/)
   assert.match(keyboardLifecycle, /if \(event\.status !== 'active'\)/)
   assert.match(keyboardLifecycle, /appActive: false, visible: false, avoidanceEnabled: false/)
 })
@@ -953,11 +963,12 @@ test('compact chat status remains readable and touch-safe', () => {
 test('inline inspector toggle follows the same layout capability as inspector mounting', () => {
   assert.match(chatLayout, /INLINE_INSPECTOR_MIN_WIDTH = 1080/)
   assert.match(appShell, /const availableWidth = Math\.max\(0, width - insets\.left - insets\.right\)/)
-  assert.match(appShell, /const chatLayout = chatWorkspaceLayout\(availableWidth, height\)/)
-  assert.match(appShell, /const compact = chatLayout\.compact/)
+  assert.match(appShell, /const chatLayout = chatWorkspaceLayout\(workspaceWidth, workspaceHeight\)/)
+  assert.match(appShell, /const compact = regionFrames\?\.compact \?\? chatLayout\.compact/)
   assert.match(appShell, /if \(!compact && selectedId\) setMobileChatOpen\(true\)[\s\S]*?\[compact, profileGeneration, selectedId\]/)
-  assert.match(appShell, /const showInspector = chatLayout\.inlineInspectorAvailable && inspectorVisible/)
-  assert.match(appShell, /inlineInspectorAvailable=\{chatLayout\.inlineInspectorAvailable\}/)
+  assert.match(appShell, /const inlineInspectorAvailable = !regionFrames && chatLayout\.inlineInspectorAvailable/)
+  assert.match(appShell, /const showInspector = inlineInspectorAvailable && inspectorVisible/)
+  assert.match(appShell, /inlineInspectorAvailable=\{inlineInspectorAvailable\}/)
   assert.match(chatScreen, /inlineInspectorAvailable: boolean/)
   assert.match(chatScreen, /<ChatHeader[\s\S]*?inlineInspectorAvailable=\{inlineInspectorAvailable\}/)
   assert.match(chatHeader, /\{inlineInspectorAvailable \? <IconButton icon=\{PanelRight\}/)
@@ -1042,9 +1053,10 @@ test('timeline preserves ordinary interaction and completes a quick keyboard pul
   assert.match(chatScreen, /Keyboard\.addListener\('keyboardDidShow',[\s\S]*?setKeyboardSettleRequest/)
   assert.match(chatScreen, /Keyboard\.addListener\('keyboardDidHide',[\s\S]*?setKeyboardSettleRequest/)
   assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
-  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top : 0\}/)
+  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top \+ viewportTop : 0\}/)
   assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
-  assert.match(chatScreen, /paddingBottom: Platform\.OS === 'ios'[\s\S]*?\? iosKeyboard\.avoidanceEnabled \? 0 : insets\.bottom/)
+  assert.match(chatScreen, /const dockBottom = Platform\.OS === 'ios'[\s\S]*?\? iosKeyboard\.avoidanceEnabled \? 0 : safeBottom/)
+  assert.match(chatScreen, /paddingBottom: dockBottom/)
 })
 
 test('Android video preview retains bounded Expo Video playback controls', () => {
