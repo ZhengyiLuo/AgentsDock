@@ -270,11 +270,10 @@ final class DuoInstalledAppTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         try wait("Owned app did not launch", timeout: 30) { self.app.state == .runningForeground }
-        try openServerManager()
-        try require(!app.buttons["More actions for " + originalName].exists &&
-                    !app.buttons["More actions for " + renamed].exists, "Refusing a previously saved real-server QA profile")
-        try tap(item("server-profile-add"))
-        try wait("Manual server form did not open") { self.item("server-profile-token").exists }
+        // This suite starts on its own fresh installation, before any offline
+        // profile exists. Use the real first-run setup route, as the dummy form
+        // phase does; the configured-profile selector only exists after Add.
+        try openFreshForm()
         try require(fieldIsBlank(item("server-profile-name")) && fieldIsBlank(item("server-profile-url")) &&
                     fieldIsBlank(item("server-profile-token")), "Refusing a populated Add form")
         try tap(item("server-profile-name"))
