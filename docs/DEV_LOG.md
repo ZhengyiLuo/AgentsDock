@@ -9,6 +9,9 @@
   multiple chat panes are not included.
 - Keep the active chat mounted through rotation, resizing, and sidebar toggles
   so layout changes do not discard unsent composer state.
+- Refresh only native text paragraphs whose measured width changes, preventing
+  right-edge clipping after rotation while retaining the chat, draft and
+  streaming paragraphs at unchanged widths.
 - Make server setup scroll the focused field above the keyboard, with explicit
   Next navigation through name/address/token and Done dismissal. Connection
   authentication, successful-test requirements, and saved-token behavior stay
