@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { assertSeedBoundary, captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { assertSeedBoundary, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -237,6 +237,54 @@ test('install-boundary plist/platform/SDK/version/Mach-O changes are rejected de
   for (const changed of [build.replace('IOSSIMULATOR', 'IOS'), build.replace('27.2', '26.5'), build.replace('16.4', '18.0')]) {
     assert.throws(() => validateInstalledMetadata(info, manifest, 'arm64', changed))
   }
+})
+
+test('metadata is reused only for freshly rehashed identical executable, JavaScript and Info.plist bytes', () => {
+  const initial = { ...hashes, infoPlistSHA256: 'e'.repeat(64) }
+  let current = { ...initial }, receipt = verification, metadataChecks = 0, reads = 0
+  const verify = createArtifactBoundaryVerifier({ context, app,
+    readReceipt: () => receipt, readHashes: () => { reads += 1; return { ...current } },
+    verifyMetadata: () => { metadataChecks += 1 },
+  })
+  assert.equal(verify().infoPlistSHA256, initial.infoPlistSHA256)
+  assert.equal(reads, 2, 'Initial metadata must be fenced against a concurrent byte change')
+  verify()
+  verify()
+  assert.equal(metadataChecks, 1)
+  assert.equal(reads, 4, 'Every later boundary must freshly hash all three files')
+  for (const field of Object.keys(initial)) {
+    current = { ...initial, [field]: 'f'.repeat(64) }
+    assert.throws(verify)
+  }
+  current = { ...initial }
+  receipt = { ...verification, manifest: { ...verification.manifest, sdk: 'different' } }
+  assert.throws(verify, /receipt changed/)
+  receipt = { ...verification, verificationRunID: 'another' }
+  assert.throws(verify, 'The verifier receipt is revalidated at each boundary too')
+  const changing = createArtifactBoundaryVerifier({ context, app, readReceipt: () => verification,
+    readHashes: () => ({ ...current }), verifyMetadata: () => { current.infoPlistSHA256 = 'f'.repeat(64) } })
+  assert.throws(changing, /changed during initial/)
+})
+
+test('boot diagnostics stay bounded, read-only and scoped without process arguments or private app data', () => {
+  const calls = [], files = {}
+  const result = captureHostDiagnostics({ owned, stage: 'before-install-failure', includeSimulatorLog: true,
+    write: (name, value) => { files[name] = value },
+    run: (command, args, timeout) => {
+      calls.push([command, args, timeout])
+      if (command === '/usr/bin/vm_stat') throw new Error('busy')
+      return 'diagnostic'
+    },
+  })
+  assert.equal(result.simulatorLogRequested, true)
+  assert.equal(calls.length, 4)
+  assert.ok(calls.every(([, , timeout]) => timeout === 10_000))
+  assert.deepEqual(calls[2], ['/bin/ps', ['-axo', 'pid,ppid,%cpu,%mem,rss,comm'], 10_000])
+  assert.ok(calls[3][1].includes('10m'))
+  assert.ok(calls[3][1].at(-1).includes(owned.udid))
+  assert.equal(files[result.path].readings[0].error, 'busy')
+  assert.equal(files[result.path].readings.length, 4)
+  assert.throws(() => captureHostDiagnostics({ owned, stage: 'after-auth', run: () => assert.fail('must not run') }))
 })
 
 test('27.2 runtime is insufficient unless it explicitly supports the Duo device type', () => {

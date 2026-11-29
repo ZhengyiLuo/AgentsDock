@@ -203,6 +203,50 @@ export function validateVerification(receipt, context, expectedApp, hashes) {
   return receipt
 }
 
+export function createArtifactBoundaryVerifier({ readReceipt, readHashes, verifyMetadata, context, app }) {
+  let baseline, baselineReceipt
+  return () => {
+    const receipt = readReceipt()
+    const hashes = readHashes()
+    assert.match(hashes.infoPlistSHA256 ?? '', SHA256)
+    validateVerification(receipt, context, app, hashes)
+    if (!baseline) {
+      verifyMetadata(receipt)
+      assert.deepEqual(readHashes(), hashes, 'Artifact changed during initial native metadata verification')
+      baseline = { ...hashes }
+      baselineReceipt = structuredClone(receipt)
+    } else {
+      // SDK/platform/ABI metadata is a property of these exact bytes. Rehash all
+      // three files at every install/seed boundary without relaunching Xcode
+      // tools while a fresh simulator is performing expensive first-boot work.
+      assert.deepEqual(hashes, baseline, 'Artifact bytes changed after native metadata verification')
+      assert.deepEqual(receipt, baselineReceipt, 'Artifact verification receipt changed after native metadata verification')
+    }
+    return { ...receipt, infoPlistSHA256: hashes.infoPlistSHA256 }
+  }
+}
+
+export function captureHostDiagnostics({ run, write, owned, stage, includeSimulatorLog = false }) {
+  assert.match(owned.udid, UUID)
+  assert.ok(['before-boot', 'before-install-failure'].includes(stage))
+  const report = { stage, udid: owned.udid, readings: [], noProcessArguments: true }
+  const commands = [
+    ['/usr/bin/vm_stat', []],
+    ['/usr/sbin/sysctl', ['hw.memsize', 'vm.swapusage']],
+    ['/bin/ps', ['-axo', 'pid,ppid,%cpu,%mem,rss,comm']],
+  ]
+  if (includeSimulatorLog) {
+    const predicate = `eventMessage CONTAINS[c] "${owned.udid}" OR ((process == "CoreSimulatorService" OR subsystem BEGINSWITH "com.apple.CoreSimulator") AND (eventMessage CONTAINS[c] "failed" OR eventMessage CONTAINS[c] "error" OR eventMessage CONTAINS[c] "migration"))`
+    commands.push(['/usr/bin/log', ['show', '--style', 'compact', '--last', '10m', '--predicate', predicate]])
+  }
+  for (const [command, args] of commands) {
+    try { report.readings.push({ command, args, output: run(command, args, 10_000).slice(0, 128_000) }) }
+    catch (error) { report.readings.push({ command, args, error: String(error.message).slice(0, 1000) }) }
+  }
+  write(`${stage}-host-diagnostics.json`, report)
+  return { path: `${stage}-host-diagnostics.json`, simulatorLogRequested: includeSimulatorLog }
+}
+
 export function validateInstalledMetadata(info, manifest, architecture, executableBuild) {
   assert.equal(info.CFBundleExecutable, 'AgentsDock')
   assert.equal(manifest.bundleId, BUNDLE_ID)
@@ -306,7 +350,7 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
-  captureAX, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
+  captureAX, hostDiagnostics, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
   const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
   const report = { schemaVersion: 1, status: 'failed', ...context, pose,
@@ -343,6 +387,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     write('owned-device.json', owned)
     report.device = owned
     checkHeadroom()
+    if (hostDiagnostics) report.beforeBootDiagnostics = hostDiagnostics('before-boot', owned, false)
     simctl(['boot', udid])
     const boot = simctl(['bootstatus', udid, '-b'], 300_000)
     assert.doesNotMatch(boot, /migration failed/i, 'bootstatus can exit zero even after a migration failure')
@@ -350,6 +395,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.installBoundaryVerification = {
       executableSHA256: installVerification.manifest.executableSHA256,
       javascriptSHA256: installVerification.manifest.javascriptSHA256,
+      infoPlistSHA256: installVerification.infoPlistSHA256,
       sdk: installVerification.manifest.sdk, source: installVerification.source,
     }
     simctl(['install', udid, app], 120_000)
@@ -396,6 +442,9 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.status = duo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review'
   } catch (error) {
     report.error = String(error?.message ?? error).slice(0, 4000)
+    if (owned && !report.initialAppPID && hostDiagnostics) {
+      report.failureDiagnostics = hostDiagnostics('before-install-failure', owned, !report.installBoundaryVerification)
+    }
     if (owned) await capture('failure')
   } finally {
     if (owned) {
@@ -433,10 +482,15 @@ async function main() {
   const logPrefix = process.argv[2] === '--cleanup' ? 'cleanup-command' : 'command'
   const run = (command, args, timeout = 60_000) => {
     const sequence = `${logPrefix}-${String(++callIndex).padStart(3, '0')}`
+    const started = performance.now()
+    // Live progress deliberately excludes arguments and command output.
+    console.log(JSON.stringify({ nativeQACommand: sequence, executable: path.basename(command), state: 'started' }))
     if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}-started.json`), JSON.stringify({
       command, args, timeout, killSignal: 'SIGKILL', startedAt: new Date().toISOString(),
     }))
     const result = spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    console.log(JSON.stringify({ nativeQACommand: sequence, executable: path.basename(command), state: 'finished',
+      durationMs: Math.round(performance.now() - started), exitCode: result.status, signal: result.signal }))
     const failed = result.error || result.status !== 0
     let loggedOutput = result.stdout ?? ''
     if (command === 'xcrun' && args[0] === 'simctl' && args[1] === 'io' && args[3] === 'enumerate') {
@@ -472,19 +526,25 @@ async function main() {
     const xctestruns = readdirSync(products).filter(name => name.endsWith('.xctestrun'))
     assert.equal(xctestruns.length, 1, 'Exactly one separately built runner xctestrun is required')
     const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex')
-    const verifyArtifact = () => {
-      const verification = JSON.parse(readFileSync(path.join(temp, 'agentsdock-ios-qa-verified/verification-receipt.json'), 'utf8'))
-      const info = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')]))
-      const binary = path.join(app, 'AgentsDock')
-      const architecture = run('/usr/bin/lipo', ['-archs', binary], 30_000).trim()
-      const executableBuild = run('xcrun', ['vtool', '-show-build', binary], 30_000)
-      validateInstalledMetadata(info, verification.manifest, architecture, executableBuild)
-      return validateVerification(verification, context, app, {
-        executableSHA256: hash(binary), javascriptSHA256: hash(path.join(app, 'main.jsbundle')),
-      })
-    }
+    const verifyArtifact = createArtifactBoundaryVerifier({
+      context, app,
+      readReceipt: () => JSON.parse(readFileSync(path.join(temp, 'agentsdock-ios-qa-verified/verification-receipt.json'), 'utf8')),
+      readHashes: () => ({
+        executableSHA256: hash(path.join(app, 'AgentsDock')),
+        javascriptSHA256: hash(path.join(app, 'main.jsbundle')),
+        infoPlistSHA256: hash(path.join(app, 'Info.plist')),
+      }),
+      verifyMetadata: verification => {
+        const info = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')]))
+        const binary = path.join(app, 'AgentsDock')
+        const architecture = run('/usr/bin/lipo', ['-archs', binary], 30_000).trim()
+        const executableBuild = run('xcrun', ['vtool', '-show-build', binary], 30_000)
+        validateInstalledMetadata(info, verification.manifest, architecture, executableBuild)
+      },
+    })
     const report = await runArtifactNativeQA({ run, write, app, directory, products, context, configureScript,
       xctestrun: path.join(products, xctestruns[0]), verifyArtifact,
+      hostDiagnostics: (stage, owned, includeSimulatorLog) => captureHostDiagnostics({ run, write, owned, stage, includeSimulatorLog }),
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
       seedOfflineFixture: async (owned, verification) => {
         validateOwnership(owned, context)
@@ -495,6 +555,7 @@ async function main() {
         assert.ok(installed.includes(`/Devices/${owned.udid}/data/Containers/Bundle/Application/`))
         assert.equal(hash(path.join(installed, 'AgentsDock')), verification.manifest.executableSHA256)
         assert.equal(hash(path.join(installed, 'main.jsbundle')), verification.manifest.javascriptSHA256)
+        assert.equal(hash(path.join(installed, 'Info.plist')), verification.infoPlistSHA256)
         const container = run('xcrun', ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'data'], 30_000).trim()
         const server = await startOfflineResponder({ owned, directory, write,
           wait: ms => new Promise(resolve => setTimeout(resolve, ms)) })
