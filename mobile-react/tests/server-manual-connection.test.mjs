@@ -10,7 +10,7 @@ import ts from 'typescript'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const mocks = {
-  'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Alert={alert(...args){globalThis.__serverAlert=args}}; export const Platform={get OS(){return globalThis.__serverPlatform??'ios'}}; export const StyleSheet={create:x=>x,hairlineWidth:1};`,
+  'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Keyboard={addListener:(name,callback)=>{globalThis.__serverKeyboardListener={name,callback};return {remove(){globalThis.__serverKeyboardListener=null}}}}; export const Alert={alert(...args){globalThis.__serverAlert=args}}; export const Platform={get OS(){return globalThis.__serverPlatform??'ios'}}; export const StyleSheet={create:x=>x,hairlineWidth:1};`,
   '@expo/ui/community/menu': `export const MenuView='Menu';`,
   'react-native-screens': `export const ScreenStack='ScreenStack',ScreenStackItem='ScreenStackItem';`,
   'react-native-keyboard-controller': `export const KeyboardAwareScrollView='Scroll';`,
@@ -69,6 +69,34 @@ test('server fields use focus-aware scrolling and Next reaches the secure token 
     assert.equal(input(tree, 'server-profile-token').props.value, 'unsent-test-token')
     assert.equal(button(tree, 'Add').props.disabled, true)
   } finally { await act(async () => tree.unmount()) }
+})
+
+test('settled keyboard and sheet layout coalesce a focus recheck and cancel it on dismissal', async () => {
+  let tree, checks = 0, pending = null
+  const previousRAF = globalThis.requestAnimationFrame
+  const previousCancelRAF = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = callback => { pending = callback; return 1 }
+  globalThis.cancelAnimationFrame = () => { pending = null }
+  try {
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+      profiles: [], activeProfileId: null, initialMode: 'add', ...noActions,
+    }), { createNodeMock: node => node.type === 'Scroll' ? { assureFocusedInputVisible: () => { checks++ } } : null }) })
+    assert.equal(globalThis.__serverKeyboardListener.name, 'keyboardDidChangeFrame')
+    tree.root.findByType('Scroll').props.onLayout()
+    globalThis.__serverKeyboardListener.callback()
+    assert.equal(checks, 0)
+    pending()
+    assert.equal(checks, 1)
+    globalThis.__serverKeyboardListener.callback()
+    await act(async () => tree.unmount())
+    tree = null
+    assert.equal(pending, null)
+    assert.equal(globalThis.__serverKeyboardListener, null)
+  } finally {
+    if (tree) await act(async () => tree.unmount())
+    globalThis.requestAnimationFrame = previousRAF
+    globalThis.cancelAnimationFrame = previousCancelRAF
+  }
 })
 
 test('Android uses a modal without native formSheet touch offsets and resets on dismissal', async () => {

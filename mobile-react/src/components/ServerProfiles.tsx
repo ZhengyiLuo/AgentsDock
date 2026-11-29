@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -9,7 +10,7 @@ import {
   Switch,
   View,
 } from 'react-native'
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller'
 import { ScreenStack, ScreenStackItem } from 'react-native-screens'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -184,6 +185,25 @@ export function ServerProfilesManager({
   const [draft, setDraft] = useState<ServerProfileDraftValues | null>(() => initialServerProfileDraft(initialMode, profiles, activeProfileId))
   const urlInput = useRef<TextInput>(null)
   const tokenInput = useRef<TextInput>(null)
+  const formScroll = useRef<KeyboardAwareScrollViewRef>(null)
+  const visibilityFrame = useRef<number | null>(null)
+  const ensureFocusedFieldVisible = useCallback(() => {
+    if (visibilityFrame.current != null) cancelAnimationFrame(visibilityFrame.current)
+    visibilityFrame.current = requestAnimationFrame(() => {
+      visibilityFrame.current = null
+      formScroll.current?.assureFocusedInputVisible()
+    })
+  }, [])
+  useEffect(() => {
+    // A floating sheet can settle after the keyboard animation, and iPad's
+    // shortcut bar can expand without changing focus. Re-measure at the final
+    // native frame, not only on the initial focus event.
+    const subscription = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardDidChangeFrame' : 'keyboardDidShow', ensureFocusedFieldVisible)
+    return () => {
+      subscription.remove()
+      if (visibilityFrame.current != null) cancelAnimationFrame(visibilityFrame.current)
+    }
+  }, [ensureFocusedFieldVisible])
   const [busy, setBusy] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [entryMethod, setEntryMethod] = useState<'manual' | 'qr'>('manual')
@@ -438,6 +458,8 @@ export function ServerProfilesManager({
     {/* A floating/expanded sheet may not resize when the keyboard opens. Track
         the focused field, with one inset owner, rather than assuming it does. */}
     <KeyboardAwareScrollView
+    ref={formScroll}
+    onLayout={ensureFocusedFieldVisible}
     testID="server-profile-scroll"
     style={styles.manager}
     contentContainerStyle={styles.managerContent}
