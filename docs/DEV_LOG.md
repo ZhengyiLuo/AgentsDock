@@ -1,3 +1,7 @@
+## 2026-11-29 — Beta.10 candidate integration corrections
+
+Full source CI rejected the first private candidate for Chinese terminology and an outdated notice-stack assertion. Replaced the three new uses of 聊天 with the established 对话 terminology and updated the assertion to include the new dismissible notice while preserving emergency/storage ordering. Both suites passed (10 tests). Cancelled the first desktop/native preparation; no public beta.10 assets or npm versions were published. New signed artifacts will be prepared from the corrected committed source.
+
 # Public development log
 
 ## 2026-11-29 — Remove unreachable connections during update waits
