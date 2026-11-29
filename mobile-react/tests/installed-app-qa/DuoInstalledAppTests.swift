@@ -188,6 +188,7 @@ final class DuoInstalledAppTests: XCTestCase {
         let draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"
         stage = "offline-chat-type-draft"
         try tap(item("chat-composer-input"))
+        try waitForTypingReadiness(item("chat-composer-input"))
         item("chat-composer-input").typeText(draft)
         try expectComposerClear(stage, draft: draft)
 
@@ -233,6 +234,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try require(fieldIsBlank(item("chat-composer-input")), "Codex draft leaked into Claude fixture")
         let claudeDraft = "UNSENT DUO QA draft - Claude"
         try tap(item("chat-composer-input"))
+        try waitForTypingReadiness(item("chat-composer-input"))
         item("chat-composer-input").typeText(claudeDraft)
         try expectComposerClear("offline-claude", draft: claudeDraft)
         try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
