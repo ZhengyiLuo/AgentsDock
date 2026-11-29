@@ -47,27 +47,38 @@ function fixture(t, targets = 1) {
 
 for (const phase of ['form', 'offline-chat']) {
   test(`configured ${phase} selects exactly its native test without rebuilding the app`, t => {
-    const f = fixture(t)
-    const result = f.invoke(phase === 'form' ? [] : ['--phase', phase])
-    assert.equal(result.status, 0, result.stderr)
-    const target = f.read(f.output).TestConfigurations[0].TestTargets[0]
-    assert.deepEqual(target.OnlyTestIdentifiers, [`DuoInstalledAppTests/${methods[phase]}`])
-    assert.equal(target.SkipTestIdentifiers, undefined)
-    assert.equal(target.ParallelizationEnabled, false)
-    assert.deepEqual(target.EnvironmentVariables, {
-      PRESERVED_SETTING: 'yes', DUO_QA_DISPOSABLE: '1', DUO_QA_POSE: 'default-unverified',
-      DUO_QA_SOURCE: source, DUO_QA_PHASE: phase,
-    })
-    assert.equal(target.TestBundlePath, f.contents.TestConfigurations[0].TestTargets[0].TestBundlePath)
-    assert.deepEqual(f.read(f.input), f.contents)
+    for (const device of ['duo', 'duo-27-1', 'phone', 'ipad']) {
+      const f = fixture(t)
+      const pose = device.startsWith('duo') ? 'default-unverified' : 'not-applicable-standard-device'
+      const args = phase === 'form' ? [] : ['--phase', phase]
+      if (device !== 'duo') args.push('--target', device, '--pose', pose)
+      const result = f.invoke(args)
+      assert.equal(result.status, 0, result.stderr)
+      const target = f.read(f.output).TestConfigurations[0].TestTargets[0]
+      assert.deepEqual(target.OnlyTestIdentifiers, [`DuoInstalledAppTests/${methods[phase]}`])
+      assert.equal(target.SkipTestIdentifiers, undefined)
+      assert.equal(target.ParallelizationEnabled, false)
+      assert.deepEqual(target.EnvironmentVariables, {
+        PRESERVED_SETTING: 'yes', DUO_QA_DISPOSABLE: '1', DUO_QA_POSE: pose,
+        DUO_QA_SOURCE: source, DUO_QA_PHASE: phase, DUO_QA_DEVICE_TARGET: device,
+      })
+      assert.equal(target.TestBundlePath, f.contents.TestConfigurations[0].TestTargets[0].TestBundlePath)
+      assert.deepEqual(f.read(f.input), f.contents)
+    }
   })
 }
 
-test('unknown phase cannot silently select another native test', t => {
-  const f = fixture(t)
-  const result = f.invoke(['--phase', 'live-chat'])
-  assert.notEqual(result.status, 0)
-  assert.equal(fs.existsSync(f.output), false)
+test('unknown phase/target and mismatched pose cannot mislabel native acceptance', t => {
+  for (const args of [
+    ['--phase', 'live-chat'], ['--target', 'desktop'], ['--target', 'phone'], ['--target', 'ipad'],
+    ['--target', 'duo', '--pose', 'not-applicable-standard-device'],
+    ['--target', 'duo-27-1', '--pose', 'not-applicable-standard-device'],
+  ]) {
+    const f = fixture(t)
+    const result = f.invoke(args)
+    assert.notEqual(result.status, 0)
+    assert.equal(fs.existsSync(f.output), false)
+  }
 })
 
 test('ambiguous test targets fail before writing a run configuration', t => {

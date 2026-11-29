@@ -40,7 +40,25 @@ The registered `ios-mobile-qa.yml` workflow has an optional artifact mode. Suppl
 plus both `artifact_run_id` and `artifact_source_sha` for the existing unsigned
 app. Leaving both artifact inputs empty keeps the original product packaging job.
 Providing only one fails closed. Artifact mode requires a GitHub-hosted ARM64 Mac
-with Xcode 27.2 and an installed iOS 27.2 runtime that explicitly supports Duo.
+with Xcode 27.2. The unchanged artifact is built with SDK 27.2; the simulator OS is
+selected explicitly and recorded independently:
+
+| `artifact_device_target` | Exact device | Runtime / build |
+| --- | --- | --- |
+| `duo` (default) | iPhone Duo | iOS 27.2 / 24B91016s |
+| `duo-27-1` | iPhone Duo | iOS 27.1 / 24A94425 |
+| `phone` | iPhone 18 Pro | iOS 27.2 / 24B8117 |
+| `ipad` | iPad Pro 11-inch (M5), 12GB | iOS 27.2 / 24B8117 |
+
+`phone-and-ipad` runs two independent jobs. `all-supported` runs phone, iPad and
+Duo 27.1 independently, so a Duo environment failure cannot cancel the ordinary
+device checks. Each job creates one uniquely named owned device and uploads a
+target-specific evidence artifact. Runtime ID, version, build and explicit model
+support must match the selected target; there is no fallback or runtime download.
+Phone/iPad results never establish Duo or fold acceptance. They skip DeviceHub
+posture discovery; both Duo targets retain it. The four runtime/model pairs above
+were observed in hosted inventory, which alone does not prove successful boot.
+
 Before any simulator boot, the job verifies Xcode first-launch readiness and, if
 needed, runs the standard component setup on that disposable hosted Mac. It then
 checks readiness again and retains the setup logs. No local setup is performed.
@@ -52,7 +70,7 @@ by the framework ABI check. It does not require a later smoke test to have passe
 The UI runner rechecks the verified app immediately before installation. GitHub
 authentication is confined to the download step with read-only Actions access.
 
-The job builds only this test runner and creates one new disposable simulator.
+Each job builds only this test runner and creates one new disposable simulator.
 Its result bundle, screenshots, bounded Device Hub observations and verification
 receipt are retained even when UI tests fail. A separate always-cleanup step
 validates the ownership receipt before deleting that exact simulator. The test

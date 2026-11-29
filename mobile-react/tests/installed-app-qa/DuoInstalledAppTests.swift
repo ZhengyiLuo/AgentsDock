@@ -14,6 +14,8 @@ final class DuoInstalledAppTests: XCTestCase {
     private let offlineCanary = "Synthetic offline layout fixture. Keep the complete final word visible after rotation."
     private let offlineReply = "This cached reply contains no provider output."
     private var phase: String { ProcessInfo.processInfo.environment["DUO_QA_PHASE"] ?? "form" }
+    private var deviceTarget: String { ProcessInfo.processInfo.environment["DUO_QA_DEVICE_TARGET"] ?? "duo" }
+    private var isDuoTarget: Bool { ["duo", "duo-27-1"].contains(deviceTarget) }
     private var stage = "starting"
     private var observations: [[String: Any]] = []
 
@@ -34,6 +36,10 @@ final class DuoInstalledAppTests: XCTestCase {
             "poseVerifiedByThisTest": false,
             "appBinaryVerifiedByThisTest": false,
             "phase": phase,
+            "deviceTargetFromOperator": deviceTarget,
+            "deviceTargetVerifiedByThisTest": false,
+            "duoNativeAcceptance": isDuoTarget ? "pending" : "not-tested",
+            "foldAcceptance": isDuoTarget ? "pending-external-posture-review" : "not-tested",
             "liveServerOrProviderAcceptance": false,
             "textClippingVisualAcceptance": "pending-external-screenshot-review",
             "providerTurns": 0, "serverConnectionActionsInvokedByTest": 0,

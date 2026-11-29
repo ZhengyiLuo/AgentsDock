@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { assertSeedBoundary, captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, ownedDeviceHubEvidence, runArtifactNativeQA, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { assertSeedBoundary, captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
   GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '123456', GITHUB_RUN_ATTEMPT: '2', ARTIFACT_SOURCE_SHA: 'a'.repeat(40),
-  SOURCE_SHA: 'd'.repeat(40), GITHUB_SHA: 'd'.repeat(40) }
+  SOURCE_SHA: 'd'.repeat(40), GITHUB_SHA: 'd'.repeat(40), ARTIFACT_DEVICE_TARGET: 'duo' }
 const context = hostedContext(env, 'darwin')
 const udid = '12345678-1234-1234-1234-123456789ABC'
-const runtime = { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4', version: '27.2', isAvailable: true,
+const runtime = { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4', version: '27.2', buildversion: '24B91016s', isAvailable: true,
   supportedDeviceTypes: [{ identifier: DUO_DEVICE_TYPE }] }
 const app = '/runner/verified/unpacked/AgentsDock.app'
 const hashes = { executableSHA256: 'b'.repeat(64), javascriptSHA256: 'c'.repeat(64) }
@@ -185,10 +185,27 @@ test('hosted gate rejects local/self-hosted/other repository and non-dispatch ex
   for (const [key, value] of [['GITHUB_ACTIONS', 'false'], ['RUNNER_ENVIRONMENT', 'self-hosted'],
     ['GITHUB_REPOSITORY', 'someone/AgentsDock'], ['GITHUB_EVENT_NAME', 'push'], ['GITHUB_RUN_ID', ''],
     ['GITHUB_RUN_ATTEMPT', ''], ['ARTIFACT_SOURCE_SHA', 'main'], ['SOURCE_SHA', 'a'.repeat(40)], ['GITHUB_SHA', ''],
-    ['SOURCE_SHA', `${'d'.repeat(40)}\n`]]) {
+    ['SOURCE_SHA', `${'d'.repeat(40)}\n`], ['ARTIFACT_DEVICE_TARGET', 'unknown'], ['ARTIFACT_DEVICE_TARGET', '']]) {
     assert.throws(() => hostedContext({ ...env, [key]: value }, 'darwin'))
   }
   assert.throws(() => hostedContext(env, 'linux'))
+})
+
+test('explicit targets revalidate exact observed runtime/build/model support without fallback', () => {
+  for (const [target, facts] of Object.entries(NATIVE_QA_TARGETS)) {
+    const installed = { identifier: facts.runtime, version: facts.version, buildversion: facts.build, isAvailable: true,
+      supportedDeviceTypes: [{ identifier: facts.deviceType }] }
+    const types = [{ identifier: facts.deviceType }]
+    assert.deepEqual(selectNativeQATarget([installed], types, target), facts)
+    for (const patch of [{ isAvailable: false }, { supportedDeviceTypes: [] }, { buildversion: 'different' },
+      { version: '26.5' }, { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-0' }]) {
+      assert.throws(() => selectNativeQATarget([{ ...installed, ...patch }], types, target))
+    }
+    assert.throws(() => selectNativeQATarget([installed], [], target))
+  }
+  assert.throws(() => selectNativeQATarget([runtime], [{ identifier: DUO_DEVICE_TYPE }], 'duo-27-1'))
+  assert.throws(() => selectNativeQATarget([runtime], [{ identifier: DUO_DEVICE_TYPE }], 'phone'))
+  assert.equal(NATIVE_QA_TARGETS['duo-27-1'].deviceType, DUO_DEVICE_TYPE)
 })
 
 test('artifact receipt must bind exact source, current verification run and current app bytes', () => {
@@ -303,14 +320,23 @@ for (const scenario of ['running', 'already-stopped', 'exit-race', 'still-runnin
   })
 }
 
-for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete']) {
-  test(`artifact native QA preserves ownership and cleanup across ${failure ?? 'success'}`, async () => {
+for (const { failure, target } of [
+  ...[null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete'].map(failure => ({ failure, target: 'duo' })),
+  ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
+]) {
+  test(`artifact native QA preserves ${target} ownership and cleanup across ${failure ?? 'success'}`, async () => {
+    const targetFacts = NATIVE_QA_TARGETS[target]
+    const targetContext = hostedContext({ ...env, ARTIFACT_DEVICE_TARGET: target }, 'darwin')
+    const targetRuntime = { ...runtime, identifier: targetFacts.runtime, version: targetFacts.version, buildversion: targetFacts.build,
+      supportedDeviceTypes: [{ identifier: targetFacts.deviceType }] }
+    const targetActual = { ...actual, name: targetContext.name, deviceTypeIdentifier: targetFacts.deviceType }
+    const isDuo = targetFacts.family === 'duo'
     const calls = [], evidence = {}, stages = []
     let verifies = 0, nativeRuns = 0, seeds = 0
     let headroomChecks = 0
     const report = await runArtifactNativeQA({
       app, directory: '/runner/evidence', products: '/runner/products', xctestrun: '/runner/products/original.xctestrun',
-      configureScript: '/repo/tests/installed-app-qa/configure_run.py', context,
+      configureScript: '/repo/tests/installed-app-qa/configure_run.py', context: targetContext,
       write(name, data) { evidence[name] = structuredClone(data); stages.push(`write:${name}`) },
       wait: async () => {},
       verifyArtifact() {
@@ -338,7 +364,8 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
       run(command, args) {
         calls.push([command, ...args]); stages.push(args[0] === 'simctl' ? args[1] : command)
         if (command === 'python3') {
-          assert.ok(args.includes('default-unverified')); assert.ok(args.includes(context.source)); return ''
+          assert.ok(args.includes(isDuo ? 'default-unverified' : 'not-applicable-standard-device'))
+          assert.ok(args.includes(context.source)); assert.ok(args.includes(target)); return ''
         }
         if (command === 'xcodebuild') {
           assert.equal(args[0], 'test-without-building')
@@ -358,9 +385,9 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
         const operation = args[1]
         if (operation === failure) throw new Error(`${failure} failed`)
         if (operation === 'list') {
-          if (args[2] === 'runtimes') return JSON.stringify({ runtimes: [runtime] })
-          if (args[2] === 'devicetypes') return JSON.stringify({ devicetypes: [{ identifier: DUO_DEVICE_TYPE }] })
-          return JSON.stringify({ devices: { [runtime.identifier]: [actual, { ...actual, name: 'unrelated', udid: 'FFFFFFFF-1234-1234-1234-123456789ABC' }] } })
+          if (args[2] === 'runtimes') return JSON.stringify({ runtimes: [targetRuntime] })
+          if (args[2] === 'devicetypes') return JSON.stringify({ devicetypes: [{ identifier: targetFacts.deviceType }] })
+          return JSON.stringify({ devices: { [targetRuntime.identifier]: [targetActual, { ...targetActual, name: 'unrelated', udid: 'FFFFFFFF-1234-1234-1234-123456789ABC' }] } })
         }
         if (operation === 'create') return `${udid}\n`
         if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
@@ -370,14 +397,18 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
         return ''
       },
     })
-    assert.equal(report.status, failure ? 'failed' : 'passed_pending_visual_and_fold_review')
+    assert.equal(report.status, failure ? 'failed' : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
     assert.equal(report.nativeAcceptance, 'pending')
-    assert.equal(report.foldAcceptance, 'pending')
-    assert.equal(report.pose, 'default-unverified')
+    assert.equal(report.foldAcceptance, isDuo ? 'pending' : 'not-applicable-standard-device')
+    assert.equal(report.duoAcceptance, isDuo ? 'pending' : 'not-tested')
+    assert.equal(report.pose, isDuo ? 'default-unverified' : 'not-applicable-standard-device')
     assert.ok(evidence['receipt.json'])
     const created = !['verification', 'headroom', 'create'].includes(failure)
     if (created) {
       assert.equal(evidence['owned-device.json'].udid, udid)
+      assert.equal(evidence['owned-device.json'].runtimeVersion, targetFacts.version)
+      assert.equal(evidence['owned-device.json'].runtimeBuild, targetFacts.build)
+      assert.equal(evidence['owned-device.json'].deviceType, targetFacts.deviceType)
       if (stages.includes('boot')) assert.ok(stages.indexOf('write:owned-device.json') < stages.indexOf('boot'))
       if (failure === 'shutdown') assert.deepEqual(calls.at(-1), ['xcrun', 'simctl', 'shutdown', udid])
       else assert.deepEqual(calls.slice(-2), [['xcrun', 'simctl', 'shutdown', udid], ['xcrun', 'simctl', 'delete', udid]])
@@ -396,6 +427,7 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
       assert.equal(report.offlineChatTestResult, 'passed')
     }
     if (['xctest', 'skipped-test'].includes(failure)) assert.equal(seeds, 0)
+    if (!isDuo) assert.ok(report.stages.every(stage => stage.deviceHubAX.status === 'not-requested-standard-device'))
     assert.ok(!calls.flat().some(value => ['all', 'booted', 'erase', 'build', 'build-for-testing', '-downloadPlatform'].includes(value)))
   })
 }

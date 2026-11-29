@@ -15,11 +15,12 @@ test('runner environment context is evaluated only in supported step-level env b
   const steps = job.split('\n      - ')
   for (const name of ['Require explicit artifact mode on a canonical hosted runner',
     'Download and verify only the pinned unsigned candidate',
-    'Exercise the same candidate on one fresh default-pose Duo',
-    "Always remove only the artifact test's owned Duo"]) {
+    'Exercise the same candidate on one fresh explicitly selected device',
+    "Always remove only the artifact test's owned device"]) {
     const step = steps.find(value => value.includes(`name: ${name}\n`))
     assert.ok(step, name)
     assert.match(step, /\n        env:\n(?:          [^\n]+\n)*          RUNNER_ENVIRONMENT: \$\{\{ runner\.environment \}\}\n/, name)
+    assert.match(step, /ARTIFACT_DEVICE_TARGET: \$\{\{ matrix\.device \}\}/, name)
   }
 })
 
@@ -32,14 +33,27 @@ test('artifact mode is optional, exclusive, hosted and bound to two explicit sou
   assert.match(job, /persist-credentials: false/)
   const env = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_OS: 'macOS', RUNNER_ARCH: 'ARM64', GITHUB_REF: 'refs/heads/release/qa', SOURCE_SHA: 'a'.repeat(40), GITHUB_SHA: 'a'.repeat(40),
-    ARTIFACT_SOURCE_SHA: 'b'.repeat(40), ARTIFACT_RUN_ID: '12345' }
+    ARTIFACT_SOURCE_SHA: 'b'.repeat(40), ARTIFACT_RUN_ID: '12345', ARTIFACT_TARGET_REQUEST: 'duo', ARTIFACT_DEVICE_TARGET: 'duo' }
   const run = changes => spawnSync('/bin/bash', ['--noprofile', '--norc'], { input: guard, env: { ...env, ...changes }, encoding: 'utf8' }).status
   assert.equal(run({}), 0)
+  for (const target of ['duo-27-1', 'phone', 'ipad']) assert.equal(run({ ARTIFACT_TARGET_REQUEST: target, ARTIFACT_DEVICE_TARGET: target }), 0)
+  for (const target of ['phone', 'ipad', 'duo-27-1']) assert.equal(run({ ARTIFACT_TARGET_REQUEST: 'all-supported', ARTIFACT_DEVICE_TARGET: target }), 0)
+  for (const target of ['phone', 'ipad']) assert.equal(run({ ARTIFACT_TARGET_REQUEST: 'phone-and-ipad', ARTIFACT_DEVICE_TARGET: target }), 0)
   for (const changes of [{ ARTIFACT_RUN_ID: '' }, { ARTIFACT_SOURCE_SHA: '' }, { ARTIFACT_RUN_ID: '1;pwd' },
     { SOURCE_SHA: 'c'.repeat(40) }, { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REPOSITORY: 'fork/AgentsDock' },
-    { GITHUB_REF: 'refs/pull/3/head' }, { RUNNER_ENVIRONMENT: 'self-hosted' }, { RUNNER_OS: 'Linux' }, { RUNNER_ARCH: 'X64' }]) {
+    { GITHUB_REF: 'refs/pull/3/head' }, { RUNNER_ENVIRONMENT: 'self-hosted' }, { RUNNER_OS: 'Linux' }, { RUNNER_ARCH: 'X64' },
+    { ARTIFACT_TARGET_REQUEST: 'unknown' }, { ARTIFACT_DEVICE_TARGET: 'phone' },
+    { ARTIFACT_TARGET_REQUEST: 'all-supported', ARTIFACT_DEVICE_TARGET: 'duo' },
+    { ARTIFACT_TARGET_REQUEST: 'phone-and-ipad', ARTIFACT_DEVICE_TARGET: 'duo-27-1' }]) {
     assert.notEqual(run(changes), 0, JSON.stringify(changes))
   }
+})
+
+test('explicit native matrix preserves independent jobs and target-specific artifacts', () => {
+  assert.match(workflow, /artifact_device_target:\n[^]*?type: choice\n        options: \[duo, duo-27-1, phone, ipad, phone-and-ipad, all-supported\]\n        default: duo/)
+  assert.match(job, /strategy:\n      fail-fast: false\n      matrix:\n        device:/)
+  assert.match(job, /inputs\.artifact_device_target == 'all-supported' && '\["phone","ipad","duo-27-1"\]'/)
+  assert.match(job, /name: agentsdock-ios-artifact-native-qa-[^\n]+-\$\{\{ matrix\.device \}\}/)
 })
 
 test('reuse validates provenance before building only an isolated UI test runner', () => {

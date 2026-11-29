@@ -17,6 +17,12 @@ on:
         required: false
         type: string
         default: ''
+      artifact_device_target:
+        description: Explicit installed runtime/device target for artifact reuse; never substitutes models
+        required: false
+        type: choice
+        options: [duo, duo-27-1, phone, ipad, phone-and-ipad, all-supported]
+        default: duo
   # Register this workflow only. A push must never prepare an app.
   push:
     branches: [release/mobile-goal-queue-190]
@@ -283,6 +289,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && (inputs.artifact_run_id != '' || inputs.artifact_source_sha != '')
     runs-on: xcode-27
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.artifact_device_target == 'all-supported' && '["phone","ipad","duo-27-1"]' || inputs.artifact_device_target == 'phone-and-ipad' && '["phone","ipad"]' || inputs.artifact_device_target == 'phone' && '["phone"]' || inputs.artifact_device_target == 'ipad' && '["ipad"]' || inputs.artifact_device_target == 'duo-27-1' && '["duo-27-1"]' || '["duo"]') }}
     permissions:
       contents: read
       actions: read
@@ -291,6 +301,7 @@ jobs:
       SOURCE_SHA: ${{ inputs.source_sha }}
       ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
       ARTIFACT_SOURCE_SHA: ${{ inputs.artifact_source_sha }}
+      ARTIFACT_TARGET_REQUEST: ${{ inputs.artifact_device_target }}
       CI: '1'
     defaults:
       run:
@@ -299,6 +310,7 @@ jobs:
       - name: Require explicit artifact mode on a canonical hosted runner
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
@@ -311,6 +323,10 @@ jobs:
           test "$SOURCE_SHA" = "$GITHUB_SHA"
           [[ "$ARTIFACT_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$ARTIFACT_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          case "$ARTIFACT_TARGET_REQUEST:$ARTIFACT_DEVICE_TARGET" in
+            duo:duo|duo-27-1:duo-27-1|phone:phone|ipad:ipad|phone-and-ipad:phone|phone-and-ipad:ipad|all-supported:phone|all-supported:ipad|all-supported:duo-27-1) ;;
+            *) exit 1 ;;
+          esac
 
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -356,6 +372,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
         run: node mobile-react/scripts/ios-qa-artifact.mjs
 
       - name: Build only the separate installed-app UI test runner
@@ -391,23 +408,25 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       - id: native
-        name: Exercise the same candidate on one fresh default-pose Duo
+        name: Exercise the same candidate on one fresh explicitly selected device
         timeout-minutes: 30
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
         run: node mobile-react/scripts/ios-artifact-native-qa.mjs
 
-      - name: Always remove only the artifact test's owned Duo
+      - name: Always remove only the artifact test's owned device
         if: ${{ always() && steps.native.outcome != '' && steps.native.outcome != 'skipped' }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
         run: node mobile-react/scripts/ios-artifact-native-qa.mjs --cleanup
 
       - name: Retain native test evidence with fold acceptance pending
         if: ${{ always() && steps.components.outcome != '' && steps.components.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: agentsdock-ios-artifact-native-qa-${{ inputs.artifact_source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: agentsdock-ios-artifact-native-qa-${{ inputs.artifact_source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.device }}
           path: |
             ${{ runner.temp }}/agentsdock-ios-artifact-native-qa/
             ${{ runner.temp }}/agentsdock-ios-qa-verified/verification-receipt.json

@@ -145,6 +145,7 @@ export function seedOfflineCache({ container, owned, contract, endpoint }) {
   writeFileSync(pending, JSON.stringify(manifest), { flag: 'wx', mode: 0o600 })
   renameSync(pending, manifestPath)
   return { schemaVersion: 1, label: 'synthetic-offline-layout-only', source: owned.source,
+    target: owned.target, runtime: owned.runtime, runtimeVersion: owned.runtimeVersion, runtimeBuild: owned.runtimeBuild,
     runID: owned.runID, runAttempt: owned.runAttempt, udid: owned.udid,
     fixtureSHA256: sha256(JSON.stringify(rows)), keysWritten: Object.keys(rows).length,
     sessions: ['duo-offline-codex', 'duo-offline-claude'], credentialsWritten: false,

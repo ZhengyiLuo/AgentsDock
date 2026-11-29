@@ -4,13 +4,41 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, launchedPID, processIsAlive, selectDuoRuntime } from './ios-duo-smoke.mjs'
+import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, launchedPID, processIsAlive } from './ios-duo-smoke.mjs'
 import { cleanupOfflineResponder, seedOfflineCache, startOfflineResponder } from './ios-offline-chat-fixture.mjs'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const SHA = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
 const REPOSITORY = 'ZhengyiLuo/AgentsDock'
+
+// These exact pairs were observed in the hosted image's available runtime and
+// supportedDeviceTypes inventory. Every run revalidates that relationship.
+export const NATIVE_QA_TARGETS = {
+  duo: { label: 'Duo', family: 'duo', deviceType: DUO_DEVICE_TYPE,
+    runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4', version: '27.2', build: '24B91016s' },
+  'duo-27-1': { label: 'Duo-27-1', family: 'duo', deviceType: DUO_DEVICE_TYPE,
+    runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1', version: '27.1', build: '24A94425' },
+  phone: { label: 'Phone', family: 'phone', deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro',
+    runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', version: '27.2', build: '24B8117' },
+  ipad: { label: 'iPad', family: 'ipad', deviceType: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB',
+    runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', version: '27.2', build: '24B8117' },
+}
+
+export function selectNativeQATarget(runtimes, types, target) {
+  assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, target), 'An explicit supported native target is required')
+  const selected = NATIVE_QA_TARGETS[target]
+  assert.ok(types.some(type => type.identifier === selected.deviceType), 'Exact requested device type is unavailable')
+  const matches = runtimes.filter(runtime => runtime.identifier === selected.runtime)
+  assert.equal(matches.length, 1, 'Exact requested runtime is unavailable or ambiguous')
+  const runtime = matches[0]
+  assert.equal(runtime.isAvailable, true)
+  assert.equal(runtime.version, selected.version)
+  assert.equal(runtime.buildversion, selected.build)
+  assert.ok(runtime.supportedDeviceTypes?.some(type => type.identifier === selected.deviceType),
+    'Runtime must explicitly support the requested device; never substitute a different model')
+  return selected
+}
 
 export function simulatorDisplays(output) {
   const displays = new Map()
@@ -148,10 +176,13 @@ export function hostedContext(env, platform = process.platform) {
   assert.match(env.SOURCE_SHA ?? '', SHA)
   assert.equal(env.SOURCE_SHA.length, 40)
   assert.equal(env.SOURCE_SHA, env.GITHUB_SHA)
+  assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, env.ARTIFACT_DEVICE_TARGET), 'Explicit supported native target required')
+  const target = env.ARTIFACT_DEVICE_TARGET
   return { runID: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
+    target,
     infrastructureSource: env.SOURCE_SHA,
     source: env.ARTIFACT_SOURCE_SHA,
-    name: `AgentsDock-Duo-Artifact-QA-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` }
+    name: `AgentsDock-${NATIVE_QA_TARGETS[target].label}-Artifact-QA-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` }
 }
 
 export function validateVerification(receipt, context, expectedApp, hashes) {
@@ -201,9 +232,10 @@ export function validateInstalledMetadata(info, manifest, architecture, executab
 export function validateOwnership(owned, context) {
   assert.equal(owned.schemaVersion, 1)
   assert.match(owned.udid ?? '', UUID)
-  for (const key of ['runID', 'runAttempt', 'source', 'infrastructureSource', 'name']) assert.equal(owned[key], context[key], `Owned device ${key} mismatch`)
-  assert.equal(owned.deviceType, DUO_DEVICE_TYPE)
-  assert.match(owned.runtime ?? '', /^com\.apple\.CoreSimulator\.SimRuntime\.iOS-27-2(?:-[A-Za-z0-9-]+)?$/)
+  for (const key of ['runID', 'runAttempt', 'source', 'infrastructureSource', 'name', 'target']) assert.equal(owned[key], context[key], `Owned device ${key} mismatch`)
+  assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, context.target))
+  assert.equal(owned.deviceType, NATIVE_QA_TARGETS[context.target].deviceType)
+  assert.equal(owned.runtime, NATIVE_QA_TARGETS[context.target].runtime)
 }
 
 export function cleanupOwnedDevice({ run, owned, context }) {
@@ -275,8 +307,11 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
   captureAX, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
-  const report = { schemaVersion: 1, status: 'failed', ...context, pose: 'default-unverified',
-    nativeAcceptance: 'pending', foldAcceptance: 'pending', visualReview: 'pending',
+  const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
+  const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
+  const report = { schemaVersion: 1, status: 'failed', ...context, pose,
+    nativeAcceptance: 'pending', duoAcceptance: duo ? 'pending' : 'not-tested',
+    foldAcceptance: duo ? 'pending' : 'not-applicable-standard-device', visualReview: 'pending',
     providerTurns: 0, savedCredentials: false, productRebuilt: false, screenshots: [], stages: [] }
   let owned
   const simctl = (args, timeout = 60_000) => run('xcrun', ['simctl', ...args], timeout)
@@ -286,7 +321,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       facts.displayCapture = captureSimulatorDisplays({ run, udid: owned.udid, directory, stage })
       report.screenshots.push(...facts.displayCapture.screenshots)
     } catch (error) { facts.screenshotError = String(error.message).slice(0, 2000) }
-    try { facts.deviceHubAX = await captureAX(stage, owned) }
+    try { facts.deviceHubAX = duo ? await captureAX(stage, owned) : { status: 'not-requested-standard-device' } }
     catch (error) { facts.deviceHubAX = { status: 'unavailable', error: String(error.message).slice(0, 2000) } }
     report.stages.push(facts)
   }
@@ -297,10 +332,12 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     checkHeadroom()
     const runtimes = JSON.parse(simctl(['list', 'runtimes', '--json'])).runtimes
     const types = JSON.parse(simctl(['list', 'devicetypes', '--json'])).devicetypes
-    const runtime = selectDuoRuntime(runtimes, types)
-    const udid = simctl(['create', context.name, DUO_DEVICE_TYPE, runtime]).trim()
+    const target = selectNativeQATarget(runtimes, types, context.target)
+    const runtime = target.runtime
+    const udid = simctl(['create', context.name, target.deviceType, runtime]).trim()
     assert.match(udid, UUID, 'Create must return exactly one owned UUID')
-    owned = { schemaVersion: 1, ...context, udid, runtime, deviceType: DUO_DEVICE_TYPE }
+    owned = { schemaVersion: 1, ...context, udid, runtime, runtimeVersion: target.version,
+      runtimeBuild: target.build, deviceType: target.deviceType }
     // Persist ownership before boot, including run/attempt/source identity, so
     // the always() cleanup step remains safe after interruption.
     write('owned-device.json', owned)
@@ -320,10 +357,11 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     await wait(5_000)
     assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
     await capture('before-tests')
-    const configured = path.join(products, 'duo-default-unverified.xctestrun')
-    run('python3', [configureScript, xctestrun, configured, '--pose', 'default-unverified', '--source', context.source, '--phase', 'form'], 30_000)
+    const configured = path.join(products, `${context.target}-form.xctestrun`)
+    run('python3', [configureScript, xctestrun, configured, '--pose', pose, '--source', context.source,
+      '--target', context.target, '--phase', 'form'], 30_000)
     report.xctestrun = configured
-    report.resultBundle = path.join(directory, 'default-unverified.xcresult')
+    report.resultBundle = path.join(directory, `${context.target}-form.xcresult`)
     run('xcodebuild', ['test-without-building', '-xctestrun', configured,
       '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal',
@@ -338,10 +376,10 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     await capture('after-form')
     report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
     write('offline-chat-fixture.json', report.offlineFixture)
-    const chatConfiguration = path.join(products, 'duo-default-unverified-offline-chat.xctestrun')
-    run('python3', [configureScript, xctestrun, chatConfiguration, '--pose', 'default-unverified',
-      '--source', context.source, '--phase', 'offline-chat'], 30_000)
-    report.chatResultBundle = path.join(directory, 'offline-chat-default-unverified.xcresult')
+    const chatConfiguration = path.join(products, `${context.target}-offline-chat.xctestrun`)
+    run('python3', [configureScript, xctestrun, chatConfiguration, '--pose', pose,
+      '--source', context.source, '--target', context.target, '--phase', 'offline-chat'], 30_000)
+    report.chatResultBundle = path.join(directory, `${context.target}-offline-chat.xcresult`)
     run('xcodebuild', ['test-without-building', '-xctestrun', chatConfiguration,
       '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing',
@@ -355,7 +393,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.offlineChatTestResult = 'passed'
     report.uiTestResult = 'passed'
     await capture('after-offline-chat')
-    report.status = 'passed_pending_visual_and_fold_review'
+    report.status = duo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review'
   } catch (error) {
     report.error = String(error?.message ?? error).slice(0, 4000)
     if (owned) await capture('failure')
