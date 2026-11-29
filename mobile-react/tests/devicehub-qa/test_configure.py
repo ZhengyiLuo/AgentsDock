@@ -13,6 +13,8 @@ class DeviceHubConfigurationTests(unittest.TestCase):
         self.source = 'a' * 40
         self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
             'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'ARM64', 'GITHUB_REPOSITORY': 'ZhengyiLuo/AgentsDock',
+            'GITHUB_EVENT_NAME': 'workflow_dispatch', 'ARTIFACT_SUITE': 'devicehub-discovery',
+            'ARTIFACT_DEVICE_TARGET': 'duo-27-1',
             'SOURCE_SHA': self.source, 'GITHUB_SHA': self.source, 'ARTIFACT_SOURCE_SHA': 'b' * 40,
             'GITHUB_RUN_ID': '1234', 'GITHUB_RUN_ATTEMPT': '1'}
         self.owned = {'schemaVersion': 1, 'target': 'duo-27-1', 'source': 'b' * 40,
@@ -44,6 +46,16 @@ class DeviceHubConfigurationTests(unittest.TestCase):
                            ('GITHUB_SHA', 'c' * 40), ('GITHUB_RUN_ID', '9999'),
                            ('ARTIFACT_SOURCE_SHA', 'c' * 40)]:
             with self.subTest(key=key):
+                previous = self.environment[key]
+                self.environment[key] = value
+                with self.assertRaises(AssertionError): self.configured()
+                self.environment[key] = previous
+
+    def test_refuses_other_suites_events_and_device_targets(self):
+        for key, value in [('GITHUB_EVENT_NAME', 'push'), ('ARTIFACT_SUITE', 'server-setup'),
+                           ('ARTIFACT_SUITE', 'layout'), ('ARTIFACT_DEVICE_TARGET', 'phone'),
+                           ('ARTIFACT_DEVICE_TARGET', 'duo')]:
+            with self.subTest(key=key, value=value):
                 previous = self.environment[key]
                 self.environment[key] = value
                 with self.assertRaises(AssertionError): self.configured()

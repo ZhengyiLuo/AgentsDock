@@ -15,9 +15,12 @@ def configure(data, owned, inventory, environment, devicehub):
     assert environment['RUNNER_ENVIRONMENT'] == 'github-hosted'
     assert environment['RUNNER_OS'] == 'macOS' and environment['RUNNER_ARCH'] == 'ARM64'
     assert environment['GITHUB_REPOSITORY'] == 'ZhengyiLuo/AgentsDock'
+    assert environment['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+    assert environment['ARTIFACT_SUITE'] == 'devicehub-discovery'
     source = environment['SOURCE_SHA']
     assert re.fullmatch(r'[0-9a-f]{40}', source) and source == environment['GITHUB_SHA']
     assert owned['schemaVersion'] == 1 and owned['target'] in ['duo', 'duo-27-1']
+    assert owned['target'] == environment['ARTIFACT_DEVICE_TARGET']
     assert owned['runID'] == environment['GITHUB_RUN_ID']
     assert owned['runAttempt'] == environment['GITHUB_RUN_ATTEMPT']
     assert owned['infrastructureSource'] == source
@@ -70,6 +73,9 @@ def main():
         environment = dict(os.environ)
         # Do not probe processes, Xcode or Simulator on an ordinary local Mac.
         assert environment['GITHUB_ACTIONS'] == 'true' and environment['RUNNER_ENVIRONMENT'] == 'github-hosted'
+        assert environment['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+        assert environment['ARTIFACT_SUITE'] == 'devicehub-discovery'
+        assert environment['ARTIFACT_DEVICE_TARGET'] in ['duo', 'duo-27-1']
         assert sys.platform == 'darwin'
         temporary = Path(environment['RUNNER_TEMP']).resolve()
         product_root = temporary / 'agentsdock-devicehub-ui-runner' / 'DerivedData' / 'Build' / 'Products'
@@ -79,6 +85,7 @@ def main():
         assert args.owned_device.resolve() == temporary / 'agentsdock-ios-artifact-native-qa' / 'owned-device.json'
         assert not args.owned_device.is_symlink()
         owned = json.loads(args.owned_device.read_text())
+        assert owned['target'] == environment['ARTIFACT_DEVICE_TARGET']
         developer = Path(environment['DEVELOPER_DIR']).resolve()
         assert developer.name == 'Developer' and developer.parent.name == 'Contents'
         devicehub = developer.parent / 'Applications' / 'DeviceHub.app'

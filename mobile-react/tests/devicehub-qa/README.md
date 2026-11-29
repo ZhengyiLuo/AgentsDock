@@ -34,6 +34,9 @@ xcodebuild build-for-testing -project DeviceHubDiscoveryQA.xcodeproj \
 
 Configure the generated xctestrun using `configure_run.py INPUT OUTPUT
 --owned-device OWNERSHIP_RECEIPT` with the existing hosted source/run environment.
+The explicit manual workflow must set `ARTIFACT_SUITE=devicehub-discovery` and
+`ARTIFACT_DEVICE_TARGET` to the receipt's exact Duo target. Other suites and
+non-dispatch events are refused before any Simulator inventory probe.
 The output remains beside its input. Invoke `xcodebuild test-without-building`
 with that xctestrun, `-destination 'platform=macOS,arch=arm64'`, disabled parallel
 testing, the exact `DeviceHubDiscoveryTests/DeviceHubDiscoveryTests/testDiscoverOwnedDevice`
