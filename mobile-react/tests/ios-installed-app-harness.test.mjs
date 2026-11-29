@@ -11,6 +11,7 @@ const source = 'a'.repeat(40)
 const methods = {
   form: 'testUnsavedServerFormKeyboardRotationsAndDismissal',
   'offline-chat': 'testOfflineChatSidebarDraftAndResizing',
+  'real-server': 'testRealServerAddAuthenticationRetryAndPersistence',
 }
 
 function fixture(t, targets = 1) {
@@ -100,4 +101,85 @@ test('phase configuration preserves earlier evidence and relative test-product p
   const misplaced = f.invoke(['--phase', 'offline-chat'], path.join(f.root, 'elsewhere', 'phase.xctestrun'))
   assert.notEqual(misplaced.status, 0)
   assert.match(misplaced.stderr, /stay beside the input/)
+})
+
+function privateFixture(t) {
+  const f = fixture(t)
+  const runnerTemp = fs.realpathSync(f.root)
+  const privateDirectory = path.join(runnerTemp, 'agentsdock-real-setup/phone/private')
+  fs.mkdirSync(privateDirectory, { recursive: true, mode: 0o700 })
+  const tokenFile = path.join(privateDirectory, 'fixture-token')
+  const token = 'UNIT-TEST-__TESTROOT__-TOKEN-NOT-A-CREDENTIAL'
+  fs.writeFileSync(tokenFile, token, { mode: 0o600 })
+  const receiptFile = path.join(privateDirectory, 'fixture-receipt.json')
+  const output = path.join(privateDirectory, 'real-server.xctestrun')
+  const receipt = {
+    schemaVersion: 1, ready: true, source, infrastructureSource: 'b'.repeat(40), target: 'phone',
+    udid: '00000000-0000-0000-0000-000000000001', runID: '1001', runAttempt: '1',
+    url: 'http://127.0.0.1:41234', serverIdentity: 'owned-unit-test-server', tokenFile, privateDirectory,
+  }
+  const environment = { ...process.env, RUNNER_TEMP: runnerTemp, GITHUB_RUN_ID: receipt.runID,
+    GITHUB_RUN_ATTEMPT: receipt.runAttempt, SOURCE_SHA: receipt.infrastructureSource,
+    GITHUB_SHA: receipt.infrastructureSource }
+  const writeReceipt = () => fs.writeFileSync(receiptFile, JSON.stringify(receipt), { mode: 0o600 })
+  writeReceipt()
+  const invoke = (destination = output, extra = []) => spawnSync('python3', [configure, f.input, destination,
+    '--pose', 'not-applicable-standard-device', '--source', source, '--target', 'phone', '--phase', 'real-server',
+    '--fixture-receipt', receiptFile, '--fixture-token-file', tokenFile, ...extra],
+  { encoding: 'utf8', env: environment })
+  return { ...f, output, receipt, receiptFile, privateDirectory, tokenFile, token, environment, writeReceipt, invoke }
+}
+
+test('real-server config keeps auth private and preserves runner products from its new location', t => {
+  const f = privateFixture(t)
+  const result = f.invoke()
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(!(result.stdout + result.stderr).includes(f.token))
+  assert.equal(fs.statSync(f.output).mode & 0o777, 0o600)
+  const target = f.read(f.output).TestConfigurations[0].TestTargets[0]
+  assert.deepEqual(target.OnlyTestIdentifiers, [`DuoInstalledAppTests/${methods['real-server']}`])
+  assert.equal(target.EnvironmentVariables.DUO_QA_ACCESS_TOKEN, f.token)
+  assert.equal(target.EnvironmentVariables.DUO_QA_SERVER_URL, f.receipt.url)
+  assert.equal(target.EnvironmentVariables.DUO_QA_SERVER_IDENTITY, f.receipt.serverIdentity)
+  assert.equal(target.EnvironmentVariables.DUO_QA_PHASE, 'real-server')
+  assert.equal(target.TestBundlePath, path.join(path.dirname(f.input),
+    'DuoInstalledAppTests-Runner.app/PlugIns/DuoInstalledAppTests.xctest'))
+  assert.deepEqual(f.read(f.input), f.contents)
+  assert.ok(!fs.readFileSync(f.input, 'utf8').includes(f.token))
+})
+
+test('auth phase rejects stale ownership, non-loopback URLs and unsafe token permissions without disclosure', t => {
+  const mutations = [
+    f => { f.receipt.source = 'c'.repeat(40) },
+    f => { f.receipt.infrastructureSource = 'c'.repeat(40) },
+    f => { f.receipt.target = 'ipad' },
+    f => { f.receipt.runID = '1002' },
+    f => { f.receipt.url = 'https://example.com' },
+    f => { f.receipt.url = 'http://127.0.0.1:41234/api' },
+    f => { f.receipt.ready = false },
+    f => { fs.chmodSync(f.tokenFile, 0o644) },
+    f => { fs.chmodSync(f.receiptFile, 0o644) },
+    f => { fs.chmodSync(f.privateDirectory, 0o755) },
+  ]
+  for (const mutate of mutations) {
+    const f = privateFixture(t)
+    mutate(f); f.writeReceipt()
+    const result = f.invoke()
+    assert.notEqual(result.status, 0)
+    assert.ok(!(result.stdout + result.stderr).includes(f.token))
+    assert.match(result.stderr, /invalid private real-server fixture/)
+    assert.equal(fs.existsSync(f.output), false)
+  }
+})
+
+test('auth config cannot be placed in uploaded evidence and ordinary phases cannot receive credentials', t => {
+  const f = privateFixture(t)
+  const outside = path.join(f.root, 'public.xctestrun')
+  const result = f.invoke(outside)
+  assert.notEqual(result.status, 0)
+  assert.equal(fs.existsSync(outside), false)
+  const ordinary = f.invoke(f.output, ['--phase', 'offline-chat'])
+  assert.notEqual(ordinary.status, 0)
+  assert.match(ordinary.stderr, /credentials are allowed only/)
+  assert.equal(fs.existsSync(f.output), false)
 })

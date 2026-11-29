@@ -18,6 +18,10 @@ final class DuoInstalledAppTests: XCTestCase {
     private var isDuoTarget: Bool { ["duo", "duo-27-1"].contains(deviceTarget) }
     private var stage = "starting"
     private var observations: [[String: Any]] = []
+    private var serverTestsInvoked = 0
+    private var profileSavesInvoked = 0
+    private var realServerUICompleted = false
+    private var notificationPermissionDenied = false
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -42,9 +46,15 @@ final class DuoInstalledAppTests: XCTestCase {
             "foldAcceptance": isDuoTarget ? "pending-external-posture-review" : "not-tested",
             "liveServerOrProviderAcceptance": false,
             "textClippingVisualAcceptance": "pending-external-screenshot-review",
-            "providerTurns": 0, "serverConnectionActionsInvokedByTest": 0,
+            "providerTurns": 0, "serverConnectionActionsInvokedByTest": serverTestsInvoked,
             "automaticConnectionAttemptsMeasured": false,
-            "saveOrAddInvoked": false, "observations": observations,
+            "saveOrAddInvoked": profileSavesInvoked > 0,
+            "profileSavesInvoked": profileSavesInvoked,
+            "realServerSetupUICompleted": realServerUICompleted,
+            "serverHTTPAcceptance": "requires-owned-server-audit",
+            "rawNativeResultContainsEphemeralAuth": phase == "real-server",
+            "ownedNotificationPermissionChoice": notificationPermissionDenied ? "dont-allow" : "not-presented-or-not-handled",
+            "observations": observations,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: facts, options: [.prettyPrinted, .sortedKeys]) {
             let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
@@ -69,12 +79,20 @@ final class DuoInstalledAppTests: XCTestCase {
 
         stage = "native-next-chain"
         try tap(name)
+        try waitForTypingReadiness(name)
         name.typeText(dummyName)
-        try tap(app.keyboards.buttons["Next"])
+        try expectPlainField(name, equals: dummyName)
+        try tapKeyboardAction("Next")
+        try expectPlainField(name, equals: dummyName)
         // typeText requires native focus; it does not call the React handler.
+        try waitForTypingReadiness(url)
         url.typeText(dummyURL)
-        try tap(app.keyboards.buttons["Next"])
+        try expectPlainField(url, equals: dummyURL)
+        try tapKeyboardAction("Next")
+        try expectPlainField(url, equals: dummyURL)
+        try waitForTypingReadiness(token)
         token.typeText(dummyToken)
+        try expectSecureFieldLength(token, equals: dummyToken.count)
         try expectTokenClear("initial-pose")
 
         let rotations: [(String, UIDeviceOrientation)] = [
@@ -113,6 +131,15 @@ final class DuoInstalledAppTests: XCTestCase {
             try expectTokenClear(label)
         }
 
+        stage = "form-background-and-return"
+        XCUIDevice.shared.press(.home)
+        try wait("Home did not background the owned app") { self.app.state != .runningForeground }
+        app.activate()
+        try wait("Owned app did not reactivate") { self.app.state == .runningForeground }
+        try require(!fieldIsBlank(item("server-profile-token")), "Background transition lost the unsaved dummy token")
+        try tap(item("server-profile-token"))
+        try expectTokenClear(stage)
+
         stage = "back-cancels-unsaved-form"
         try tap(item("server-editor-back"))
         try wait("Back did not cancel editor") { !self.item("server-profile-editor").exists && self.item("server-profile-add").exists }
@@ -127,6 +154,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try tap(item("server-profile-token"))
         try wait("Full software keyboard did not appear") { self.visibleAlphabeticKey() != nil }
         item("server-profile-token").typeText(dummyToken)
+        try expectSecureFieldLength(item("server-profile-token"), equals: dummyToken.count)
         try require(!fieldIsBlank(item("server-profile-token")), "Close-discard precondition: dummy token was not entered")
         try tap(item("server-management-close"))
         try wait("Close did not dismiss manager") { !self.item("server-management-close").exists && !self.item("server-profile-editor").exists }
@@ -216,6 +244,193 @@ final class DuoInstalledAppTests: XCTestCase {
         stage = "offline-chat-completed"
     }
 
+    /// This phase runs against an owned real AgentsServer. The host keeps its
+    /// xctestrun, console and xcresult private because typeText records actions.
+    func testRealServerAddAuthenticationRetryAndPersistence() throws {
+        try require(phase == "real-server", "Real server requires its private fixture phase")
+        let environment = ProcessInfo.processInfo.environment
+        guard let url = environment["DUO_QA_SERVER_URL"],
+              let identity = environment["DUO_QA_SERVER_IDENTITY"],
+              let accessToken = environment["DUO_QA_ACCESS_TOKEN"],
+              let endpoint = URLComponents(string: url), endpoint.scheme == "http",
+              endpoint.host == "127.0.0.1", endpoint.port != nil,
+              !identity.isEmpty, accessToken.count >= 16 else {
+            throw NSError(domain: "DuoInstalledAppQA", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Private real-server fixture is missing or invalid"])
+        }
+        let originalName = "REAL SERVER QA — disposable"
+        let renamed = "REAL SERVER QA — renamed"
+        let rejectedToken = "INVALID-QA-TOKEN"
+        let notificationMonitor = addUIInterruptionMonitor(withDescription: "Owned AgentsDock notification permission only") { [weak self] alert in
+            self?.denyOwnedNotificationPrompt(alert) ?? false
+        }
+        defer { removeUIInterruptionMonitor(notificationMonitor) }
+        stage = "real-server-launch"
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        try wait("Owned app did not launch", timeout: 30) { self.app.state == .runningForeground }
+        try openServerManager()
+        try require(!app.buttons["More actions for " + originalName].exists &&
+                    !app.buttons["More actions for " + renamed].exists, "Refusing a previously saved real-server QA profile")
+        try tap(item("server-profile-add"))
+        try wait("Manual server form did not open") { self.item("server-profile-token").exists }
+        try require(fieldIsBlank(item("server-profile-name")) && fieldIsBlank(item("server-profile-url")) &&
+                    fieldIsBlank(item("server-profile-token")), "Refusing a populated Add form")
+        try tap(item("server-profile-name"))
+        try waitForTypingReadiness(item("server-profile-name"))
+        item("server-profile-name").typeText(originalName)
+        try expectPlainField(item("server-profile-name"), equals: originalName)
+        try tapKeyboardAction("Next")
+        try waitForTypingReadiness(item("server-profile-url"))
+        item("server-profile-url").typeText(url)
+        try expectPlainField(item("server-profile-url"), equals: url)
+        try tapKeyboardAction("Next")
+        try waitForTypingReadiness(item("server-profile-token"))
+        item("server-profile-token").typeText(accessToken)
+        try expectSecureFieldLength(item("server-profile-token"), equals: accessToken.count)
+        try tapKeyboardAction("Done")
+        stage = "real-server-valid-test"
+        try testOwnedServer(expectedIdentity: identity)
+        try require(app.buttons["Add"].isEnabled, "Successful connection test did not enable Add")
+        profileSavesInvoked += 1
+        try tap(app.buttons["Add"])
+        try wait("Add did not finish and dismiss the editor", timeout: 30) {
+            self.handleOwnedNotificationPromptIfPresent()
+            return !self.item("server-profile-editor").exists && !self.item("server-management-close").exists
+        }
+        // Add activates its new profile as part of the real product workflow.
+        // No separate profile switch, chat creation or provider action is used.
+        try openServerManager()
+        try openOwnedServerEditor(originalName)
+        try require(fieldIsBlank(item("server-profile-token")) &&
+                    item("server-profile-token").placeholderValue == "Leave blank to keep saved token",
+                    "Saved token was not retained behind the blank Edit field")
+        stage = "real-server-rejected-token"
+        try replacePlainField(item("server-profile-name"), with: renamed)
+        try tapKeyboardAction("Next")
+        try tapKeyboardAction("Next")
+        try waitForTypingReadiness(item("server-profile-token"))
+        item("server-profile-token").typeText(rejectedToken)
+        try expectSecureFieldLength(item("server-profile-token"), equals: rejectedToken.count)
+        try tapKeyboardAction("Done")
+        serverTestsInvoked += 1
+        try tap(item("server-profile-test"))
+        try wait("Rejected token did not show an authentication error", timeout: 30) {
+            let feedback = self.item("server-profile-feedback")
+            return feedback.exists && (feedback.label.lowercased().contains("unauthorized") ||
+                feedback.staticTexts.matching(NSPredicate(format: "label CONTAINS[cd] %@", "unauthorized")).firstMatch.exists)
+        }
+        try require(!item("server-profile-test-result").exists && !app.buttons["Save"].isEnabled,
+                    "Failed authentication retained success or left Save enabled")
+        observations.append(["stage": stage, "authenticationErrorVisible": true, "saveDisabled": true,
+                             "http401VerifiedByThisTest": false])
+        capture(stage)
+
+        stage = "real-server-stored-token-retry"
+        try tap(item("server-profile-token"))
+        item("server-profile-token").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: rejectedToken.count))
+        try require(fieldIsBlank(item("server-profile-token")), "Only the typed rejected token must be cleared")
+        // Never tap Remove saved access token. A blank field must reuse it.
+        try require(item("server-profile-clear-token").value as? String == "0", "Saved-token removal switch changed")
+        try tapKeyboardAction("Done")
+        try testOwnedServer(expectedIdentity: identity)
+        try require(item("server-profile-name").value as? String == renamed, "Failed test discarded the edited name")
+        try require(app.buttons["Save"].isEnabled, "Stored-token retry did not enable Save")
+        profileSavesInvoked += 1
+        try tap(app.buttons["Save"])
+        try wait("Save did not return to server list") { self.item("server-profile-list").exists && !self.item("server-profile-editor").exists }
+        try tap(item("server-management-close"))
+        try openServerManager()
+        try openOwnedServerEditor(renamed)
+        try require(item("server-profile-name").value as? String == renamed, "Renamed profile was not persisted")
+        try require(fieldIsBlank(item("server-profile-token")) &&
+                    item("server-profile-token").placeholderValue == "Leave blank to keep saved token",
+                    "Saved token was lost or exposed after rename")
+        // A final real test after reopening proves the persisted credential,
+        // not only the prior editor's temporary in-memory test result.
+        stage = "real-server-reopened-persistence"
+        try testOwnedServer(expectedIdentity: identity)
+        try tap(item("server-management-close"))
+        try wait("Final server manager Close failed") { !self.item("server-management-close").exists }
+        realServerUICompleted = true
+        stage = "real-server-completed"
+    }
+
+    private func openServerManager() throws {
+        handleOwnedNotificationPromptIfPresent()
+        if item("server-profile-list").exists { return }
+        if !item("server-profile-selector").isHittable {
+            if app.buttons["Chats"].isHittable { try tap(app.buttons["Chats"]) }
+            else if item("chat-toggle-sidebar").label == "Show sidebar" { try tap(item("chat-toggle-sidebar")) }
+        }
+        try tap(item("server-profile-selector"))
+        try wait("Server selector did not open management") { self.item("server-profile-list").exists }
+    }
+
+    private func denyOwnedNotificationPrompt(_ alert: XCUIElement) -> Bool {
+        guard phase == "real-server", alert.exists else { return false }
+        let expected = "agentsdock would like to send you notifications"
+        let titleMatches = alert.staticTexts.allElementsBoundByIndex.contains { text in
+            text.label.replacingOccurrences(of: "“", with: "").replacingOccurrences(of: "”", with: "")
+                .replacingOccurrences(of: "\"", with: "").lowercased() == expected
+        }
+        guard titleMatches, alert.buttons["Allow"].exists else { return false }
+        for name in ["Don’t Allow", "Don't Allow"] {
+            let deny = alert.buttons[name]
+            if deny.exists && deny.isHittable {
+                deny.tap()
+                notificationPermissionDenied = true
+                observations.append(["stage": stage + "-notification-permission", "app": "AgentsDock", "choice": "dont-allow"])
+                return true
+            }
+        }
+        return false
+    }
+
+    private func handleOwnedNotificationPromptIfPresent() {
+        guard phase == "real-server" else { return }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for alert in app.alerts.allElementsBoundByIndex + springboard.alerts.allElementsBoundByIndex {
+            if denyOwnedNotificationPrompt(alert) { return }
+        }
+    }
+
+    private func openOwnedServerEditor(_ name: String) throws {
+        try tap(app.buttons["More actions for " + name])
+        try tap(app.buttons["Edit"])
+        try wait("Owned profile Edit did not open") {
+            self.item("server-management-title").label == "Edit server" &&
+                self.item("server-profile-name").value as? String == name
+        }
+    }
+
+    private func replacePlainField(_ field: XCUIElement, with value: String) throws {
+        let old = field.value as? String ?? ""
+        try tap(field)
+        // The end of this visible single-line QA name is inside the input.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
+        try require(field.value as? String == value, "Native field replacement did not preserve the requested QA name")
+    }
+
+    private func testOwnedServer(expectedIdentity: String) throws {
+        serverTestsInvoked += 1
+        try tap(item("server-profile-test"))
+        try wait("Real server test did not return the expected identity", timeout: 30) {
+            let result = self.item("server-profile-test-result")
+            return result.exists && (result.label.contains(expectedIdentity) ||
+                result.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", expectedIdentity)).firstMatch.exists)
+        }
+        try require(!item("server-profile-feedback").exists, "Connection result retained an error")
+        let result = item("server-profile-test-result")
+        try waitForStableFrame(result)
+        try require(mainWindowFrame().contains(result.frame), "Test result is clipped instead of revealed")
+        observations.append(["stage": stage, "expectedServerIdentityVisible": true,
+                             "testResultFrame": rect(result.frame), "http200VerifiedByThisTest": false])
+        capture(stage)
+    }
+
     private func revealSyntheticRows() throws {
         try wait("Synthetic sidebar or chat navigation did not appear", timeout: 25) {
             self.item("chat-row-" + self.offlineCodexID).isHittable ||
@@ -303,11 +518,21 @@ final class DuoInstalledAppTests: XCTestCase {
         let window = mainWindowFrame()
         let frames = visibleKeyboardFrames()
         let keyboardTop = frames.map(\.minY).min() ?? 0
+        let dock = item("chat-composer-dock")
+        let body = item("chat-available-body")
+        let shelves = item("chat-interaction-shelves")
+        let shelfHeight = shelves.exists ? shelves.frame.height : 0
+        let availableComposerHeight = body.exists ? body.frame.height - shelfHeight : 0
+        let justifiedTinyViewport = body.exists && dock.exists && availableComposerHeight > 0 &&
+            availableComposerHeight < 124 && window.contains(body.frame) && body.frame.maxY <= keyboardTop &&
+            dock.frame.height > 0 && dock.frame.height <= availableComposerHeight + 0.5 &&
+            window.contains(dock.frame) && dock.frame.maxY <= keyboardTop
         var clear = true
         let controls = ["chat-composer-input", "chat-composer-toolbar", "chat-send"].map { id -> [String: Any] in
             let element = item(id)
             let frame = element.frame
-            let contained = element.exists && frame.width > 0 && frame.height > 0 && window.contains(frame)
+            let contained = element.exists && frame.width > 0 && frame.height > 0 && window.contains(frame) &&
+                dock.exists && dock.frame.contains(frame)
             let aboveKeyboard = contained && frame.maxY <= keyboardTop
             clear = clear && aboveKeyboard
             return ["id": id, "frame": rect(frame), "entireControlInWindow": contained,
@@ -321,11 +546,50 @@ final class DuoInstalledAppTests: XCTestCase {
             "exactSyntheticDraftRetained": item("chat-composer-input").value as? String == draft,
             "syntheticCanaryAccessible": syntheticText(offlineCanary) != nil,
             "canaryPixelWrappingVerified": false,
+            "availableComposerHeight": availableComposerHeight,
+            "composerDockFrame": dock.exists ? rect(dock.frame) : [:],
+            "tinyViewportScrollJustified": justifiedTinyViewport,
         ])
         capture(label + "-composer")
+        if !clear && justifiedTinyViewport {
+            // Product explicitly scrolls this measured body below 124 points.
+            // Each control must still be fully reachable above the keyboard;
+            // this is not a waiver for an ordinary-height clipped composer.
+            try expectTinyComposerReachable(label, draft: draft, dock: dock)
+            return
+        }
         try require(clear && item("chat-composer-input").isHittable && visibleAlphabeticKey() != nil,
                     "Composer input, toolbar or Send is clipped/covered by the actual keyboard")
         try require(!item("chat-send").isEnabled, "Offline Send unexpectedly became enabled")
+    }
+
+    private func expectTinyComposerReachable(_ label: String, draft: String, dock: XCUIElement) throws {
+        func isClear(_ id: String) -> Bool {
+            let element = item(id)
+            let keyboardTop = visibleKeyboardFrames().map(\.minY).min() ?? 0
+            return element.exists && element.frame.width > 0 && element.frame.height > 0 &&
+                dock.frame.contains(element.frame) && mainWindowFrame().contains(element.frame) &&
+                element.frame.maxY <= keyboardTop
+        }
+        func reveal(_ ids: [String], towardInput: Bool) throws {
+            for _ in 0..<3 {
+                if ids.allSatisfy({ isClear($0) }) { break }
+                if towardInput { dock.swipeDown() } else { dock.swipeUp() }
+                try waitForStableFrame(item(ids[0]))
+            }
+            try expectDraft(draft)
+            try require(ids.allSatisfy({ isClear($0) }) && visibleAlphabeticKey() != nil,
+                        "Tiny composer cannot scroll its full controls above the actual keyboard")
+        }
+        try reveal(["chat-composer-input"], towardInput: true)
+        try require(item("chat-composer-input").isHittable, "Scrolled input is not reachable")
+        capture(label + "-tiny-input-revealed")
+        try reveal(["chat-composer-toolbar", "chat-send"], towardInput: false)
+        try require(!item("chat-send").isEnabled, "Offline Send unexpectedly became enabled")
+        capture(label + "-tiny-toolbar-revealed")
+        observations.append(["stage": label + "-tiny-composer", "visibilityMode": "scrolled-individual-controls",
+                             "inputAndToolbarReachable": true, "draftRetained": true])
+        try reveal(["chat-composer-input"], towardInput: true)
     }
 
     private func openFreshForm() throws {
@@ -344,6 +608,77 @@ final class DuoInstalledAppTests: XCTestCase {
 
     private func item(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func keyboardAction(_ name: String) -> XCUIElement? {
+        let predicate = NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", name, name)
+        let frames = visibleKeyboardFrames()
+        // UIKit exposes return actions as Key on some OS keyboards and Button
+        // on others. Only an exact named, hittable keyboard descendant counts.
+        for kind in [XCUIElement.ElementType.key, .button] {
+            for element in app.keyboards.descendants(matching: kind).matching(predicate).allElementsBoundByIndex {
+                if element.exists && element.isHittable && element.frame.width > 0 && element.frame.height > 0 &&
+                    frames.contains(where: { $0.contains(element.frame) }) { return element }
+            }
+        }
+        return nil
+    }
+
+    private func tapKeyboardAction(_ name: String) throws {
+        do {
+            try wait("Exact native keyboard action is absent or cannot be tapped") { self.keyboardAction(name) != nil }
+        } catch {
+            if phase == "form" { captureDummyKeyboardControls(name) }
+            throw error
+        }
+        guard let action = keyboardAction(name) else {
+            throw NSError(domain: "DuoInstalledAppQA", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "Native keyboard action disappeared"])
+        }
+        observations.append(["stage": stage + "-keyboard-action", "requestedAction": name,
+                             "observedLabel": action.label, "elementTypeRaw": action.elementType.rawValue,
+                             "frame": rect(action.frame)])
+        try tap(action)
+    }
+
+    private func captureDummyKeyboardControls(_ action: String) {
+        guard phase == "form" else { return }
+        let controls = [XCUIElement.ElementType.key, .button].flatMap { kind in
+            app.keyboards.descendants(matching: kind).allElementsBoundByIndex.prefix(100).map { element -> [String: Any] in
+                ["label": element.label, "identifier": element.identifier,
+                 "elementTypeRaw": element.elementType.rawValue, "frame": rect(element.frame),
+                 "hittable": element.isHittable]
+            }
+        }
+        observations.append(["stage": stage + "-missing-keyboard-action", "requestedAction": action,
+                             "dummyPhaseKeyboardControlsOnly": controls])
+    }
+
+    private func waitForTypingReadiness(_ field: XCUIElement) throws {
+        try wait("Full keyboard and native field are not ready for typing") {
+            field.exists && field.isHittable && self.visibleAlphabeticKey() != nil
+        }
+        try waitForStableFrame(field)
+    }
+
+    private func expectPlainField(_ field: XCUIElement, equals expected: String) throws {
+        defer {
+            if phase == "form" {
+                observations.append(["stage": stage + "-dummy-input", "id": field.identifier,
+                                     "expected": expected, "observed": field.value as? String ?? "",
+                                     "exactMatch": field.value as? String == expected])
+            }
+        }
+        try wait("Native plain field did not retain the exact entered text") { field.value as? String == expected }
+    }
+
+    private func expectSecureFieldLength(_ field: XCUIElement, equals expected: Int) throws {
+        try wait("Secure input did not retain the expected character count") {
+            !self.fieldIsBlank(field) && (field.value as? String)?.count == expected
+        }
+        observations.append(["stage": stage + "-secure-input", "expectedCharacterCount": expected,
+                             "observedCharacterCount": (field.value as? String)?.count ?? 0,
+                             "valueRedacted": true])
     }
 
     private func fieldIsBlank(_ field: XCUIElement) -> Bool {
@@ -431,16 +766,24 @@ final class DuoInstalledAppTests: XCTestCase {
     }
 
     private func capture(_ label: String) {
-        let shot = XCUIScreen.main.screenshot()
-        let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = label
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        // Even secure text may briefly paint its newest character. Auth phase
+        // screenshots are retained only after the typed field is blank/absent.
+        let token = item("server-profile-token")
+        let allowScreenshot = phase != "real-server" || !token.exists || fieldIsBlank(token)
+        let shot = allowScreenshot ? XCUIScreen.main.screenshot() : nil
+        if let shot {
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = label
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
         let ids = ["server-management-close", "server-editor-back", "server-profile-scroll",
                    "server-profile-name", "server-profile-url", "server-profile-token",
                    "server-profile-add", "sidebar-setup-server", "sidebar", "workspace-chat", "workspace-sidebar",
                    "chat-row-" + offlineCodexID, "chat-row-" + offlineClaudeID,
-                   "chat-composer-input", "chat-composer-toolbar", "chat-send", "chat-toggle-sidebar"]
+                   "chat-composer-input", "chat-composer-toolbar", "chat-send", "chat-toggle-sidebar",
+                   "chat-available-body", "chat-interaction-shelves", "chat-composer-dock",
+                   "server-profile-test-result", "server-profile-feedback"]
         observations.append([
             "stage": label + "-snapshot", "appFrame": rect(app.frame),
             "windowFrames": app.windows.allElementsBoundByIndex.filter { $0.exists }.map { rect($0.frame) },
@@ -458,8 +801,9 @@ final class DuoInstalledAppTests: XCTestCase {
                         "hittable": element.exists && element.isHittable,
                         "frame": element.exists ? rect(element.frame) : [:]]
             },
-            "screenshotPixels": ["width": shot.image.size.width * shot.image.scale,
-                                  "height": shot.image.size.height * shot.image.scale],
+            "screenshotSuppressedForTypedCredential": !allowScreenshot,
+            "screenshotPixels": shot.map { ["width": $0.image.size.width * $0.image.scale,
+                                              "height": $0.image.size.height * $0.image.scale] } ?? [:],
         ])
     }
 
