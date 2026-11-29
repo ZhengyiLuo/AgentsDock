@@ -21,7 +21,7 @@ import threading
 import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qs
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 PRODUCT_SOURCE = "80893ce23716b9a196f1905742c3d5afa096d8ae"
 SERVER_TREE = "536d2f91c0e2c21dd384ec07ec31bfe5c2b3d5d1"
@@ -231,7 +231,9 @@ def health_probe(url, token, nonce):
     if token is not None:
         headers["X-ZenithDock-Token"] = token
     try:
-        with urlopen(Request(url + "/api/health", headers=headers), timeout=2) as response:
+        # Do not let ambient CI proxy settings route this loopback credential
+        # through a proxy outside the sandboxed child process.
+        with build_opener(ProxyHandler({})).open(Request(url + "/api/health", headers=headers), timeout=2) as response:
             return response.status, json.load(response)
     except HTTPError as error:
         return error.code, None

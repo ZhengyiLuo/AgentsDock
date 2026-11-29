@@ -102,6 +102,17 @@ class RealServerFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.sandbox_profile(home, self.root, self.root / "server", SCRIPT, home, self.root / "python")
 
+    def test_readiness_probe_never_uses_ambient_proxy_for_credential(self):
+        from io import BytesIO
+        response = BytesIO(b'{"ok": true}')
+        response.status = 200
+        with patch.object(fixture, "build_opener") as build:
+            build.return_value.open.return_value = response
+            self.assertEqual(fixture.health_probe("http://127.0.0.1:12345", "ephemeral", "nonce"), (200, {"ok": True}))
+            self.assertEqual(build.call_args.args[0].proxies, {})
+            request = build.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, "http://127.0.0.1:12345/api/health")
+
     def scope(self, **changes):
         return {"type": "http", "method": "GET", "path": "/api/health", "query_string": b"",
                 "headers": [(b"x-zenithdock-token", b"secret-test-token")], **changes}
