@@ -597,6 +597,7 @@ for (const { failure, target, suite = 'layout' } of [
       assert.equal(nativeRuns, 0)
       assert.equal(privateRuns, 0)
       assert.deepEqual(report.stages.map(stage => stage.stage), ['before-tests', failure ? 'failure' : 'after-devicehub-discovery'])
+      assert.ok(report.stages.every(stage => stage.deviceHubAX.status === 'native-runner-owns-discovery'))
       if (!failure) assert.equal(report.deviceHubDiscovery.foldAcceptance, 'not-tested')
     } else if (suite === 'server-setup') {
       assert.equal(privateRuns, 1)

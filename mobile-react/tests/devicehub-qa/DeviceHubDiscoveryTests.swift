@@ -7,7 +7,6 @@ import XCTest
 final class DeviceHubDiscoveryTests: XCTestCase {
     private let bundleID = "com.apple.dt.Devices"
     private var facts: [String: Any] = [:]
-    private var evidenceDirectory: URL?
 
     func testDiscoverOwnedDevice() throws {
         continueAfterFailure = false
@@ -25,7 +24,7 @@ final class DeviceHubDiscoveryTests: XCTestCase {
         guard Bundle(url: appURL)?.bundleIdentifier == bundleID else {
             throw failure("Selected Xcode's DeviceHub bundle identity differs")
         }
-        try validateEvidenceDirectory(environment, name: name, uuid: uuid)
+        try validateOwnedReceipt(environment, name: name, uuid: uuid)
         facts = ["schemaVersion": 1, "bundleID": bundleID, "runID": runID,
                  "runAttempt": environment["DEVICEHUB_QA_RUN_ATTEMPT"] ?? "",
                  "source": environment["DEVICEHUB_QA_ARTIFACT_SOURCE"] ?? "",
@@ -36,12 +35,11 @@ final class DeviceHubDiscoveryTests: XCTestCase {
                  "permissionChangesPerformed": false, "foldAcceptance": "pending",
                  "nativeAutomationAcceptance": "pending", "status": "before-activation"]
         defer {
-            do { try persistCheckpoint("devicehub-native-final") }
-            catch { XCTFail("Could not preserve the owned DeviceHub final checkpoint") }
             attachFacts("devicehub-discovery")
+            emitCheckpoint("devicehub-native-final")
         }
         facts["processesBeforeActivation"] = runningProcesses()
-        try persistCheckpoint("devicehub-native-before-open")
+        emitCheckpoint("devicehub-native-before-open")
         attachFacts("devicehub-before-activation")
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard running.count <= 1,
@@ -73,11 +71,10 @@ final class DeviceHubDiscoveryTests: XCTestCase {
         lock.unlock()
         facts["workspaceOpenCompleted"] = openCompleted
         facts["workspaceOpenProcess"] = actual.map(processFacts) ?? [:]
-        facts["workspaceOpenError"] = launchError.map { ["domain": $0.domain, "code": $0.code,
-            "description": String($0.localizedDescription.prefix(1000))] as [String: Any] } ?? [:]
+        facts["workspaceOpenError"] = launchError.map { ["domain": $0.domain, "code": $0.code] as [String: Any] } ?? [:]
         facts["processesAfterWorkspaceOpen"] = runningProcesses()
         facts["status"] = "workspace-open-result"
-        try persistCheckpoint("devicehub-native-open-result")
+        emitCheckpoint("devicehub-native-open-result")
         guard openCompleted, launchError == nil, let actual,
               isSelectedExecutable(actual, appURL: appURL) else {
             throw failure("Workspace did not produce a live selected-Xcode DeviceHub process; inspect durable checkpoint")
@@ -88,7 +85,7 @@ final class DeviceHubDiscoveryTests: XCTestCase {
         let finished = XCTWaiter.wait(for: [ready], timeout: 15) == .completed
         facts["workspaceProcessReady"] = finished
         facts["processBeforeXCTest"] = processFacts(actual)
-        try persistCheckpoint("devicehub-native-before-xctest")
+        emitCheckpoint("devicehub-native-before-xctest")
         guard finished, isSelectedExecutable(actual, appURL: appURL) else {
             throw failure("Selected DeviceHub did not finish launching with its verified process identity")
         }
@@ -98,7 +95,7 @@ final class DeviceHubDiscoveryTests: XCTestCase {
         hub.activate()
         facts["applicationStateRaw"] = hub.state.rawValue
         facts["processesAfterActivation"] = runningProcesses()
-        try persistCheckpoint("devicehub-native-after-xctest")
+        emitCheckpoint("devicehub-native-after-xctest")
         let hasWindow = hub.windows.firstMatch.waitForExistence(timeout: 20)
         facts["windowsPresent"] = hasWindow
         guard hasWindow else {
@@ -204,7 +201,7 @@ final class DeviceHubDiscoveryTests: XCTestCase {
             process.executableURL.map { executables.contains($0.resolvingSymlinksInPath()) } == true
     }
 
-    private func validateEvidenceDirectory(_ environment: [String: String], name: String, uuid: UUID) throws {
+    private func validateOwnedReceipt(_ environment: [String: String], name: String, uuid: UUID) throws {
         guard let rawTemporary = environment["DEVICEHUB_QA_RUNNER_TEMP"],
               let rawEvidence = environment["DEVICEHUB_QA_EVIDENCE_DIR"],
               let attempt = environment["DEVICEHUB_QA_RUN_ATTEMPT"], !attempt.isEmpty,
@@ -230,19 +227,11 @@ final class DeviceHubDiscoveryTests: XCTestCase {
               receipt["target"] as? String == target else {
             throw failure("Owned discovery checkpoint provenance/path does not match")
         }
-        evidenceDirectory = evidence
     }
 
-    private func persistCheckpoint(_ name: String) throws {
-        let names = ["devicehub-native-before-open", "devicehub-native-open-result", "devicehub-native-before-xctest",
-                     "devicehub-native-after-xctest", "devicehub-native-final"]
-        guard names.contains(name), let evidenceDirectory,
-              evidenceDirectory.resolvingSymlinksInPath() == evidenceDirectory else {
-            throw failure("Unowned diagnostic destination")
-        }
-        // Fixed authored metadata only. Full UI trees stay in the XCTest
-        // attachment; no process environments, arguments, or arbitrary error
-        // userInfo dictionaries enter these independently uploaded checkpoints.
+    // The signed UI runner has read-only access to RUNNER_TEMP. XCTest owns
+    // attachment persistence; stdout also survives interrupted result bundles.
+    private func emitCheckpoint(_ name: String) {
         let keys = ["schemaVersion", "bundleID", "runID", "runAttempt", "source", "target", "suite",
                     "infrastructureSource", "ownedDeviceName", "ownedDeviceUUID",
                     "selectionPerformed", "postureActionsPerformed", "permissionChangesPerformed", "foldAcceptance",
@@ -250,9 +239,18 @@ final class DeviceHubDiscoveryTests: XCTestCase {
                     "workspaceOpenProcess", "workspaceOpenError", "processesAfterWorkspaceOpen", "workspaceProcessReady",
                     "processBeforeXCTest", "applicationStateRaw", "processesAfterActivation", "windowsPresent",
                     "ownedUUIDObserved", "ownedRowSelected", "postureControlObservations"]
-        let checkpoint = facts.filter { keys.contains($0.key) }
-        let data = try JSONSerialization.data(withJSONObject: checkpoint, options: [.sortedKeys, .prettyPrinted])
-        try data.write(to: evidenceDirectory.appendingPathComponent(name + ".json"), options: .withoutOverwriting)
+        var checkpoint = facts.filter { keys.contains($0.key) }
+        checkpoint["checkpoint"] = name
+        guard let data = try? JSONSerialization.data(withJSONObject: checkpoint, options: [.sortedKeys]),
+              data.count <= 128 * 1024 else { return }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        var line = Data("AGENTSDOCK_DEVICEHUB_CHECKPOINT ".utf8)
+        line.append(data)
+        line.append(0x0A)
+        FileHandle.standardOutput.write(line)
     }
 
     private func snapshot(_ element: XCUIElement) -> [String: Any] {

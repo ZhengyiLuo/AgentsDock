@@ -1,6 +1,6 @@
 # Hosted DeviceHub discovery
 
-This separate macOS XCTest target is **unexecuted discovery tooling**. It uses
+This separate macOS XCTest target is a discovery tool. It uses
 public `XCUIApplication(url:)` and `activate()` for the DeviceHub bundle inside
 the selected Xcode. It does not rebuild or launch the mobile candidate, fold a
 device, change permissions, or dismiss an alert.
@@ -57,9 +57,9 @@ XCTest activation. A positive live PID, the selected Xcode's bundle URL, and a
 known executable inside that bundle must all match before proceeding. No process
 termination, forced new instance, component repair, or permission bypass is used.
 
-Small `devicehub-native-*.json` checkpoints are written directly to the canonical
-owned evidence directory and refuse overwriting earlier files. The runner checks
-the ownership receipt's run, attempt, source, suite, target and UUID before writing.
-These records contain only allowlisted process/launch and control metadata; they
-survive an unfinished xcresult. Full UI trees remain XCTest attachments. Process
-arguments, environments, and arbitrary error user-info dictionaries are excluded.
+After verifying the ownership receipt, the sandboxed runner sends compact
+launch checkpoints through XCTest attachments and a single-line
+`AGENTSDOCK_DEVICEHUB_CHECKPOINT` record on stdout. The native runner only
+reads the evidence directory. Each checkpoint identifies its run, attempt,
+source, suite, target, and device UUID. Full UI trees stay in XCTest
+attachments. Review the checkpoints alongside the owned-device receipt.

@@ -464,7 +464,10 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       facts.displayCapture = captureSimulatorDisplays({ run, udid: owned.udid, directory, stage })
       report.screenshots.push(...facts.displayCapture.screenshots)
     } catch (error) { facts.screenshotError = String(error.message).slice(0, 2000) }
-    try { facts.deviceHubAX = duo ? await captureAX(stage, owned) : { status: 'not-requested-standard-device' } }
+    try {
+      if (context.suite === 'devicehub-discovery') facts.deviceHubAX = { status: 'native-runner-owns-discovery' }
+      else facts.deviceHubAX = duo ? await captureAX(stage, owned) : { status: 'not-requested-standard-device' }
+    }
     catch (error) { facts.deviceHubAX = { status: 'unavailable', error: String(error.message).slice(0, 2000) } }
     report.stages.push(facts)
   }
