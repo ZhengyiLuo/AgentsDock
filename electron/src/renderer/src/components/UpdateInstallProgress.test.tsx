@@ -47,7 +47,7 @@ describe('update progress without a blocking overlay', () => {
     const server = { ...sonic, blockerCounts: { active_runs: 2, queued_turns: 1, provider_background_tasks: 1, in_flight_server_changes: 1 } }
     expect(updateDescription(server)).toBe('Update prepared. Waiting for 2 running chats, 1 queued turn, 1 background task, 1 server change to finish.')
     setLocale('zh-CN')
-    expect(updateDescription(server)).toContain('2 个运行中的聊天')
+    expect(updateDescription(server)).toContain('2 个运行中的对话')
     render(<UpdateInstallProgress status={status} />)
     expect(screen.getByRole('button', { name: '隐藏更新进度' })).toBeVisible()
   })
