@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-11-29 — Accepted beta.10 desktop/server packages
+
+- Artifact source `de14c2f91a5cb4f00dcbeb0e5f5b0d432d0d7092`, version `1.0.12-beta.10`, native build 1283. No product changes after that source was committed.
+- [Desktop preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46306683492) passed on universal macOS, Windows x64, Linux x64 and Linux ARM64. All 16 private release asset digests match checksum inventory `353fdce5c6377e8b0d89717ac20e7a521fcd218703855b927e86d0fca38723d1`. Existing Mac signing/notarization was preserved; Windows remains unsigned.
+- [Native paired npm checks](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46306685788) passed on Mac and Linux. Original Actions ZIP digests, source/version, CLI receipt and signed runtime descriptor were independently checked. Signed descriptor SHA-256: `e1be9731bf65428bb3e93e17f84245bb00cc961bdbc2a3723e9674867c397f38`.
+- Two isolated native UI journeys loaded the exact signed Mac ASAR through stock Electron, using production main/preload/renderer and local profile persistence. Passed notice dismissal and per-server explanations, offline connection removal, and removal while the real switch IPC reply was deliberately delayed. Releasing the late reply did not restore the deleted connection. Synthetic update status was used; no production server or provider was called. The app signature and ASAR digest remained unchanged after testing.
+- [Mac upgrade/recovery run](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46308225463) passed all 11 scoped jobs; [Linux rollback/retry run](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46308227274) passed both jobs. Verified all 13 original artifact ZIPs and 31 reports against GitHub digests and candidate receipt `aafd1ef7a4c33e0e487e6a26c3dda9ec80b792ad7288e30e6a9c1f282a46824b`.
+- These are scoped beta receipts, not full production acceptance. Reports retain `publicationEligible:false`, `releaseAcceptance:false`, and eight explicitly blocked checks. Live provider chat, populated native history, actual busy/queued provider upgrades, pairing/optional-dependency interaction, logout/reboot, Mac post-takeover rollback and Windows native updater acceptance remain unverified.
+- Public publication is pending. No installed app, live server, provider credential or server work was changed. Layout sync remains deferred to the next change.
+
 ## 2026-11-29 — Remove a server while its switch reply is outstanding
 
 The native pending-switch journey found an additional renderer failure: main had already changed profile authority, so removal retried a draft save against the retired workspace and failed before invoking local removal. Removal now reuses the original switch draft-save promise. It still waits for an unfinished save, supersedes the switch, and ignores the late reply; a real save failure is not swallowed. Finished superseded transitions release their workspace bookkeeping.
