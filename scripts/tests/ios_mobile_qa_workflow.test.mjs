@@ -75,6 +75,8 @@ test('dependency generation and native verification precede an unsigned Simulato
   assert.match(workflow, /-configuration Release -sdk iphonesimulator/)
   assert.match(workflow, /-destination 'generic\/platform=iOS Simulator'/)
   assert.match(workflow, /ARCHS=arm64 ONLY_ACTIVE_ARCH=YES/)
+  // Xcode27 rejects old resource-pod floors; compile them at the existing app floor.
+  assert.match(workflow, /ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \\\n            IPHONEOS_DEPLOYMENT_TARGET=16\.4 \\\n            CODE_SIGNING_ALLOWED=NO/)
   assert.match(workflow, /CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build/)
   assert.match(workflow, /-derivedDataPath "\$RUNNER_TEMP\/agentsdock-ios-qa-derived-data"/)
   assert.ok(workflow.indexOf('pnpm verify:ios-native') < workflow.indexOf('xcodebuild -quiet'))
@@ -92,7 +94,7 @@ test('candidate artifact is exactly the app and manifest, separate from bounded 
   assert.match(workflow, /assert\.deepEqual\(info\.CFBundleSupportedPlatforms, \['iPhoneSimulator'\]\)/)
   assert.match(workflow, /if-no-files-found: error/)
   assert.match(workflow, /retention-days: 7/)
-  const upload = workflow.slice(workflow.indexOf('      - name: Retain only'))
+  const upload = workflow.slice(workflow.indexOf('      - name: Retain only')).split('\n      - ')[0]
   assert.doesNotMatch(upload, /always\(\)|node_modules|Pods|DerivedData|\.env|QAConfig|\*\*/)
 })
 
@@ -111,14 +113,15 @@ test('inline shell and manifest JavaScript parse without building, signing or ne
   assert.equal(javaScriptBodies, 4)
 })
 
-test('native Duo startup follows the SDK check, fails packaging on launch failure, and preserves only its evidence', () => {
+test('native Duo startup follows verified candidate retention and preserves failure evidence without masking failure', () => {
   assert.match(workflow, /run: node scripts\/ios-duo-smoke\.mjs\n/)
   assert.match(workflow, /run: node scripts\/ios-duo-smoke\.mjs --cleanup/)
   assert.match(workflow, /name: agentsdock-ios-duo-smoke-\$\{\{ inputs\.source_sha \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/)
   assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/agentsdock-ios-duo-smoke\//)
   assert.match(workflow, /always\(\) && steps\.duo\.outcome != '' && steps\.duo\.outcome != 'skipped'/)
   assert.ok(workflow.indexOf('name: Require the built app to use the Duo SDK') < workflow.indexOf('id: duo'))
-  assert.ok(workflow.indexOf('id: duo') < workflow.indexOf('name: Verify and package only the app'))
+  assert.ok(workflow.indexOf('name: Verify and package only the app') < workflow.indexOf('name: Retain only the reviewed Simulator candidate'))
+  assert.ok(workflow.indexOf('name: Retain only the reviewed Simulator candidate') < workflow.indexOf('id: duo'))
   assert.doesNotMatch(workflow, /continue-on-error|simctl.*(?:booted|delete all|erase all)/)
   for (const file of ['layout-geometry.test.ts', 'workspace-regions.test.ts', 'composer-viewport-regression.test.ts', 'layout-geometry-native.test.mjs', 'layout-geometry-observer.test.mjs', 'ios-duo-smoke.test.mjs']) assert.ok(workflow.includes(file))
   assert.match(workflow, /AgentsDockLayoutGeometryModule\\\.swift in Sources/)

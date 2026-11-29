@@ -54,6 +54,7 @@ test('production build validates native changes before upload and never submits 
   assert.match(workflow, /tar -xzf "\$SYMBOLS" -C ios\/Pods\/AgentsDockReleaseSymbols/)
   assert.match(workflow, /test -s "\$APP\/main.jsbundle"/)
   assert.match(workflow, /DEVELOPMENT_TEAM=KRR35MWWHD CODE_SIGN_STYLE=Automatic archive/)
+  assert.match(workflow, /IPHONEOS_DEPLOYMENT_TARGET=16\.4 \\\n            DEVELOPMENT_TEAM=KRR35MWWHD CODE_SIGN_STYLE=Automatic archive/)
   assert.ok(workflow.indexOf('Validate archive metadata') < workflow.indexOf('Cloud sign and upload'))
   assert.equal((workflow.match(/ios-testflight-metadata.mjs check/g) ?? []).length, 2)
   assert.match(workflow, /ios-testflight-metadata.mjs wait/)

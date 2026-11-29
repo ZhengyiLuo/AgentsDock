@@ -152,6 +152,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/agentsdock-ios-qa-derived-data" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            IPHONEOS_DEPLOYMENT_TARGET=16.4 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
 
       - name: Require the built app to use the Duo SDK
@@ -180,30 +181,6 @@ jobs:
           assert.ok(Number(info.DTXcode) >= 2700, 'Built app must use Xcode 27 or newer');
           console.log(`Verified built app SDK ${info.DTSDKName}, Xcode ${info.DTXcode}`);
           JS
-
-      - id: duo
-        name: Smoke test the exact Release app on a disposable iPhone Duo
-        timeout-minutes: 12
-        working-directory: mobile-react
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ios-duo-smoke.mjs
-
-      - name: Always clean up only this run's disposable Duo
-        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
-        working-directory: mobile-react
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/ios-duo-smoke.mjs --cleanup
-
-      - name: Preserve bounded Duo smoke evidence even on failure
-        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: agentsdock-ios-duo-smoke-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/agentsdock-ios-duo-smoke/
-          if-no-files-found: error
-          retention-days: 7
 
       - name: Verify and package only the app with its source manifest
         working-directory: mobile-react
@@ -266,4 +243,28 @@ jobs:
           path: ${{ runner.temp }}/agentsdock-ios-simulator-qa.tar.gz
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - id: duo
+        name: Smoke test the exact Release app on a disposable iPhone Duo
+        timeout-minutes: 12
+        working-directory: mobile-react
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ios-duo-smoke.mjs
+
+      - name: Always clean up only this run's disposable Duo
+        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
+        working-directory: mobile-react
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ios-duo-smoke.mjs --cleanup
+
+      - name: Preserve bounded Duo smoke evidence even on failure
+        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agentsdock-ios-duo-smoke-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agentsdock-ios-duo-smoke/
+          if-no-files-found: error
           retention-days: 7

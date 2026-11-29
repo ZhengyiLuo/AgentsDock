@@ -8,7 +8,10 @@ function run(args) {
   let nodes = 0;
   let truncated = false;
   const windowNameScope = args.length ? args[0] : null;
-  const result = { schemaVersion: 1, bundleId, status: 'starting', readOnly: true, windowNameScope, processes: [] };
+  // This opt-in is supplied only by the smoke caller after assertHosted().
+  // Ordinary/local invocations continue to skip unrelated window contents.
+  const hostedFullWindows = args[1] === '--hosted-full-window-trees';
+  const result = { schemaVersion: 1, bundleId, status: 'starting', readOnly: true, windowNameScope, hostedFullWindows, processes: [] };
   function denied(error) {
     return [-1743, -25211].includes(Number(error.number)) ||
       /not authorized|not allowed assistive|not allowed to send|accessibility access/i.test(String(error));
@@ -72,12 +75,12 @@ function run(args) {
       let matchingWindows = 0;
       item.windows = windows.map(function (element) {
         const title = read(function () { return element.name(); });
-        if (windowNameScope && typeof title === 'string' && title.includes(windowNameScope)) {
-          matchingWindows += 1;
-          return snapshot(element, 0);
-        }
+        const owned = windowNameScope && typeof title === 'string' && title.includes(windowNameScope);
+        if (owned) matchingWindows += 1;
+        if (owned || hostedFullWindows) return snapshot(element, 0);
         return { contentsSkipped: true };
       });
+      item.ownedWindowMatches = matchingWindows;
       item.ownedWindowStatus = !windowNameScope ? 'not_requested' : matchingWindows ? 'matched' : 'owned_window_not_found';
       if (!matchingWindows) item.menuDetails = details.map(function (entry) { return snapshot(entry, 0); });
       result.processes.push(item);
