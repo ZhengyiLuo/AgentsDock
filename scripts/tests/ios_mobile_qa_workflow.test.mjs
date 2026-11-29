@@ -99,7 +99,7 @@ test('candidate artifact is exactly the app and manifest, separate from bounded 
 })
 
 test('inline shell and manifest JavaScript parse without building, signing or network access', () => {
-  assert.equal(shellBodies.length, 8)
+  assert.equal(shellBodies.length, 9)
   let javaScriptBodies = 0
   for (const body of shellBodies) {
     const bash = spawnSync('/bin/bash', ['--noprofile', '--norc', '-n'], { input: body, encoding: 'utf8' })
@@ -117,7 +117,7 @@ test('native Duo startup follows verified candidate retention and preserves fail
   assert.match(workflow, /run: node scripts\/ios-duo-smoke\.mjs\n/)
   assert.match(workflow, /run: node scripts\/ios-duo-smoke\.mjs --cleanup/)
   assert.match(workflow, /name: agentsdock-ios-duo-smoke-\$\{\{ inputs\.source_sha \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/)
-  assert.match(workflow, /path: \$\{\{ runner\.temp \}\}\/agentsdock-ios-duo-smoke\//)
+  assert.match(workflow, /\$\{\{ runner\.temp \}\}\/agentsdock-ios-duo-smoke\//)
   assert.match(workflow, /always\(\) && steps\.duo\.outcome != '' && steps\.duo\.outcome != 'skipped'/)
   assert.ok(workflow.indexOf('name: Require the built app to use the Duo SDK') < workflow.indexOf('id: duo'))
   assert.ok(workflow.indexOf('name: Verify and package only the app') < workflow.indexOf('name: Retain only the reviewed Simulator candidate'))
@@ -126,4 +126,13 @@ test('native Duo startup follows verified candidate retention and preserves fail
   for (const file of ['layout-geometry.test.ts', 'workspace-regions.test.ts', 'composer-viewport-regression.test.ts', 'layout-geometry-native.test.mjs', 'layout-geometry-observer.test.mjs', 'ios-duo-smoke.test.mjs']) assert.ok(workflow.includes(file))
   assert.match(workflow, /AgentsDockLayoutGeometryModule\\\.swift in Sources/)
   assert.match(workflow, /AgentsDockLayoutGeometryView\\\.swift in Sources/)
+})
+
+
+test('hosted Xcode first-launch setup precedes Duo boot and retains failure logs', () => {
+  assert.ok(workflow.indexOf('id: duo_setup') < workflow.indexOf('id: duo\n'))
+  assert.equal((workflow.match(/-checkFirstLaunchStatus/g) ?? []).length, 2)
+  assert.match(workflow, /sudo -n \/usr\/bin\/env "DEVELOPER_DIR=\$DEVELOPER_DIR" \/usr\/bin\/xcodebuild -runFirstLaunch/)
+  assert.match(workflow, /always\(\) && steps\.duo_setup\.outcome != '' && steps\.duo_setup\.outcome != 'skipped'/)
+  assert.match(workflow, /agentsdock-ios-duo-preflight\//)
 })

@@ -36,7 +36,7 @@ permission prompts and platform language metadata require a rebuilt app; a JS
 reload alone cannot update them. App Store listing language is managed
 separately in App Store Connect.
 
-The pnpm patch for `expo@57.0.4` backports the platform-aware HMR reload from
+The pnpm patch for `expo@57.0.23` backports the platform-aware HMR reload from
 [Expo #48944](https://github.com/expo/expo/pull/48944). Without it, opening a lazy
 file viewer after Metro disconnects calls the browser-only `window.location`
 on native and throws. The patch changes only JavaScript; it does not change the
@@ -45,6 +45,14 @@ installed Expo version includes that fix, and run
 `node --test tests/expo-hmr-recovery.test.mjs` after dependency changes.
 Restart Metro and reload the Dev app after applying the patch. A stale dev
 bundle can still require one full reload; release builds do not use HMR.
+
+iOS enables Expo's supported scene lifecycle through `expo-build-properties`.
+The iOS 27 SDK requires this at launch. Keep Expo and ExpoModulesCore aligned
+with the scene-support backport, and verify the generated native project and
+packaged scene manifest when updating dependencies. The app uses one scene;
+adaptive navigation does not create additional app windows.
+Constants, file-system, and DOM WebView are aligned with this Expo patch so
+autolinking and JavaScript consumers resolve compatible installed packages.
 
 `@expo/ui` is pinned to 57.0.7 for the iOS hosted-view touch-handler cleanup
 ([Expo #47713](https://github.com/expo/expo/pull/47713)). Older native builds can

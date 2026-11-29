@@ -125,6 +125,7 @@ jobs:
           pnpm exec expo prebuild --platform ios --no-install
           pod install --project-directory=ios
           pnpm verify:ios-native
+          node scripts/verify-ios-scene-lifecycle.mjs --project-root .
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -135,7 +136,7 @@ jobs:
           assert.match(project, /AgentsDockLayoutGeometryView\.swift in Sources/);
           assert.match(project, /AgentsDockLayoutGeometryModule\.swift in Sources/);
           JS
-          node --test tests/ios-release-metadata.test.mjs
+          node --test tests/ios-release-metadata.test.mjs tests/ios-scene-lifecycle.test.mjs
 
       - id: key
         name: Materialize Apple API key only for signing and upload
@@ -226,6 +227,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSPhotoLibraryAddUsageDescription' "$APP/Info.plist"
           codesign --verify --deep --strict "$APP"
+          node scripts/verify-ios-scene-lifecycle.mjs --project-root . --app "$APP"
           pnpm verify:ios-archive-abi "$RUNNER_TEMP/AgentsDock.xcarchive"
           RN_VERSION="$(node -p 'require("react-native/package.json").version')"
           [[ "$RN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1

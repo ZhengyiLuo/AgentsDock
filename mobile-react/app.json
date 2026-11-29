@@ -55,6 +55,15 @@
     },
     "plugins": [
       [
+        "expo-build-properties",
+        {
+          "ios": {
+            "enableSceneSupport": true,
+            "deploymentTarget": "16.4"
+          }
+        }
+      ],
+      [
         "expo-localization",
         {
           "supportedLocales": ["en", "zh-CN"]

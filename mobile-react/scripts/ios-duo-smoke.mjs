@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -8,6 +8,44 @@ export const DUO_DEVICE_TYPE = 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
 export const BUNDLE_ID = 'com.zhengyiluo.ZenithDock'
 export const DUO_MINIMUM_FREE_BYTES = 12 * 1024 ** 3
 const UUID = /^[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i
+
+export function simulatorDisplays(output) {
+  const displays = new Map()
+  // Parse documented enumerate metadata, not port UUIDs or display dimensions.
+  // Integrated screens are capture targets; virtual TVOut/CarPlay/Scene entries
+  // remain diagnostic metadata and are never mistaken for a physical pose.
+  const blocks = output.matchAll(/(?:^|\n)[ \t]+\([0-9]+\) [^\n]*:\n([^]*?)(?=\n[ \t]+\([0-9]+\) [^\n]*:\n|\nPort:|$)/g)
+  for (const [, body] of blocks) {
+    const field = name => new RegExp(`^[ \\t]*${name}:[ \\t]*([^\\r\\n]+)$`, 'm').exec(body)?.[1].trim()
+    const id = field('Screen ID')
+    if (!id) continue
+    assert.match(id, /^[1-9][0-9]*$/)
+    assert.ok(Number.isSafeInteger(Number(id)))
+    const pixels = /^\{([0-9]+),[ \t]*([0-9]+)\}$/.exec(field('Pixel Size') ?? '')
+    const display = { id, name: field('Name') ?? '', deviceName: field('Device Name') ?? '', type: field('Screen Type') ?? '',
+      pixels: pixels ? { width: Number(pixels[1]), height: Number(pixels[2]) } : null,
+      orientation: field('UI Orientation') ?? 'unreported' }
+    assert.equal(displays.has(id), false, 'Display IDs must be unique')
+    displays.set(id, display)
+  }
+  assert.ok(displays.size > 0 && displays.size <= 32, 'No bounded display metadata was enumerated')
+  return [...displays.values()]
+}
+
+export function captureSimulatorDisplays({ run, udid, directory, stage }) {
+  const displays = simulatorDisplays(run('xcrun', ['simctl', 'io', udid, 'enumerate'], 30_000))
+  const targets = displays.filter(display => display.type === 'Integrated')
+  assert.ok(targets.length > 0, 'No integrated Simulator display was enumerated')
+  const screenshots = [], errors = []
+  for (const display of targets) {
+    const file = `${stage}-display-${display.id}.png`
+    try {
+      run('xcrun', ['simctl', 'io', udid, 'screenshot', `--display=${display.id}`, path.join(directory, file)], 30_000)
+      screenshots.push(file)
+    } catch (error) { errors.push({ displayId: display.id, error: String(error.message).slice(0, 2000) }) }
+  }
+  return { displays, screenshots, errors, postureInference: 'none' }
+}
 
 export function selectDuoRuntime(runtimes, deviceTypes) {
   assert.ok(deviceTypes.some(device => device.identifier === DUO_DEVICE_TYPE), 'Installed iPhone Duo device type is required')
@@ -34,8 +72,18 @@ export function processIsAlive(list, pid) {
 
 export async function runDuoSmoke({ run, write, wait, app, directory, name, captureAX }) {
   const report = { status: 'failed', runtime: null, deviceType: DUO_DEVICE_TYPE, udid: null,
-    nativeAcceptance: 'pending', foldAcceptance: 'not exercised', screenshots: [], cleanup: [] }
-  const simctl = (args, timeout = 60_000) => run('xcrun', ['simctl', ...args], timeout)
+    nativeAcceptance: 'pending', foldAcceptance: 'not exercised', screenshots: [], displayCaptures: [], cleanup: [] }
+  const trackedRun = (command, args, timeout) => {
+    report.currentOperation = { command, args, timeout }
+    return run(command, args, timeout)
+  }
+  const simctl = (args, timeout = 60_000) => trackedRun('xcrun', ['simctl', ...args], timeout)
+  const capture = stage => {
+    const result = captureSimulatorDisplays({ run: trackedRun, udid: report.udid, directory, stage })
+    report.displayCaptures.push({ stage, ...result })
+    report.screenshots.push(...result.screenshots)
+    return result
+  }
   try {
     const runtimes = JSON.parse(simctl(['list', 'runtimes', '--json'])).runtimes
     const types = JSON.parse(simctl(['list', 'devicetypes', '--json'])).devicetypes
@@ -45,22 +93,23 @@ export async function runDuoSmoke({ run, write, wait, app, directory, name, capt
     report.udid = udid
     write('owned-device.json', { udid, name, runtime: report.runtime })
     simctl(['boot', udid])
-    simctl(['bootstatus', udid, '-b'], 300_000)
+    const boot = simctl(['bootstatus', udid, '-b'], 300_000)
+    assert.doesNotMatch(boot, /migration failed/i, 'bootstatus can exit zero after a migration failure')
     simctl(['install', udid, app], 120_000)
     const launch = simctl(['launch', '--terminate-running-process',
       `--stdout=${path.join(directory, 'app-stdout.log')}`, `--stderr=${path.join(directory, 'app-stderr.log')}`, udid, BUNDLE_ID])
     report.pid = launchedPID(launch)
-    for (const [name, delay] of [['startup-5s.png', 5_000], ['startup-15s.png', 10_000]]) {
+    for (const [name, delay] of [['startup-5s', 5_000], ['startup-15s', 10_000]]) {
       await wait(delay)
       assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.pid), 'App exited during the native startup smoke check')
-      simctl(['io', udid, 'screenshot', path.join(directory, name)])
-      report.screenshots.push(name)
+      assert.ok(capture(name).screenshots.length > 0, 'No integrated display could be captured')
     }
     report.status = 'passed'
   } catch (error) {
+    report.failedOperation = report.currentOperation
     report.error = String(error?.message ?? error).slice(0, 4000)
     if (report.udid) {
-      try { simctl(['io', report.udid, 'screenshot', path.join(directory, 'failure.png')]); report.screenshots.push('failure.png') } catch {}
+      try { capture('failure') } catch (captureError) { report.failureCaptureError = String(captureError.message).slice(0, 2000) }
     }
   } finally {
     try { report.deviceHubAX = await captureAX() } catch (error) { report.deviceHubAX = { status: 'unavailable', error: String(error?.message ?? error).slice(0, 2000) } }
@@ -74,6 +123,15 @@ export async function runDuoSmoke({ run, write, wait, app, directory, name, capt
     write('receipt.json', report)
   }
   return report
+}
+
+export function commandOutput(result, command, args) {
+  if (result.error) throw new Error(`${command} ${JSON.stringify(args)}: ${result.error.message}`, { cause: result.error })
+  if (result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.signal ?? 'unknown'}): ${String(result.stderr ?? '').slice(0, 2000)}`)
+  // bootstatus can report migration failure on stderr even with exit zero.
+  // Other commands return clean stdout for their JSON/plist consumers.
+  return command === 'xcrun' && args[0] === 'simctl' && args[1] === 'bootstatus'
+    ? `${result.stdout ?? ''}\n${result.stderr ?? ''}` : result.stdout ?? ''
 }
 
 function assertHosted(env) {
@@ -90,7 +148,23 @@ async function main() {
   assertHosted(process.env)
   const temp = realpathSync(process.env.RUNNER_TEMP)
   const directory = path.join(temp, 'agentsdock-ios-duo-smoke')
-  const run = (command, args, timeout) => execFileSync(command, args, { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024 })
+  let callIndex = 0
+  const prefix = process.argv[2] === '--cleanup' ? 'cleanup-command' : 'command'
+  const run = (command, args, timeout) => {
+    const sequence = `${prefix}-${String(++callIndex).padStart(3, '0')}`
+    if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}-started.json`), JSON.stringify({
+      command, args, timeout, killSignal: 'SIGKILL', startedAt: new Date().toISOString(),
+    }))
+    const result = spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 })
+    let output = result.stdout ?? ''
+    if (command === 'xcrun' && args[0] === 'simctl' && args[1] === 'io' && args[3] === 'enumerate') {
+      try { output = JSON.stringify({ displays: simulatorDisplays(output) }) }
+      catch { output = 'No recognized display metadata; raw host inventory omitted.' }
+    }
+    if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}${result.error || result.status !== 0 ? '-failed' : ''}.log`),
+      `${command} ${JSON.stringify(args)}\n${output}\n${result.stderr ?? ''}`)
+    return commandOutput(result, command, args)
+  }
   if (process.argv[2] === '--cleanup') {
     // An interrupted workflow can clean up only the UUID recorded by this run.
     let owned
@@ -108,6 +182,11 @@ async function main() {
   assert.equal(process.argv.length, 2)
   mkdirSync(directory)
   const write = (name, value) => writeFileSync(path.join(directory, name), `${JSON.stringify(value, null, 2)}\n`)
+  try { run('xcodebuild', ['-checkFirstLaunchStatus'], 30_000) }
+  catch (error) {
+    write('preflight-error.json', { operation: 'xcodebuild -checkFirstLaunchStatus', error: String(error.message).slice(0, 2000), nativeAcceptance: 'pending' })
+    throw error
+  }
   const app = realpathSync(path.join(temp, 'agentsdock-ios-qa-derived-data/Build/Products/Release-iphonesimulator/AgentsDock.app'))
   assert.ok(app.startsWith(`${temp}${path.sep}`), 'Only the current unsigned QA app may be installed')
   const disk = statfsSync(temp)

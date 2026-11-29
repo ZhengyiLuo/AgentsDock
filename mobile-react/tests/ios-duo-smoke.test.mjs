@@ -1,11 +1,64 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, launchedPID, processIsAlive, runDuoSmoke, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
+import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, captureSimulatorDisplays, commandOutput, simulatorDisplays, launchedPID, processIsAlive, runDuoSmoke, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const runtime = { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4', version: '27.2', isAvailable: true, supportedDeviceTypes: [{ identifier: DUO_DEVICE_TYPE }] }
 const types = [{ identifier: DUO_DEVICE_TYPE }]
 const udid = '12345678-1234-1234-1234-123456789ABC'
+
+// Minimal public display metadata from the SDK27.2 enumerate format. Host port,
+// renderer, audio inventory and UUIDs are intentionally excluded.
+const displayEnumeration = `Port:
+    Class: DisplayAdapter
+    Connected Screens:
+    (1) LCD:
+        Screen ID: 1
+        Name: LCD
+        Device Name: primary
+        Screen Type: Integrated
+        Pixel Size: {1398, 2034}
+        UI Orientation: Portrait
+    (2) TVOut:
+        Screen ID: 2
+        Name: TVOut
+        Device Name: external-0
+        Screen Type: TVOut
+        Pixel Size: {720, 480}
+        UI Orientation: Ambiguous
+    (3) LCD-1:
+        Screen ID: 3
+        Name: LCD-1
+        Device Name: primary-1
+        Screen Type: Integrated
+        Pixel Size: {2007, 2853}
+        UI Orientation: Portrait
+Port:
+    Class: Audio
+`
+
+test('Duo captures each enumerated integrated display explicitly without guessing IDs or posture', () => {
+  const enumeration = displayEnumeration.replace('Screen ID: 1', 'Screen ID: 11').replace('Screen ID: 3', 'Screen ID: 29')
+  const displays = simulatorDisplays(enumeration)
+  assert.deepEqual(displays.map(display => display.id), ['11', '2', '29'])
+  const calls = []
+  const capture = captureSimulatorDisplays({ udid, directory: '/evidence', stage: 'pose', run(command, args) {
+    calls.push([command, ...args])
+    if (args.at(-1) === 'enumerate') return enumeration
+    if (args.includes('--display=11')) throw new Error('display is not powered')
+    return ''
+  } })
+  assert.deepEqual(calls, [
+    ['xcrun', 'simctl', 'io', udid, 'enumerate'],
+    ['xcrun', 'simctl', 'io', udid, 'screenshot', '--display=11', '/evidence/pose-display-11.png'],
+    ['xcrun', 'simctl', 'io', udid, 'screenshot', '--display=29', '/evidence/pose-display-29.png'],
+  ])
+  assert.deepEqual(capture.screenshots, ['pose-display-29.png'])
+  assert.equal(capture.errors[0].displayId, '11')
+  assert.equal(capture.postureInference, 'none')
+  assert.throws(() => simulatorDisplays('Port:\n Class: Audio\n'))
+  assert.throws(() => simulatorDisplays(displayEnumeration.replace('Screen ID: 3', 'Screen ID: 1')))
+})
 
 test('Duo smoke requires the exact installed27.2 runtime and never substitutes a phone or downloads', () => {
   assert.equal(selectDuoRuntime([runtime], types), runtime.identifier)
@@ -23,7 +76,7 @@ test('Duo smoke requires the exact installed27.2 runtime and never substitutes a
   assert.equal(processIsAlive(`123 0 another.app\n124 0 ${BUNDLE_ID}`, 123), false)
 })
 
-for (const failure of [null, 'bootstatus', 'install', 'launch', 'process-exit', 'io', 'create']) {
+for (const failure of [null, 'bootstatus', 'migration', 'install', 'launch', 'process-exit', 'io', 'create']) {
   test(`Duo smoke owns exact device, preserves diagnostics and cleans up after ${failure ?? 'success'}`, async () => {
     const calls = [], evidence = {}
     const report = await runDuoSmoke({
@@ -37,6 +90,8 @@ for (const failure of [null, 'bootstatus', 'install', 'launch', 'process-exit', 
         if (operation === failure) throw new Error(`fixture ${failure} failure`)
         if (operation === 'list') return JSON.stringify(args[2] === 'runtimes' ? { runtimes: [runtime] } : { devicetypes: types })
         if (operation === 'create') return `${udid}\n`
+        if (operation === 'bootstatus') return failure === 'migration' ? 'Data Migration Failed' : 'Finished booting'
+        if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
         if (operation === 'launch') return `${BUNDLE_ID}: 123\n`
         if (operation === 'spawn') return failure === 'process-exit' ? 'PID Status Label\n' : `123 0 UIKitApplication:${BUNDLE_ID}[123]\n`
         return ''
@@ -46,6 +101,10 @@ for (const failure of [null, 'bootstatus', 'install', 'launch', 'process-exit', 
     assert.equal(report.nativeAcceptance, 'pending')
     assert.equal(report.foldAcceptance, 'not exercised')
     assert.equal(report.deviceHubAX.status, 'permission_denied')
+    if (failure === 'bootstatus' || failure === 'migration') {
+      assert.deepEqual(report.failedOperation, { command: 'xcrun', args: ['simctl', 'bootstatus', udid, '-b'], timeout: 300_000 })
+    }
+    if (!failure) assert.deepEqual(report.screenshots, ['startup-5s-display-1.png', 'startup-5s-display-3.png', 'startup-15s-display-1.png', 'startup-15s-display-3.png'])
     assert.ok(evidence['receipt.json'])
     if (failure !== 'create') {
       assert.equal(evidence['owned-device.json'].udid, udid)
@@ -55,6 +114,16 @@ for (const failure of [null, 'bootstatus', 'install', 'launch', 'process-exit', 
     assert.ok(!calls.some(args => args.includes('all') || args.includes('booted') || args.includes('erase')))
   })
 }
+
+test('smoke preserves timeout command identity, bootstatus stderr and first-launch readiness', () => {
+  assert.match(commandOutput({ status: 0, stdout: '', stderr: 'Data Migration Failed' }, 'xcrun', ['simctl', 'bootstatus', udid, '-b']), /migration failed/i)
+  assert.throws(() => commandOutput({ error: new Error('ETIMEDOUT') }, 'xcrun', ['simctl', 'bootstatus', udid, '-b']), /simctl.*bootstatus.*ETIMEDOUT/)
+  const source = readFileSync(new URL('../scripts/ios-duo-smoke.mjs', import.meta.url), 'utf8')
+  assert.match(source, /spawnSync\(command, args, \{ encoding: 'utf8', timeout, killSignal: 'SIGKILL'/)
+  assert.ok(source.indexOf('`${sequence}-started.json`') < source.indexOf('const result = spawnSync'))
+  assert.ok(source.indexOf("run('xcodebuild', ['-checkFirstLaunchStatus']") < source.indexOf('const report = await runDuoSmoke'))
+  assert.match(source, /raw host inventory omitted/)
+})
 
 test('DeviceHub AX capture is bounded, read-only and excludes other application processes', () => {
   const source = readFileSync(new URL('../scripts/ios-devicehub-ax.js', import.meta.url), 'utf8')
