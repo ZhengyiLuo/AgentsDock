@@ -1,0 +1,71 @@
+import copy
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('configure_run', Path(__file__).with_name('configure_run.py'))
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class DeviceHubConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        self.source = 'a' * 40
+        self.environment = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+            'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'ARM64', 'GITHUB_REPOSITORY': 'ZhengyiLuo/AgentsDock',
+            'SOURCE_SHA': self.source, 'GITHUB_SHA': self.source, 'ARTIFACT_SOURCE_SHA': 'b' * 40,
+            'GITHUB_RUN_ID': '1234', 'GITHUB_RUN_ATTEMPT': '1'}
+        self.owned = {'schemaVersion': 1, 'target': 'duo-27-1', 'source': 'b' * 40,
+            'infrastructureSource': self.source, 'runID': '1234', 'runAttempt': '1',
+            'name': 'AgentsDock-Duo-27-1-Artifact-QA-1234-1',
+            'udid': '00000000-0000-0000-0000-000000000001',
+            'deviceType': 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo',
+            'runtime': 'com.apple.CoreSimulator.SimRuntime.iOS-27-1'}
+        self.device = {'name': self.owned['name'], 'udid': self.owned['udid'], 'state': 'Booted',
+            'isAvailable': True, 'deviceTypeIdentifier': self.owned['deviceType']}
+        self.inventory = {'devices': {self.owned['runtime']: [self.device]}}
+        self.data = {'Target': {'TestBundlePath': '__TESTROOT__/DeviceHubDiscoveryTests.xctest',
+            'SkipTestIdentifiers': ['DeviceHubDiscoveryTests'], 'ParallelizationEnabled': True}}
+
+    def configured(self):
+        return module.configure(copy.deepcopy(self.data), self.owned, self.inventory, self.environment,
+                                '/Applications/SelectedXcode.app/Contents/Applications/DeviceHub.app')
+
+    def test_exact_discovery_selector_preserves_generated_paths(self):
+        output = self.configured()['Target']
+        self.assertEqual(output['OnlyTestIdentifiers'], ['DeviceHubDiscoveryTests/testDiscoverOwnedDevice'])
+        self.assertEqual(output['TestBundlePath'], self.data['Target']['TestBundlePath'])
+        self.assertNotIn('SkipTestIdentifiers', output)
+        self.assertFalse(output['ParallelizationEnabled'])
+        self.assertEqual(output['EnvironmentVariables']['DEVICEHUB_QA_DEVICE_UUID'], self.owned['udid'])
+
+    def test_refuses_local_self_hosted_and_stale_sources(self):
+        for key, value in [('GITHUB_ACTIONS', 'false'), ('RUNNER_ENVIRONMENT', 'self-hosted'),
+                           ('GITHUB_SHA', 'c' * 40), ('GITHUB_RUN_ID', '9999'),
+                           ('ARTIFACT_SOURCE_SHA', 'c' * 40)]:
+            with self.subTest(key=key):
+                previous = self.environment[key]
+                self.environment[key] = value
+                with self.assertRaises(AssertionError): self.configured()
+                self.environment[key] = previous
+
+    def test_refuses_missing_duplicate_renamed_or_stopped_device(self):
+        for key, value in [('state', 'Shutdown'), ('name', 'Unrelated device'),
+                           ('isAvailable', False), ('deviceTypeIdentifier', 'Other')]:
+            with self.subTest(key=key):
+                previous = self.device[key]
+                self.device[key] = value
+                with self.assertRaises(AssertionError): self.configured()
+                self.device[key] = previous
+        self.inventory['devices'][self.owned['runtime']] = []
+        with self.assertRaises(AssertionError): self.configured()
+        self.inventory['devices'][self.owned['runtime']] = [self.device, self.device]
+        with self.assertRaises(AssertionError): self.configured()
+
+    def test_refuses_multiple_test_targets(self):
+        self.data['Other'] = copy.deepcopy(self.data['Target'])
+        with self.assertRaises(AssertionError): self.configured()
+
+
+if __name__ == '__main__':
+    unittest.main()
