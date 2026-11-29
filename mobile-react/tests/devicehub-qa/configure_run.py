@@ -20,6 +20,7 @@ def configure(data, owned, inventory, environment, devicehub):
     source = environment['SOURCE_SHA']
     assert re.fullmatch(r'[0-9a-f]{40}', source) and source == environment['GITHUB_SHA']
     assert owned['schemaVersion'] == 1 and owned['target'] in ['duo', 'duo-27-1']
+    assert owned['suite'] == 'devicehub-discovery'
     assert owned['target'] == environment['ARTIFACT_DEVICE_TARGET']
     assert owned['runID'] == environment['GITHUB_RUN_ID']
     assert owned['runAttempt'] == environment['GITHUB_RUN_ATTEMPT']
@@ -41,6 +42,10 @@ def configure(data, owned, inventory, environment, devicehub):
         'DEVICEHUB_QA_HOSTED': '1', 'DEVICEHUB_QA_DEVICE_NAME': owned['name'],
         'DEVICEHUB_QA_DEVICE_UUID': owned['udid'], 'DEVICEHUB_QA_APP': str(devicehub),
         'DEVICEHUB_QA_RUN_ID': owned['runID'], 'DEVICEHUB_QA_SOURCE': source,
+        'DEVICEHUB_QA_RUN_ATTEMPT': owned['runAttempt'], 'DEVICEHUB_QA_TARGET': owned['target'],
+        'DEVICEHUB_QA_ARTIFACT_SOURCE': owned['source'],
+        'DEVICEHUB_QA_RUNNER_TEMP': str(Path(environment['RUNNER_TEMP']).resolve()),
+        'DEVICEHUB_QA_EVIDENCE_DIR': str(Path(environment['RUNNER_TEMP']).resolve() / 'agentsdock-ios-artifact-native-qa'),
     }
     count = 0
 
@@ -84,6 +89,8 @@ def main():
         assert not args.output.exists() and not args.output.is_symlink()
         assert args.owned_device.resolve() == temporary / 'agentsdock-ios-artifact-native-qa' / 'owned-device.json'
         assert not args.owned_device.is_symlink()
+        assert args.owned_device.is_file()
+        assert args.owned_device.parent == args.owned_device.parent.resolve()
         owned = json.loads(args.owned_device.read_text())
         assert owned['target'] == environment['ARTIFACT_DEVICE_TARGET']
         developer = Path(environment['DEVELOPER_DIR']).resolve()

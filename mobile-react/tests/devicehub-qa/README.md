@@ -50,3 +50,16 @@ an inaccessible process from a launch/component-update failure. DeviceHub's
 official bundle starts `DevicesTrampoline`, which may perform component setup
 before starting its main executable. This test observes that state without
 clicking through setup or permission dialogs.
+
+Native discovery also reproduced the PID 0 state. It now calls the standard
+`NSWorkspace.openApplication` API and records its actual completion/error before
+XCTest activation. A positive live PID, the selected Xcode's bundle URL, and a
+known executable inside that bundle must all match before proceeding. No process
+termination, forced new instance, component repair, or permission bypass is used.
+
+Small `devicehub-native-*.json` checkpoints are written directly to the canonical
+owned evidence directory and refuse overwriting earlier files. The runner checks
+the ownership receipt's run, attempt, source, suite, target and UUID before writing.
+These records contain only allowlisted process/launch and control metadata; they
+survive an unfinished xcresult. Full UI trees remain XCTest attachments. Process
+arguments, environments, and arbitrary error user-info dictionaries are excluded.
