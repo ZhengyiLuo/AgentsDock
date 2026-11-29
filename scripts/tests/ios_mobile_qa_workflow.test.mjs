@@ -70,6 +70,8 @@ test('dependency generation and native verification precede an unsigned Simulato
   assert.match(workflow, /pnpm exec expo prebuild --platform ios --no-install/)
   assert.match(workflow, /pod install --project-directory=ios/)
   assert.match(workflow, /pnpm verify:ios-native/)
+  assert.match(workflow, /node --test tests\/ios-text-input-patch\.test\.mjs/)
+  assert.match(workflow, /node scripts\/verify-ios-text-input-patch\.mjs --app "\$APP"/)
   assert.match(workflow, /pnpm verify:ios-archive-abi "\$APP"/)
   assert.match(workflow, /-workspace ios\/AgentsDock\.xcworkspace -scheme AgentsDock/)
   assert.match(workflow, /-configuration Release -sdk iphonesimulator/)

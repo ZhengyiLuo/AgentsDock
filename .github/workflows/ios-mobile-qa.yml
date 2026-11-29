@@ -95,6 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
+          node --test tests/ios-text-input-patch.test.mjs
           pnpm typecheck
           pnpm test:side-chat
           node scripts/run-history-tests.mjs src/lib/chat-layout.test.ts
@@ -149,6 +150,7 @@ jobs:
           export ENTRY_FILE="$PWD/index.ts"
           export BUNDLE_COMMAND=export:embed
           xcodebuild -quiet -workspace ios/AgentsDock.xcworkspace -scheme AgentsDock \
+            -jobs 2 \
             -configuration Release -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/agentsdock-ios-qa-derived-data" \
@@ -199,6 +201,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist")" = iPhoneSimulator
           test "$(lipo -archs "$APP/AgentsDock")" = arm64
           node scripts/verify-ios-scene-lifecycle.mjs --project-root . --app "$APP"
+          node scripts/verify-ios-text-input-patch.mjs --app "$APP"
           pnpm verify:ios-archive-abi "$APP"
           STAGE="$RUNNER_TEMP/agentsdock-ios-qa-package"
           mkdir "$STAGE"
