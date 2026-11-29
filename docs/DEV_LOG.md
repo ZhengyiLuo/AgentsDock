@@ -27,6 +27,13 @@
   Next navigation through name/address/token and Done dismissal. Connection
   authentication, successful-test requirements, and saved-token behavior stay
   unchanged.
+- Native fast-typing tests also reproduced dropped characters in controlled
+  text fields. Backport the narrowly scoped attribute-comparison fix from
+  [React Native #59197](https://github.com/react/react-native/pull/59197),
+  preserving genuine text/style changes and input-method handling. Build the
+  patched runtime from source and verify the compiled helper in each package;
+  a JavaScript reload cannot deliver this correction. Acceptance of the rebuilt
+  candidate remains pending.
 - Reproduced the existing token-field occlusion in the native iPad Simulator
   by rotating with the keyboard open. Added focus-navigation, width-boundary,
   and mounted-draft regressions. Candidate native acceptance and TestFlight
