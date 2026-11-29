@@ -1,6 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
-import { ArrowLeft, Ellipsis, FolderOpen, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
+import { ArrowLeft, Ellipsis, FolderOpen, PanelLeft, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
 import { runtimeSummary } from '../lib/format'
@@ -11,8 +11,9 @@ import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
 
-export function ChatHeader({ sessionId, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
+export function ChatHeader({ sessionId, compact, contentWidth, sidebarVisible = true, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { sessionId: string; compact: boolean; contentWidth?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
+  const dense = compact || (contentWidth != null && contentWidth < 600)
   const session = useAppStore(state => state.sessions.find(value => value.id === sessionId))
   const connected = useAppStore(state => state.connected)
   const connecting = useAppStore(state => state.connecting)
@@ -24,6 +25,7 @@ export function ChatHeader({ sessionId, compact, inlineInspectorAvailable, onBac
   if (!session) return null
   if (isWelcomeSession(sessionId)) return <View style={[styles.root, { backgroundColor: colors.background, borderColor: colors.border }]}>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
+    {!compact && onToggleSidebar ? <IconButton icon={PanelLeft} onPress={onToggleSidebar} label={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'} selected={sidebarVisible} testID="chat-toggle-sidebar" /> : null}
     <Image source={require('../../assets/icon.png')} contentFit="contain" style={styles.welcomeIcon} />
     <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1} localize>Welcome to AgentsDock</Text><Text style={[styles.subtitle, { color: colors.muted }]} numberOfLines={1} localize>Local guide · no server connected</Text></View>
     <Pressable testID="welcome-setup-server" accessibilityRole="button" accessibilityLabel="Set up your server" onPress={onSetupServer} style={({ pressed }) => [styles.setup, { backgroundColor: colors.blue, opacity: pressed ? 0.72 : 1 }]}><Server size={16} color="white" /><Text style={styles.setupText} localize>Set up</Text></Pressable>
@@ -53,18 +55,19 @@ export function ChatHeader({ sessionId, compact, inlineInspectorAvailable, onBac
   }
   return <View style={[styles.root, { backgroundColor: colors.background, borderColor: colors.border }]}>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
+    {!compact && onToggleSidebar ? <IconButton icon={PanelLeft} onPress={onToggleSidebar} label={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'} selected={sidebarVisible} testID="chat-toggle-sidebar" /> : null}
     <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>
-    {!compact ? <IconButton icon={RefreshCw} onPress={() => void retryConnection()} label="Refresh" /> : null}
+    {!dense ? <IconButton icon={RefreshCw} onPress={() => void retryConnection()} label="Refresh" /> : null}
     <IconButton icon={Search} onPress={onSearch} label="Find in chat" />
     <IconButton icon={FolderOpen} onPress={onFiles} label="Browse workspace files" testID="chat-workspace-files" />
     {inlineInspectorAvailable ? <IconButton icon={PanelRight} onPress={onToggleInspector} label="Toggle details" /> : null}
     <CodexContextIndicator />
     <ClaudeContextIndicator />
-    <CodexStatusButton compact={compact} />
-    <Pressable testID="chat-details" accessibilityRole="button" accessibilityLabel={`${visibleStatusLabel}. ${syncError ? `${syncError}. ` : ''}${t(status === 'live' ? 'Open chat details' : 'Retry chat sync')}`} onPress={handleStatusPress} style={[styles.online, compact && styles.onlineCompact, { backgroundColor: colors.raised }]}>
+    <CodexStatusButton compact={dense} />
+    <Pressable testID="chat-details" accessibilityRole="button" accessibilityLabel={`${visibleStatusLabel}. ${syncError ? `${syncError}. ` : ''}${t(status === 'live' ? 'Open chat details' : 'Retry chat sync')}`} onPress={handleStatusPress} style={[styles.online, dense && styles.onlineCompact, { backgroundColor: colors.raised }]}>
       {isSpinning ? <ActivityIndicator size="small" color={statusColor} style={styles.spinner} /> : <View style={[styles.dot, { backgroundColor: statusColor }]} />}
       <Text style={[styles.statusLabel, { color: colors.text }]} numberOfLines={1}>{visibleStatusLabel}</Text>
-      {!compact ? <Ellipsis size={14} color={colors.muted} /> : null}
+      {!dense ? <Ellipsis size={14} color={colors.muted} /> : null}
     </Pressable>
   </View>
 }

@@ -1,5 +1,24 @@
 # Public development log
 
+## 2026-11-29 — Prepare adaptive mobile layout and keyboard-safe server setup
+
+- Use available safe-area width for stacked or sidebar navigation, including
+  the 669-point expanded phone viewport. Add a 44-point Show/Hide sidebar
+  control, size the header for its chat column, and reserve sufficient chat
+  width before showing the details panel. Full desktop workspace tabs and
+  multiple chat panes are not included.
+- Keep the active chat mounted through rotation, resizing, and sidebar toggles
+  so layout changes do not discard unsent composer state.
+- Make server setup scroll the focused field above the keyboard, with explicit
+  Next navigation through name/address/token and Done dismissal. Connection
+  authentication, successful-test requirements, and saved-token behavior stay
+  unchanged.
+- Reproduced the existing token-field occlusion in the native iPad Simulator
+  by rotating with the keyboard open. Added focus-navigation, width-boundary,
+  and mounted-draft regressions. Candidate native acceptance and TestFlight
+  0.1.4 (199) availability are pending; exact iPhone Duo runtime acceptance is
+  not yet available.
+
 ## 2026-11-24 — Side chat in the bottom composer, iOS 0.1.4 (198)
 
 - Move Side chat beside Quick messages in the existing composer toolbar.

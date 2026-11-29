@@ -797,7 +797,7 @@ function AndroidMoreMenu({ testID, label, title, color, actions, onAction }: { t
 
 const styles = StyleSheet.create({
   statusGroupDot: { width: 8, height: 8, borderRadius: radius.round, flexShrink: 0 },
-  root: { flex: 1, minWidth: 250 },
+  root: { flex: 1, minWidth: 0 },
   sidebarDivider: { borderRightWidth: StyleSheet.hairlineWidth },
   topActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
   topRow: { minHeight: 44, marginHorizontal: spacing.lg, marginTop: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },

@@ -13,6 +13,7 @@ const mocks = {
   'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Alert={alert(...args){globalThis.__serverAlert=args}}; export const Platform={get OS(){return globalThis.__serverPlatform??'ios'}}; export const StyleSheet={create:x=>x,hairlineWidth:1};`,
   '@expo/ui/community/menu': `export const MenuView='Menu';`,
   'react-native-screens': `export const ScreenStack='ScreenStack',ScreenStackItem='ScreenStackItem';`,
+  'react-native-keyboard-controller': `export const KeyboardAwareScrollView='Scroll';`,
   'react-native-safe-area-context': `export const SafeAreaView='SafeArea';`,
   'react-native-svg': `export default 'Svg'; export const Circle='Circle',Text='SvgText';`,
   'lucide-react-native': `export const ArrowLeft='ArrowLeft',Check='Check',ChevronDown='ChevronDown',MoreHorizontal='MoreHorizontal',Pencil='Pencil',Plus='Plus',ScanLine='ScanLine',Server='Server',Wifi='Wifi',X='X';`,
@@ -42,6 +43,33 @@ const profile = { id: 'saved', name: 'Saved server', serverUrl: 'http://127.0.0.
   connectionState: 'online', cachedUnreadCount: 0 }
 const noActions = { onSwitchProfile: async () => true, onTestConnection: async () => ({ ok: true, server_identity: 'test-identity' }),
   onCreateProfile: async () => 'created', onUpdateProfile: async () => {}, onRemoveProfile: async () => {} }
+
+test('server fields use focus-aware scrolling and Next reaches the secure token without dismissing the keyboard', async () => {
+  let tree
+  const focused = []
+  await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+    profiles: [], activeProfileId: null, initialMode: 'add', ...noActions,
+  }), { createNodeMock: node => node.type === 'Input' ? { focus: () => focused.push(node.props.testID) } : null }) })
+  try {
+    const scroll = tree.root.findByType('Scroll')
+    assert.equal(scroll.props.testID, 'server-profile-scroll')
+    assert.equal(scroll.props.bottomOffset, 16)
+    assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, false, 'one keyboard inset owner')
+    assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled')
+    for (const id of ['server-profile-name', 'server-profile-url']) {
+      assert.equal(input(tree, id).props.returnKeyType, 'next')
+      assert.equal(input(tree, id).props.submitBehavior, 'submit')
+      await act(async () => input(tree, id).props.onSubmitEditing())
+    }
+    assert.deepEqual(focused, ['server-profile-url', 'server-profile-token'])
+    const token = input(tree, 'server-profile-token')
+    assert.equal(token.props.secureTextEntry, true)
+    assert.equal(token.props.returnKeyType, 'done')
+    await act(async () => token.props.onChangeText('unsent-test-token'))
+    assert.equal(input(tree, 'server-profile-token').props.value, 'unsent-test-token')
+    assert.equal(button(tree, 'Add').props.disabled, true)
+  } finally { await act(async () => tree.unmount()) }
+})
 
 test('Android uses a modal without native formSheet touch offsets and resets on dismissal', async () => {
   globalThis.__serverPlatform = 'android'

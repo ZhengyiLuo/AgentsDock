@@ -5,11 +5,11 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   View,
 } from 'react-native'
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { ScreenStack, ScreenStackItem } from 'react-native-screens'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -182,6 +182,8 @@ export function ServerProfilesManager({
 }: ServerProfilesManagerProps) {
   const colors = usePalette()
   const [draft, setDraft] = useState<ServerProfileDraftValues | null>(() => initialServerProfileDraft(initialMode, profiles, activeProfileId))
+  const urlInput = useRef<TextInput>(null)
+  const tokenInput = useRef<TextInput>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [entryMethod, setEntryMethod] = useState<'manual' | 'qr'>('manual')
@@ -433,10 +435,13 @@ export function ServerProfilesManager({
       </View>
       {onClose ? <SheetCloseButton onPress={onClose} label="Close server management" testID="server-management-close" /> : null}
     </View>
-    {/* The native form sheet resizes for the keyboard; a second adjustment scrolls past the focused input. */}
-    <ScrollView
+    {/* A floating/expanded sheet may not resize when the keyboard opens. Track
+        the focused field, with one inset owner, rather than assuming it does. */}
+    <KeyboardAwareScrollView
+    testID="server-profile-scroll"
     style={styles.manager}
     contentContainerStyle={styles.managerContent}
+    bottomOffset={spacing.lg}
     automaticallyAdjustKeyboardInsets={false}
     keyboardDismissMode={Platform.OS === 'android' ? 'on-drag' : 'interactive'}
     keyboardShouldPersistTaps="handled"
@@ -501,6 +506,8 @@ export function ServerProfilesManager({
             placeholder="e.g. Home Mac"
             placeholderTextColor={colors.muted}
             returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => urlInput.current?.focus()}
             style={[styles.input, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
           />
         </View>
@@ -508,6 +515,7 @@ export function ServerProfilesManager({
         <View style={styles.editorField}>
           <FieldLabel step={2} text="Server URL" />
           <TextInput
+            ref={urlInput}
             testID="server-profile-url"
             accessibilityLabel="Server address"
             value={draft.serverUrl}
@@ -516,6 +524,9 @@ export function ServerProfilesManager({
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => tokenInput.current?.focus()}
             placeholder="http://server.example.com:7850"
             placeholderTextColor={colors.muted}
             style={[styles.input, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -525,12 +536,15 @@ export function ServerProfilesManager({
         <View style={styles.editorField}>
           <FieldLabel step={3} text="Access token" />
           <TextInput
+            ref={tokenInput}
             testID="server-profile-token"
             accessibilityLabel="Access token"
             value={draft.accessToken}
             onChangeText={accessToken => updateDraft({ accessToken }, true)}
             editable={!busy && !draft.clearAccessToken}
             secureTextEntry
+            returnKeyType="done"
+            onSubmitEditing={dismissAppKeyboard}
             autoCapitalize="none"
             autoCorrect={false}
             placeholder={editedProfile?.hasAccessToken ? 'Leave blank to keep saved token' : 'Token from AgentsServer'}
@@ -602,7 +616,7 @@ export function ServerProfilesManager({
         />
       </View>
     </View> : null}
-  </ScrollView>
+  </KeyboardAwareScrollView>
   </>
 }
 

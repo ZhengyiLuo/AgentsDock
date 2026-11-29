@@ -42,7 +42,11 @@ const storeUpdateSession = sourceSection(store, '  async updateSession(', '\n  a
 test('Codex app-server controls are mounted in the active mobile chat', () => {
   assert.match(chatScreen, /<CodexRuntimeProvider sessionId=\{sessionId\}>/)
   assert.match(chatScreen, /<CodexInteractionShelf \/>/)
-  assert.match(chatHeader, /<CodexStatusButton compact=\{compact\} \/>/)
+  // Navigation mode and header density are separate: a split-view chat can be
+  // narrower than the full phone screen, but retains the same provider controls.
+  assert.match(chatScreen, /<ChatHeader[^>]*contentWidth=\{contentWidth\}/)
+  assert.match(chatHeader, /const dense = compact \|\| \(contentWidth != null && contentWidth < 600\)/)
+  assert.match(chatHeader, /<CodexStatusButton compact=\{dense\} \/>/)
   assert.match(chatHeader, /<CodexContextIndicator \/>/)
   assert.match(controls, /testID="codex-status"/)
   assert.match(controls, /testID="codex-context-usage"/)

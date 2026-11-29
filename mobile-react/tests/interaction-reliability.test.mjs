@@ -517,7 +517,7 @@ test('global errors stay in layout instead of covering composer controls', () =>
   assert.match(appShell, /testID="global-error-slot"/)
   assert.match(appShell, /errorSlot: \{ flexShrink: 0/)
   assert.doesNotMatch(appShell, /error: \{ position: 'absolute'/)
-  assert.match(appShell, /global-error-slot[\s\S]*?styles\.workspace/)
+  assert.match(appShell, /global-error-slot[\s\S]*?<AdaptiveChatWorkspace/)
 })
 
 test('pending server updates expose a safe profile-scoped mobile escape hatch', () => {
@@ -941,7 +941,7 @@ test('workspace mutations are capability-gated, revision-fenced, and adaptive', 
 })
 
 test('compact chat status remains readable and touch-safe', () => {
-  assert.match(chatHeader, /\{!compact \? <IconButton icon=\{RefreshCw\}/)
+  assert.match(chatHeader, /\{!dense \? <IconButton icon=\{RefreshCw\}/)
   assert.match(chatHeader, /<Text style=\{\[styles\.statusLabel/)
   assert.match(chatHeader, /online: \{ minHeight: 44/)
   assert.match(chatHeader, /onlineCompact: \{ minWidth: 78/)
@@ -952,8 +952,10 @@ test('compact chat status remains readable and touch-safe', () => {
 
 test('inline inspector toggle follows the same layout capability as inspector mounting', () => {
   assert.match(chatLayout, /INLINE_INSPECTOR_MIN_WIDTH = 1080/)
-  assert.match(appShell, /const chatLayout = chatWorkspaceLayout\(width, height\)/)
+  assert.match(appShell, /const availableWidth = Math\.max\(0, width - insets\.left - insets\.right\)/)
+  assert.match(appShell, /const chatLayout = chatWorkspaceLayout\(availableWidth, height\)/)
   assert.match(appShell, /const compact = chatLayout\.compact/)
+  assert.match(appShell, /if \(!compact && selectedId\) setMobileChatOpen\(true\)[\s\S]*?\[compact, profileGeneration, selectedId\]/)
   assert.match(appShell, /const showInspector = chatLayout\.inlineInspectorAvailable && inspectorVisible/)
   assert.match(appShell, /inlineInspectorAvailable=\{chatLayout\.inlineInspectorAvailable\}/)
   assert.match(chatScreen, /inlineInspectorAvailable: boolean/)
