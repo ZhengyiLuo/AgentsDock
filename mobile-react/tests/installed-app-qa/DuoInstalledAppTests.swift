@@ -274,8 +274,7 @@ final class DuoInstalledAppTests: XCTestCase {
         // Check identity and text before any tap, scroll, or refocus. Typing
         // again would hide a remount or draft loss during the host's action.
         try expectDraft(postureDraft)
-        try require(item("workspace-chat").staticTexts["OFFLINE QA — Codex layout"].firstMatch.exists,
-                    "Posture transition lost the active fixture chat")
+        try require(selectedChatReply(offlineCodexID) != nil, "Posture transition lost the active fixture chat")
         let keyboardWasVisible = visibleAlphabeticKey(in: ownedKeyboardFrames()) != nil
         observations.append(["stage": "after-posture-before-refocus", "exactDraftRetained": true,
                              "keyboardVisibleBeforeRefocus": keyboardWasVisible])
@@ -567,15 +566,27 @@ final class DuoInstalledAppTests: XCTestCase {
         let row = item("chat-row-" + sessionID)
         try require(row.label.contains(title), "Refusing a row without the expected synthetic title")
         try tap(row)
-        try wait("Synthetic chat did not open with the selected title") {
-            self.item("chat-composer-input").isHittable &&
-                self.item("workspace-chat").staticTexts[title].firstMatch.exists
+        // On iPad the header can draw the correct title without exposing a
+        // StaticText nested beneath the workspace AX node. Wait for the chosen
+        // chat's unique rendered message instead. Test hittability when the
+        // field is actually tapped, after the navigation transition settles.
+        try wait("Selected fixture chat did not render its own reply and composer", timeout: 25) {
+            self.selectedChatReply(sessionID) != nil && self.syntheticText(self.offlineCanary) != nil &&
+                self.item("chat-composer-input").exists
         }
-        try wait("Synthetic canary/reply are absent from the selected chat") {
-            self.syntheticText(self.offlineCanary) != nil && self.syntheticText(self.offlineReply) != nil
-        }
+        try waitForStableFrame(item("chat-composer-input"))
         try require(!item("chat-send").isEnabled, "Offline fixture unexpectedly allows sending")
         capture("selected-" + sessionID)
+    }
+
+    private func selectedChatReply(_ sessionID: String) -> XCUIElement? {
+        let backend: String
+        switch sessionID {
+        case offlineCodexID: backend = "codex"
+        case offlineClaudeID: backend = "claude"
+        default: return nil
+        }
+        return syntheticText(offlineReply + " Selected chat: " + backend + ".")
     }
 
     private func syntheticText(_ text: String) -> XCUIElement? {

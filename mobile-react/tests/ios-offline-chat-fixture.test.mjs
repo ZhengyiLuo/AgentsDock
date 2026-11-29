@@ -76,7 +76,7 @@ test('the production timeline projector renders both synthetic messages as a fin
       const messages = projected.filter(row => row.kind === 'message')
       assert.deepEqual(messages.map(row => row.role), ['user', 'assistant'])
       assert.equal(rowText(messages[0]), 'Synthetic offline layout fixture. Keep the complete final word visible after rotation.')
-      assert.equal(rowText(messages[1]), 'This cached reply contains no provider output.')
+      assert.equal(rowText(messages[1]), `This cached reply contains no provider output. Selected chat: ${snapshot.session.backend}.`)
       assert.ok(!projected.some(row => row.kind === 'trace' && row.active))
     }
   } finally { rmSync(temporary, { recursive: true }) }

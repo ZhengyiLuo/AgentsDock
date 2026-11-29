@@ -53,7 +53,7 @@ export function fixtureRows(owned, endpoint) {
         run_id: `${session.id}-synthetic-run`,
         prompt: 'Synthetic offline layout fixture. Keep the complete final word visible after rotation.' },
       { id: `${session.id}-assistant`, session_id: session.id, seq: 2, ts: timestamp, type: 'turn_finished',
-        run_id: `${session.id}-synthetic-run`, result_text: 'This cached reply contains no provider output.' },
+        run_id: `${session.id}-synthetic-run`, result_text: `This cached reply contains no provider output. Selected chat: ${session.backend}.` },
     ], queuedTurns: [], files: [], filesTotal: 0, hasMore: false, total: 2, latestSeq: 2,
     cachedAt: Date.parse(timestamp),
   })
