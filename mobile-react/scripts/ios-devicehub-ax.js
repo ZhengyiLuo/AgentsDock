@@ -2,7 +2,7 @@
 function run(args) {
   const bundleId = 'com.apple.dt.Devices';
   const started = Date.now();
-  const deadlineMs = 20000;
+  const deadlineMs = args[2] === '--readiness-probe' ? 6000 : 20000;
   const maxNodes = 500;
   const maxDepth = 14;
   let nodes = 0;
@@ -30,14 +30,26 @@ function run(args) {
     const properties = read(function () { return element.properties(); }) || {};
     ['role', 'subrole', 'name', 'title', 'description', 'enabled'].forEach(function (key) {
       const value = properties[key];
-      if (value !== undefined && value !== null && ['string', 'number', 'boolean'].includes(typeof value)) item[key] = value;
+      if (typeof value === 'string') item[key] = value.slice(0, 256);
+      else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) item[key] = value;
     });
     const fields = { identifier: 'AXIdentifier' };
+    // Discovery only, enabled by the disposable hosted caller. Values/actions
+    // help identify the selected owned row and actual controls without clicking.
+    if (hostedFullWindows) Object.assign(fields, { selected: 'AXSelected', value: 'AXValue' });
     if (item.role === 'AXMenuItem') Object.assign(fields, { shortcut: 'AXMenuItemCmdChar', shortcutModifiers: 'AXMenuItemCmdModifiers' });
     Object.keys(fields).forEach(function (key) {
       const value = read(function () { return element.attributes.byName(fields[key]).value(); });
-      if (value !== undefined && value !== null && ['string', 'number', 'boolean'].includes(typeof value)) item[key] = value;
+      if (typeof value === 'string') item[key] = value.slice(0, 256);
+      else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) item[key] = value;
     });
+    if (hostedFullWindows) {
+      const actions = read(function () { return element.actions(); }) || [];
+      item.actions = actions.slice(0, 8).map(function (action) {
+        const name = read(function () { return action.name(); });
+        return typeof name === 'string' ? name.slice(0, 80) : null;
+      }).filter(function (name) { return name !== null; });
+    }
     const children = read(function () { return element.uiElements(); }) || [];
     if (children.length) {
       item.children = [];
