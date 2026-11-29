@@ -23,7 +23,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs
 from urllib.request import ProxyHandler, Request, build_opener
 
-PRODUCT_SOURCE = "80893ce23716b9a196f1905742c3d5afa096d8ae"
+PRODUCT_SOURCE = "17962c65f9248393d6617058a2511c366bc5224b"
 SERVER_TREE = "536d2f91c0e2c21dd384ec07ec31bfe5c2b3d5d1"
 SERVER_VERSION = "1.0.12-beta.3"
 TARGETS = {"duo": "Duo", "duo-27-1": "Duo-27-1", "phone": "Phone", "ipad": "iPad"}
