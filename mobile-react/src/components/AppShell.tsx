@@ -87,7 +87,7 @@ function AppShellContent() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [sidebarVisible, setSidebarVisible] = useState(true)
   const [nativeGeometry, setNativeGeometry] = useState<LayoutGeometrySnapshot | null>(null)
-  const [workspaceViewport, setWorkspaceViewport] = useState<{ width: number; height: number; y: number; windowWidth: number; windowHeight: number } | null>(null)
+  const [workspaceViewport, setWorkspaceViewport] = useState<{ width: number; height: number; y: number } | null>(null)
   const [inspectorVisible, setInspectorVisible] = useState(true)
   const [settings, setSettings] = useState(false)
   const settingsNextServerGeneration = useRef<number | null>(null)
@@ -113,10 +113,13 @@ function AppShellContent() {
   const [modalGeneration, setModalGeneration] = useState(profileGeneration)
   const modalScopeCurrent = modalGeneration === profileGeneration
   const availableWidth = Math.max(0, width - insets.left - insets.right)
-  const viewportCurrent = workspaceViewport?.windowWidth === width && workspaceViewport?.windowHeight === height
-  const workspaceWidth = viewportCurrent ? workspaceViewport.width : availableWidth
-  const workspaceHeight = viewportCurrent ? workspaceViewport.height : Math.max(0, height - insets.top)
-  const workspaceTop = viewportCurrent ? workspaceViewport.y : 0
+  // The actual container is authoritative, including banners and safe areas.
+  // onLayout and useWindowDimensions can arrive in either order on rotation;
+  // tagging the measurement with render-time window dimensions can discard a
+  // correct frame indefinitely when no second native layout event follows.
+  const workspaceWidth = workspaceViewport?.width ?? availableWidth
+  const workspaceHeight = workspaceViewport?.height ?? Math.max(0, height - insets.top)
+  const workspaceTop = workspaceViewport?.y ?? 0
   const showSidebar = sidebarVisible || !selected
   const regionFrames = workspaceRegionFrames(workspaceWidth, workspaceHeight, nativeGeometry, showSidebar)
   const chatLayout = chatWorkspaceLayout(workspaceWidth, workspaceHeight)
@@ -130,9 +133,9 @@ function AppShellContent() {
   const chatBottomSafeArea = regionFrames && regionFrames.chat.y + regionFrames.chat.height < workspaceHeight - 1 ? 0 : insets.bottom
   const measureWorkspace = useCallback((event: LayoutChangeEvent) => {
     const { width: nextWidth, height: nextHeight, y } = event.nativeEvent.layout
-    setWorkspaceViewport(current => current?.width === nextWidth && current.height === nextHeight && current.y === y && current.windowWidth === width && current.windowHeight === height
-      ? current : { width: nextWidth, height: nextHeight, y, windowWidth: width, windowHeight: height })
-  }, [height, width])
+    setWorkspaceViewport(current => current?.width === nextWidth && current.height === nextHeight && current.y === y
+      ? current : { width: nextWidth, height: nextHeight, y })
+  }, [])
   const profileConnectionSignature = JSON.stringify(profiles.map(profile => [profile.id, profile.serverURL, profile.serverURLs, profile.serverIdentity, profile.credentialVersion, profile.serverConfigured]))
   const reachabilitySignature = useRef(profileConnectionSignature)
   useEffect(() => {
