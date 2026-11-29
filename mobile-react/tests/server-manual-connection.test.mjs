@@ -53,7 +53,7 @@ test('server fields use focus-aware scrolling and Next reaches the secure token 
   try {
     const scroll = tree.root.findByType('Scroll')
     assert.equal(scroll.props.testID, 'server-profile-scroll')
-    assert.equal(scroll.props.bottomOffset, 16)
+    assert.equal(scroll.props.bottomOffset, 40, 'caret clearance also protects the secure field padding')
     assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, false, 'one keyboard inset owner')
     assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled')
     for (const id of ['server-profile-name', 'server-profile-url']) {

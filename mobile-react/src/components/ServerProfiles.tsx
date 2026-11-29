@@ -463,7 +463,9 @@ export function ServerProfilesManager({
     testID="server-profile-scroll"
     style={styles.manager}
     contentContainerStyle={styles.managerContent}
-    bottomOffset={spacing.lg}
+    // The controller measures the caret, not the secure field's bottom edge.
+    // Reserve the input's padding too when iPad expands its shortcut bar.
+    bottomOffset={spacing.xl + spacing.lg}
     automaticallyAdjustKeyboardInsets={false}
     keyboardDismissMode={Platform.OS === 'android' ? 'on-drag' : 'interactive'}
     keyboardShouldPersistTaps="handled"
