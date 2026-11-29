@@ -9,8 +9,10 @@
   and its durable plan, including when an old update response arrives late.
   Removal does not contact the deleted server or cancel remote work.
 - Validation: 150 focused coordinator, connection-management and notice tests;
-  targeted store race regression; TypeScript checking passed. Native UI and
-  final beta.10 package checks are pending before publication.
+  targeted store race regression; TypeScript checking and compilation passed.
+  An isolated native Electron run clicked Remove on an unreachable connection
+  and verified persisted deletion through production IPC, service and settings.
+  Update-status inputs were synthetic. Exact beta.10 package checks are pending.
 
 ## 2026-11-29 — Dismissible update progress with server wait reasons
 

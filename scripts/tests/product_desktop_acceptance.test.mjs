@@ -713,7 +713,7 @@ test('beta.7 retains beta.6 subscription and server-first preparation while stab
   assert.equal(requiresServerBeforeApp('1.0.12-beta.7', '1.0.12-beta.6', 'beta1126'), true)
   assert.equal(requiresServerBeforeApp('1.0.12-beta.7', '1.0.11', 'stable111'), false)
   for (const args of [['1.0.12-beta.7', '1.0.12-beta.5', 'beta1126'],
-    ['1.0.12-beta.7', '1.0.12-beta.6', 'stable111'], ['1.0.12-beta.10', '1.0.12-beta.6', 'beta1126'],
+    ['1.0.12-beta.7', '1.0.12-beta.6', 'stable111'], ['1.0.12-beta.11', '1.0.12-beta.6', 'beta1126'],
     ['1.0.12-beta.7', '1.0.12-beta.4', 'beta1124']]) {
     assert.throws(() => desktopJourney(...args))
     assert.throws(() => requiresServerBeforeApp(...args))

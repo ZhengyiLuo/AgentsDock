@@ -849,7 +849,7 @@ test('1.0.12-beta.7 replay verifies exact stable and beta.6 incumbents before ro
     assert.throws(() => replayBaselineMetadata(baselineVersion, '1.0.12-beta.7', true))
   }
   assert.throws(() => replayBaselineMetadata('1.0.12-beta.6', '1.0.12-beta.7', false))
-  assert.throws(() => replayBaselineMetadata('1.0.12-beta.6', '1.0.12-beta.10', true))
+  assert.throws(() => replayBaselineMetadata('1.0.12-beta.6', '1.0.12-beta.11', true))
 })
 
 
