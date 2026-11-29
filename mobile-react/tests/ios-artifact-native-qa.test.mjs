@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { assertSeedBoundary, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { appPayloadHashes, assertSeedBoundary, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -280,15 +282,71 @@ test('boot diagnostics stay bounded, read-only and scoped without process argume
     },
   })
   assert.equal(result.simulatorLogRequested, true)
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 6)
   assert.ok(calls.every(([, , timeout]) => timeout === 10_000))
   assert.deepEqual(calls[2], ['/bin/ps', ['-axo', 'pid,ppid,%cpu,%mem,rss,comm'], 10_000])
   assert.ok(calls[3][1].includes('10m'))
   assert.ok(calls[3][1].at(-1).includes(owned.udid))
+  assert.deepEqual(calls[4][1].slice(0, 4), ['simctl', 'spawn', owned.udid, 'log'])
+  assert.match(calls[4][1].at(-1), /installd.*installcoordinationd/)
+  assert.deepEqual(calls[5][1], ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'app'])
   assert.equal(files[result.path].readings[0].error, 'busy')
-  assert.equal(files[result.path].readings.length, 4)
+  assert.equal(files[result.path].readings.length, 6)
   assert.throws(() => captureHostDiagnostics({ owned, stage: 'after-auth', run: () => assert.fail('must not run') }))
 })
+
+test('registered payload comparison includes framework resources and rejects missing files and links', () => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'app-payload-')))
+  try {
+    for (const file of ['AgentsDock', 'main.jsbundle', 'Info.plist', 'Frameworks/React.framework/React']) {
+      mkdirSync(path.dirname(path.join(directory, file)), { recursive: true })
+      writeFileSync(path.join(directory, file), file)
+    }
+    const baseline = appPayloadHashes(directory)
+    assert.equal(Object.keys(baseline).length, 4)
+    writeFileSync(path.join(directory, 'Frameworks/React.framework/React'), 'changed framework')
+    assert.notDeepEqual(appPayloadHashes(directory), baseline)
+    symlinkSync(path.join(directory, 'Info.plist'), path.join(directory, 'linked'))
+    assert.throws(() => appPayloadHashes(directory), /links/)
+    rmSync(path.join(directory, 'linked'))
+    rmSync(path.join(directory, 'Info.plist'))
+    assert.throws(() => appPayloadHashes(directory))
+  } finally { rmSync(directory, { recursive: true }) }
+})
+
+for (const scenario of ['success', 'timeout-complete', 'timeout-unregistered', 'timeout-mismatch', 'timeout-renamed', 'other-error']) {
+  test(`installation ${scenario} never replays mutation and requires registered complete bytes after timeout`, () => {
+    const calls = [], files = {}
+    let verifies = 0, installedChecks = 0
+    const invoke = () => installVerifiedApp({ owned, context, app,
+      write: (name, value) => { files[name] = structuredClone(value) },
+      verifyArtifact: () => { verifies += 1 },
+      verifyInstalledPayload: () => { installedChecks += 1; if (scenario === 'timeout-mismatch') throw new Error('framework differs') },
+      run(command, args, timeout) {
+        calls.push(args)
+        assert.equal(command, 'xcrun')
+        if (args[1] === 'install') {
+          assert.equal(timeout, 300_000)
+          if (scenario === 'success') return ''
+          throw new Error('install failed', { cause: { code: scenario === 'other-error' ? 'EACCES' : 'ETIMEDOUT' } })
+        }
+        if (args[1] === 'list') return JSON.stringify({ devices: { [owned.runtime]: [{ ...actual,
+          name: scenario === 'timeout-renamed' ? 'unowned' : actual.name }] } })
+        assert.deepEqual(args, ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'app'])
+        if (scenario === 'timeout-unregistered') throw new Error('not registered')
+        return `/runner/Devices/${owned.udid}/data/Containers/Bundle/Application/owned/AgentsDock.app\n`
+      },
+    })
+    if (['success', 'timeout-complete'].includes(scenario)) {
+      const result = invoke()
+      assert.equal(result.status, scenario === 'success' ? 'installed' : 'reconciled_completed')
+    } else assert.throws(invoke)
+    assert.equal(calls.filter(args => args[1] === 'install').length, 1)
+    assert.equal(installedChecks, ['timeout-complete', 'timeout-mismatch'].includes(scenario) ? 1 : 0)
+    assert.equal(verifies, ['timeout-complete', 'timeout-unregistered', 'timeout-mismatch'].includes(scenario) ? 1 : 0)
+    assert.ok(files['installation-status.json'])
+  })
+}
 
 test('27.2 runtime is insufficient unless it explicitly supports the Duo device type', () => {
   const types = [{ identifier: DUO_DEVICE_TYPE }]

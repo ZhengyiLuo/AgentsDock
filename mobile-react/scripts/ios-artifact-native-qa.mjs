@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, launchedPID, processIsAlive } from './ios-duo-smoke.mjs'
@@ -242,6 +242,9 @@ export function captureHostDiagnostics({ run, write, owned, stage, includeSimula
   if (includeSimulatorLog) {
     const predicate = `eventMessage CONTAINS[c] "${owned.udid}" OR ((process == "CoreSimulatorService" OR subsystem BEGINSWITH "com.apple.CoreSimulator") AND (eventMessage CONTAINS[c] "failed" OR eventMessage CONTAINS[c] "error" OR eventMessage CONTAINS[c] "migration"))`
     commands.push(['/usr/bin/log', ['show', '--style', 'compact', '--last', '10m', '--predicate', predicate]])
+    commands.push(['xcrun', ['simctl', 'spawn', owned.udid, 'log', 'show', '--style', 'compact',
+      '--last', '10m', '--predicate', 'process == "installd" OR process == "installcoordinationd"']])
+    commands.push(['xcrun', ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'app']])
   }
   for (const [command, args] of commands) {
     try { report.readings.push({ command, args, output: run(command, args, 10_000).slice(0, 128_000) }) }
@@ -249,6 +252,73 @@ export function captureHostDiagnostics({ run, write, owned, stage, includeSimula
   }
   write(`${stage}-host-diagnostics.json`, report)
   return { path: `${stage}-host-diagnostics.json`, simulatorLogRequested: includeSimulatorLog }
+}
+
+export function appPayloadHashes(directory) {
+  assert.equal(realpathSync(directory), directory, 'App must be a canonical directory')
+  const files = {}
+  const buffer = Buffer.allocUnsafe(1024 * 1024)
+  let totalBytes = 0, entries = 0
+  const visit = relative => {
+    const file = path.join(directory, relative)
+    const info = lstatSync(file)
+    assert.ok(!info.isSymbolicLink(), 'Packaged app links are forbidden')
+    assert.ok(++entries <= 65536, 'App inventory exceeds package entry bound')
+    if (info.isDirectory()) {
+      for (const name of readdirSync(file).sort()) visit(path.join(relative, name))
+    } else {
+      assert.ok(info.isFile())
+      totalBytes += info.size
+      assert.ok(totalBytes <= 2 * 1024 ** 3)
+      const digest = createHash('sha256')
+      const descriptor = openSync(file, 'r')
+      let bytes = 0
+      try {
+        for (let count; (count = readSync(descriptor, buffer, 0, buffer.length, null)) > 0;) {
+          bytes += count
+          assert.ok(bytes <= info.size, 'Packaged file changed during inventory')
+          digest.update(buffer.subarray(0, count))
+        }
+      } finally { closeSync(descriptor) }
+      assert.equal(bytes, info.size, 'Packaged file changed during inventory')
+      files[relative] = digest.digest('hex')
+    }
+  }
+  visit('')
+  for (const required of ['AgentsDock', 'main.jsbundle', 'Info.plist']) assert.match(files[required] ?? '', SHA256)
+  return files
+}
+
+export function installVerifiedApp({ run, owned, context, app, verifyArtifact, verifyInstalledPayload, write }) {
+  validateOwnership(owned, context)
+  const report = { status: 'starting', udid: owned.udid, installAttempts: 1, timeoutMs: 300_000 }
+  try {
+    run('xcrun', ['simctl', 'install', owned.udid, app], report.timeoutMs)
+    report.status = 'installed'
+  } catch (error) {
+    report.status = 'failed'
+    if (error?.cause?.code !== 'ETIMEDOUT') {
+      write('installation-status.json', report)
+      throw error
+    }
+    report.cliTimedOut = true
+    try {
+      const devices = JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices
+      assertSeedDevice({ owned, context, devices })
+      verifyArtifact()
+      const installed = run('xcrun', ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'app'], 30_000).trim()
+      assert.ok(installed.includes(`/Devices/${owned.udid}/data/Containers/Bundle/Application/`))
+      verifyInstalledPayload(installed)
+      report.status = 'reconciled_completed'
+      report.registeredPayloadMatches = true
+    } catch (failure) {
+      report.reconciliationFailure = String(failure.message).slice(0, 2000)
+      write('installation-status.json', report)
+      throw new Error('Installation timed out and the exact registered payload could not be verified', { cause: failure })
+    }
+  }
+  write('installation-status.json', report)
+  return report
 }
 
 export function validateInstalledMetadata(info, manifest, architecture, executableBuild) {
@@ -354,7 +424,7 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
-  captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
+  captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, verifyInstalledPayload, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
   const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
   const report = { schemaVersion: 1, status: 'failed', ...context, pose,
@@ -402,7 +472,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       infoPlistSHA256: installVerification.infoPlistSHA256,
       sdk: installVerification.manifest.sdk, source: installVerification.source,
     }
-    simctl(['install', udid, app], 120_000)
+    report.installation = installVerifiedApp({ run, owned, context, app, verifyArtifact, verifyInstalledPayload, write })
     report.initialAppPID = launchedPID(simctl(['launch', '--terminate-running-process', udid, BUNDLE_ID]))
     await wait(5_000)
     assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
@@ -466,7 +536,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.error = report.privatePhaseStarted ? 'Private server-setup phase failed; review the sanitized phase receipt.'
       : String(error?.message ?? error).slice(0, 4000)
     if (owned && !report.initialAppPID && hostDiagnostics) {
-      report.failureDiagnostics = hostDiagnostics('before-install-failure', owned, !report.installBoundaryVerification)
+      report.failureDiagnostics = hostDiagnostics('before-install-failure', owned, true)
     }
     if (owned && !report.privatePhaseStarted) await capture('failure')
   } finally {
@@ -562,7 +632,7 @@ async function main() {
     const xctestruns = readdirSync(products).filter(name => name.endsWith('.xctestrun'))
     assert.equal(xctestruns.length, 1, 'Exactly one separately built runner xctestrun is required')
     const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex')
-    const verifyArtifact = createArtifactBoundaryVerifier({
+    const verifyMetadataBoundary = createArtifactBoundaryVerifier({
       context, app,
       readReceipt: () => JSON.parse(readFileSync(path.join(temp, 'agentsdock-ios-qa-verified/verification-receipt.json'), 'utf8')),
       readHashes: () => ({
@@ -578,8 +648,16 @@ async function main() {
         validateInstalledMetadata(info, verification.manifest, architecture, executableBuild)
       },
     })
+    let expectedPayload
+    const verifyArtifact = () => {
+      const verification = verifyMetadataBoundary()
+      if (!expectedPayload) expectedPayload = appPayloadHashes(app)
+      return verification
+    }
     const report = await runArtifactNativeQA({ run, write, app, directory, products, context, configureScript,
       xctestrun: path.join(products, xctestruns[0]), verifyArtifact,
+      verifyInstalledPayload: installed => assert.deepEqual(appPayloadHashes(installed), expectedPayload,
+        'Registered app differs from the complete verified package'),
       hostDiagnostics: (stage, owned, includeSimulatorLog) => captureHostDiagnostics({ run, write, owned, stage, includeSimulatorLog }),
       runServerSetup: async owned => {
         write('real-server-phase.json', { ...owned, started: true })
