@@ -10,6 +10,19 @@ const bodies = [...job.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)]
   .map(match => match[1].split('\n').map(line => line.slice(10)).join('\n'))
 const guard = bodies[0]
 
+test('runner environment context is evaluated only in supported step-level env blocks', () => {
+  assert.doesNotMatch(job.split('\n    steps:\n')[0], /\$\{\{\s*runner\./)
+  const steps = job.split('\n      - ')
+  for (const name of ['Require explicit artifact mode on a canonical hosted runner',
+    'Download and verify only the pinned unsigned candidate',
+    'Exercise the same candidate on one fresh default-pose Duo',
+    "Always remove only the artifact test's owned Duo"]) {
+    const step = steps.find(value => value.includes(`name: ${name}\n`))
+    assert.ok(step, name)
+    assert.match(step, /\n        env:\n(?:          [^\n]+\n)*          RUNNER_ENVIRONMENT: \$\{\{ runner\.environment \}\}\n/, name)
+  }
+})
+
 test('artifact mode is optional, exclusive, hosted and bound to two explicit source pins', () => {
   for (const key of ['artifact_run_id', 'artifact_source_sha']) assert.match(workflow, new RegExp(`${key}:\\n[^]*?required: false\\n        type: string\\n        default: ''`))
   assert.match(job, /inputs\.artifact_run_id != '' \|\| inputs\.artifact_source_sha != ''/)

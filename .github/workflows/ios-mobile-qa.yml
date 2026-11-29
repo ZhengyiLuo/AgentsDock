@@ -291,13 +291,14 @@ jobs:
       SOURCE_SHA: ${{ inputs.source_sha }}
       ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
       ARTIFACT_SOURCE_SHA: ${{ inputs.artifact_source_sha }}
-      RUNNER_ENVIRONMENT: ${{ runner.environment }}
       CI: '1'
     defaults:
       run:
         shell: bash
     steps:
       - name: Require explicit artifact mode on a canonical hosted runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
@@ -354,6 +355,7 @@ jobs:
         name: Download and verify only the pinned unsigned candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node mobile-react/scripts/ios-qa-artifact.mjs
 
       - name: Build only the separate installed-app UI test runner
@@ -391,10 +393,14 @@ jobs:
       - id: native
         name: Exercise the same candidate on one fresh default-pose Duo
         timeout-minutes: 30
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node mobile-react/scripts/ios-artifact-native-qa.mjs
 
       - name: Always remove only the artifact test's owned Duo
         if: ${{ always() && steps.native.outcome != '' && steps.native.outcome != 'skipped' }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: node mobile-react/scripts/ios-artifact-native-qa.mjs --cleanup
 
       - name: Retain native test evidence with fold acceptance pending
