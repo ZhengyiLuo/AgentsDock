@@ -327,7 +327,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           node --test scripts/tests/ios_mobile_qa_workflow.test.mjs scripts/tests/ios_artifact_qa_workflow.test.mjs
-          node --test mobile-react/tests/ios-qa-artifact.test.mjs mobile-react/tests/ios-artifact-native-qa.test.mjs
+          node --test mobile-react/tests/ios-qa-artifact.test.mjs mobile-react/tests/ios-artifact-native-qa.test.mjs mobile-react/tests/ios-offline-chat-fixture.test.mjs mobile-react/tests/ios-installed-app-harness.test.mjs
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { execFileSync } from 'node:child_process';

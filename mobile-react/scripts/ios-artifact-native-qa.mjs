@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsS
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, DUO_MINIMUM_FREE_BYTES, launchedPID, processIsAlive, selectDuoRuntime } from './ios-duo-smoke.mjs'
+import { cleanupOfflineResponder, seedOfflineCache, startOfflineResponder } from './ios-offline-chat-fixture.mjs'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const SHA = /^[0-9a-f]{40}$/
@@ -225,8 +226,22 @@ export function cleanupOwnedDevice({ run, owned, context }) {
   return { status: 'deleted', udid: owned.udid, shutdown }
 }
 
+export function assertSeedBoundary({ owned, context, devices, launchctl }) {
+  validateOwnership(owned, context)
+  const matches = Object.entries(devices).flatMap(([runtime, values]) => values
+    .filter(device => device.udid === owned.udid).map(device => ({ ...device, runtime })))
+  assert.equal(matches.length, 1)
+  const actual = matches[0]
+  assert.equal(actual.name, owned.name)
+  assert.equal(actual.runtime, owned.runtime)
+  assert.equal(actual.deviceTypeIdentifier, owned.deviceType)
+  assert.equal(actual.state, 'Booted')
+  assert.ok(!launchctl.split('\n').some(line => /^\s*[1-9][0-9]*\s/.test(line) && line.includes(`UIKitApplication:${BUNDLE_ID}[`)),
+    'Stop the exact owned app before writing its cache')
+}
+
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
-  captureAX, app, directory, products, xctestrun, configureScript, context }) {
+  captureAX, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const report = { schemaVersion: 1, status: 'failed', ...context, pose: 'default-unverified',
     nativeAcceptance: 'pending', foldAcceptance: 'pending', visualReview: 'pending',
     providerTurns: 0, savedCredentials: false, productRebuilt: false, screenshots: [], stages: [] }
@@ -273,12 +288,12 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
     await capture('before-tests')
     const configured = path.join(products, 'duo-default-unverified.xctestrun')
-    run('python3', [configureScript, xctestrun, configured, '--pose', 'default-unverified', '--source', context.source], 30_000)
+    run('python3', [configureScript, xctestrun, configured, '--pose', 'default-unverified', '--source', context.source, '--phase', 'form'], 30_000)
     report.xctestrun = configured
     report.resultBundle = path.join(directory, 'default-unverified.xcresult')
     run('xcodebuild', ['test-without-building', '-xctestrun', configured,
       '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
-      '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests',
+      '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal',
       '-resultBundlePath', report.resultBundle], 600_000)
     const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.resultBundle], 30_000))
     write('test-summary.json', summary)
@@ -286,14 +301,38 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     assert.equal(summary.passedTests, 1)
     assert.equal(summary.failedTests, 0)
     assert.equal(summary.skippedTests, 0, 'A skipped disposable-device guard is not acceptance')
+    report.formTestResult = 'passed'
+    await capture('after-form')
+    report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
+    write('offline-chat-fixture.json', report.offlineFixture)
+    const chatConfiguration = path.join(products, 'duo-default-unverified-offline-chat.xctestrun')
+    run('python3', [configureScript, xctestrun, chatConfiguration, '--pose', 'default-unverified',
+      '--source', context.source, '--phase', 'offline-chat'], 30_000)
+    report.chatResultBundle = path.join(directory, 'offline-chat-default-unverified.xcresult')
+    run('xcodebuild', ['test-without-building', '-xctestrun', chatConfiguration,
+      '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
+      '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing',
+      '-resultBundlePath', report.chatResultBundle], 600_000)
+    const chatSummary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.chatResultBundle], 30_000))
+    write('offline-chat-test-summary.json', chatSummary)
+    assert.equal(chatSummary.totalTestCount, 1)
+    assert.equal(chatSummary.passedTests, 1)
+    assert.equal(chatSummary.failedTests, 0)
+    assert.equal(chatSummary.skippedTests, 0, 'A skipped offline-chat test is not acceptance')
+    report.offlineChatTestResult = 'passed'
     report.uiTestResult = 'passed'
-    await capture('after-tests')
+    await capture('after-offline-chat')
     report.status = 'passed_pending_visual_and_fold_review'
   } catch (error) {
     report.error = String(error?.message ?? error).slice(0, 4000)
     if (owned) await capture('failure')
   } finally {
     if (owned) {
+      try { report.offlineServerCleanup = cleanupOfflineFixture(owned) }
+      catch (error) {
+        report.offlineServerCleanup = { status: 'failed', error: String(error.message).slice(0, 2000) }
+        report.status = 'failed'
+      }
       try { report.cleanup = cleanupOwnedDevice({ run, owned, context }) }
       catch (error) {
         report.cleanup = { status: 'failed', error: String(error.message).slice(0, 2000) }
@@ -343,7 +382,12 @@ async function main() {
     let owned
     try { owned = JSON.parse(readFileSync(path.join(directory, 'owned-device.json'), 'utf8')) }
     catch (error) { if (error.code === 'ENOENT') return; throw error }
+    validateOwnership(owned, context)
+    let responderError
+    try { write('offline-server-cleanup.json', cleanupOfflineResponder({ directory, owned, run })) }
+    catch (error) { responderError = error; write('offline-server-cleanup.json', { status: 'failed', error: String(error.message) }) }
     write('cleanup-receipt.json', cleanupOwnedDevice({ run, owned, context }))
+    if (responderError) throw responderError
     return
   }
   mkdirSync(directory) // Refuse to replace evidence or start a second owned device.
@@ -371,6 +415,24 @@ async function main() {
     const report = await runArtifactNativeQA({ run, write, app, directory, products, context, configureScript,
       xctestrun: path.join(products, xctestruns[0]), verifyArtifact,
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      seedOfflineFixture: async (owned, verification) => {
+        validateOwnership(owned, context)
+        assert.equal(verification.source, owned.source)
+        assert.ok(verification.offlineContract, 'Source-pinned offline cache contract is required')
+        run('xcrun', ['simctl', 'terminate', owned.udid, BUNDLE_ID], 30_000)
+        assertSeedBoundary({ owned, context,
+          devices: JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices,
+          launchctl: run('xcrun', ['simctl', 'spawn', owned.udid, 'launchctl', 'list'], 30_000) })
+        const installed = realpathSync(run('xcrun', ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'app'], 30_000).trim())
+        assert.ok(installed.includes(`/Devices/${owned.udid}/data/Containers/Bundle/Application/`))
+        assert.equal(hash(path.join(installed, 'AgentsDock')), verification.manifest.executableSHA256)
+        assert.equal(hash(path.join(installed, 'main.jsbundle')), verification.manifest.javascriptSHA256)
+        const container = run('xcrun', ['simctl', 'get_app_container', owned.udid, BUNDLE_ID, 'data'], 30_000).trim()
+        const server = await startOfflineResponder({ owned, directory, write,
+          wait: ms => new Promise(resolve => setTimeout(resolve, ms)) })
+        return seedOfflineCache({ container, owned, contract: verification.offlineContract, endpoint: server.endpoint })
+      },
+      cleanupOfflineFixture: owned => cleanupOfflineResponder({ directory, owned, run }),
       checkHeadroom: () => {
         const disk = statfsSync(temp)
         const availableBytes = disk.bavail * disk.bsize

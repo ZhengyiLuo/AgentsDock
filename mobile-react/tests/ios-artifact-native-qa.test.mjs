@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, ownedDeviceHubEvidence, runArtifactNativeQA, simulatorDisplays, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { assertSeedBoundary, captureDeviceHubReadiness, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, hostedContext, ownedDeviceHubEvidence, runArtifactNativeQA, simulatorDisplays, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -262,10 +262,20 @@ test('successful bootstatus stderr participates in migration rejection without c
   assert.ok(module.indexOf('`${sequence}-started.json`') < module.indexOf('const result = spawnSync'), 'Record the exact operation before a command can hang')
 })
 
-for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'shutdown', 'delete']) {
+test('offline seeding requires current exact ownership, a booted device, and a stopped app', () => {
+  const devices = { [runtime.identifier]: [actual] }
+  assertSeedBoundary({ owned, context, devices, launchctl: `- 0 UIKitApplication:${BUNDLE_ID}[0x123]\n` })
+  for (const patch of [{ udid: 'FFFFFFFF-1234-1234-1234-123456789ABC' }, { name: 'other' }, { state: 'Shutdown' }, { deviceTypeIdentifier: 'other' }]) {
+    assert.throws(() => assertSeedBoundary({ owned, context, devices: { [runtime.identifier]: [{ ...actual, ...patch }] }, launchctl: '' }))
+  }
+  assert.throws(() => assertSeedBoundary({ owned: { ...owned, source: 'e'.repeat(40) }, context, devices, launchctl: '' }))
+  assert.throws(() => assertSeedBoundary({ owned, context, devices, launchctl: `12345 0 UIKitApplication:${BUNDLE_ID}[0x123]\n` }))
+})
+
+for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete']) {
   test(`artifact native QA preserves ownership and cleanup across ${failure ?? 'success'}`, async () => {
     const calls = [], evidence = {}, stages = []
-    let verifies = 0
+    let verifies = 0, nativeRuns = 0, seeds = 0
     let headroomChecks = 0
     const report = await runArtifactNativeQA({
       app, directory: '/runner/evidence', products: '/runner/products', xctestrun: '/runner/products/original.xctestrun',
@@ -282,6 +292,18 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
         if (failure === 'headroom' || (failure === 'headroom-after-create' && headroomChecks === 2)) throw new Error('low disk')
       },
       captureAX: async stage => ({ status: 'permission_denied', stage }),
+      seedOfflineFixture: async (_owned, verified) => {
+        assert.equal(verified.source, context.source)
+        assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
+        assert.ok(evidence['test-summary.json'])
+        seeds += 1
+        if (failure === 'seed') throw new Error('Existing user cache refused')
+        return { label: 'synthetic-offline-layout-only', credentialsWritten: false }
+      },
+      cleanupOfflineFixture: () => {
+        if (failure === 'offline-cleanup') throw new Error('Responder cleanup failed')
+        return { status: seeds ? 'stopped' : 'not_started' }
+      },
       run(command, args) {
         calls.push([command, ...args]); stages.push(args[0] === 'simctl' ? args[1] : command)
         if (command === 'python3') {
@@ -290,13 +312,18 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
         if (command === 'xcodebuild') {
           assert.equal(args[0], 'test-without-building')
           assert.ok(args.includes(`platform=iOS Simulator,id=${udid}`))
-          assert.ok(args.includes('-only-testing:DuoInstalledAppTests'))
-          if (failure === 'xctest') throw new Error('native assertion failed')
+          nativeRuns += 1
+          assert.ok(args.includes(nativeRuns === 1
+            ? '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testUnsavedServerFormKeyboardRotationsAndDismissal'
+            : '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing'))
+          if (failure === 'xctest' || (failure === 'chat-xctest' && nativeRuns === 2)) throw new Error('native assertion failed')
           return ''
         }
         assert.equal(command, 'xcrun')
-        if (args[0] === 'xcresulttool') return JSON.stringify({ totalTestCount: 1, passedTests: failure === 'skipped-test' ? 0 : 1,
-          failedTests: 0, skippedTests: failure === 'skipped-test' ? 1 : 0 })
+        if (args[0] === 'xcresulttool') {
+          const skipped = failure === 'skipped-test' || (failure === 'chat-skipped' && nativeRuns === 2)
+          return JSON.stringify({ totalTestCount: 1, passedTests: skipped ? 0 : 1, failedTests: 0, skippedTests: skipped ? 1 : 0 })
+        }
         const operation = args[1]
         if (operation === failure) throw new Error(`${failure} failed`)
         if (operation === 'list') {
@@ -328,10 +355,16 @@ for (const failure of [null, 'verification', 'headroom', 'create', 'headroom-aft
     if (failure === 'headroom-after-create') assert.ok(!calls.some(call => call[2] === 'boot'))
     if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
     if (!failure) {
-      assert.equal(verifies, 2)
-      assert.deepEqual(report.screenshots, ['before-tests-display-1.png', 'before-tests-display-3.png', 'after-tests-display-1.png', 'after-tests-display-3.png'])
+      assert.equal(verifies, 3)
+      assert.equal(seeds, 1)
+      assert.equal(nativeRuns, 2)
+      assert.deepEqual(report.screenshots, ['before-tests-display-1.png', 'before-tests-display-3.png',
+        'after-form-display-1.png', 'after-form-display-3.png', 'after-offline-chat-display-1.png', 'after-offline-chat-display-3.png'])
       assert.equal(report.uiTestResult, 'passed')
+      assert.equal(report.formTestResult, 'passed')
+      assert.equal(report.offlineChatTestResult, 'passed')
     }
+    if (['xctest', 'skipped-test'].includes(failure)) assert.equal(seeds, 0)
     assert.ok(!calls.flat().some(value => ['all', 'booted', 'erase', 'build', 'build-for-testing', '-downloadPlatform'].includes(value)))
   })
 }
@@ -344,5 +377,5 @@ test('public harness contains no private local paths or private hinge APIs and p
   assert.match(source, /contains\(frame\)/)
   assert.match(source, /"appRotationDirectionVerified": false/)
   assert.match(source, /Close-discard precondition/)
-  assert.doesNotMatch(source, /item\("server-profile-test"\)\.tap|item\("chat-send"\)/)
+  assert.doesNotMatch(source, /item\("server-profile-test"\)\.tap|item\("chat-send"\)\.tap|tap\(item\("chat-send"\)\)/)
 })

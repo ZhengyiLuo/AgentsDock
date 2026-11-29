@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { OFFLINE_CONTRACT_PATHS, offlineCacheContract } from './ios-offline-chat-fixture.mjs'
 
 export const REPOSITORY = 'ZhengyiLuo/AgentsDock'
 export const WORKFLOW = '.github/workflows/ios-mobile-qa.yml'
@@ -120,6 +121,15 @@ function api(resource) {
   return JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com', `repos/${REPOSITORY}/${resource}`], { encoding: 'utf8', timeout: 60_000, maxBuffer: 4 * 1024 ** 2 }))
 }
 
+export function sourceBlob(contents, expectedPath) {
+  assert.equal(contents.type, 'file')
+  assert.equal(contents.encoding, 'base64')
+  assert.equal(contents.path, expectedPath)
+  const bytes = Buffer.from(contents.content, 'base64')
+  assert.equal(createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'), contents.sha)
+  return bytes
+}
+
 export function validateDownload(artifact, bytes, digest) {
   assert.equal(bytes, artifact.size_in_bytes)
   assert.equal(`sha256:${digest}`, artifact.digest, 'GitHub artifact digest mismatch')
@@ -164,13 +174,15 @@ async function main() {
   const jobs = api(`actions/runs/${request.runId}/attempts/${run.run_attempt}/jobs?per_page=100`)
   const artifacts = api(`actions/runs/${request.runId}/artifacts?per_page=100`)
   const artifact = validateProvenance({ run, workflow, jobs, artifacts }, request)
-  const contents = api(`contents/mobile-react/app.json?ref=${source}`)
-  assert.equal(contents.type, 'file')
-  assert.equal(contents.encoding, 'base64')
-  assert.equal(contents.path, 'mobile-react/app.json')
-  const configBytes = Buffer.from(contents.content, 'base64')
-  assert.equal(createHash('sha1').update(`blob ${configBytes.length}\0`).update(configBytes).digest('hex'), contents.sha)
+  const configBytes = sourceBlob(api(`contents/mobile-react/app.json?ref=${source}`), 'mobile-react/app.json')
   const config = JSON.parse(configBytes)
+  const sources = {}, expectedSources = {}
+  for (const name of OFFLINE_CONTRACT_PATHS) {
+    sources[name] = sourceBlob(api(`contents/${name}?ref=${source}`), name)
+    expectedSources[name] = readFileSync(path.resolve(scriptDirectory, '../..', name))
+  }
+  const sourcePackage = JSON.parse(sourceBlob(api(`contents/mobile-react/package.json?ref=${source}`), 'mobile-react/package.json'))
+  const offlineContract = offlineCacheContract(source, sources, sourcePackage, expectedSources)
   const output = path.join(realpathSync(process.env.RUNNER_TEMP), 'agentsdock-ios-qa-verified')
   assert.equal(existsSync(output), false, 'Never overwrite an earlier verification output')
   mkdirSync(output)
@@ -194,7 +206,7 @@ async function main() {
     verificationRunID: process.env.GITHUB_RUN_ID, verificationRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
     runId: request.runId, attempt: run.run_attempt, source, workflowStatus: run.status, workflowConclusion: run.conclusion,
     artifactId: artifact.id, artifactName: artifact.name, artifactSHA256: download.sha256, artifactSize: download.bytes,
-    archiveCheck, manifest, app, executableBuild, nativeABI, simulatorInstalled: false, nativeAcceptance: 'pending' }
+    archiveCheck, manifest, app, executableBuild, nativeABI, offlineContract, simulatorInstalled: false, nativeAcceptance: 'pending' }
   writeFileSync(path.join(output, 'verification-receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx' })
   console.log(JSON.stringify({ source, artifactId: artifact.id, verified: true, simulatorInstalled: false, nativeAcceptance: 'pending' }))
 }

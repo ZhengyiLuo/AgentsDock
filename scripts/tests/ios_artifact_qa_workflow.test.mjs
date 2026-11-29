@@ -36,6 +36,7 @@ test('reuse validates provenance before building only an isolated UI test runner
   const tokenStep = job.split('        name: Download and verify only the pinned unsigned candidate\n')[1].split('\n      - ')[0]
   assert.match(tokenStep, /run: node mobile-react\/scripts\/ios-qa-artifact\.mjs/)
   assert.ok(job.indexOf('name: Validate artifact mode') < job.indexOf('GH_TOKEN:'))
+  assert.match(job, /node --test [^\n]*tests\/ios-offline-chat-fixture\.test\.mjs [^\n]*tests\/ios-installed-app-harness\.test\.mjs/)
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('GH_TOKEN:'))
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('scripts/ios-artifact-native-qa.mjs'))
   assert.match(job, /sudo -n \/usr\/bin\/env "DEVELOPER_DIR=\$DEVELOPER_DIR" \/usr\/bin\/xcodebuild -runFirstLaunch/)

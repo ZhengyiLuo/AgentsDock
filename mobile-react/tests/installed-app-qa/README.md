@@ -11,6 +11,22 @@ requests the four orientations, and checks Back/Close discard behavior. It never
 tests a server connection, saves credentials, or sends a message. A hittable letter
 key inside the keyboard must exist before keyboard clearance can pass.
 
+After that fresh-form test passes, the host stops the exact owned app and seeds
+two small, authored **OFFLINE QA** chat snapshots into its cache. The seed checks
+the artifact source's cache code, schema versions and AsyncStorage version, the
+current run/device identity, installed app hashes and stopped process. It refuses
+existing chats, credentials, populated profiles or drafts. No production container
+is copied, and the product binary and JavaScript remain unchanged.
+
+The separate offline-chat test selects Codex and Claude rows, types unsent drafts,
+and checks draft isolation, sidebar hide/show, rotation and full software-keyboard
+clearance. The configured endpoint is an owned loopback-only HTTP503 responder;
+it never authenticates, serves provider data or accepts a message. Its process has
+a bounded lifetime and exact-identity cleanup, including the workflow's final
+cleanup step. The fixture receipt and method/path/status-only HTTP audit identify
+this as offline layout coverage. Real server authentication, network sync and
+provider behavior require separate acceptance.
+
 The device orientation getter and viewport aspect do not prove the app accepted a
 180-degree rotation. Direction remains unverified until separate screenshots or
 system evidence confirm it. The harness does not move the hinge; the first hosted
@@ -68,7 +84,9 @@ xcodebuild build-for-testing \
 ```
 
 `configure_run.py` writes a pose-labeled copy of the generated `.xctestrun` beside
-the original so `__TESTROOT__` continues to resolve. The hosted orchestrator invokes
+the original so `__TESTROOT__` continues to resolve. Its `--phase form|offline-chat`
+selects exactly one native method per run, with separate result bundles and a
+required executed-test count of one in each phase. The hosted orchestrator invokes
 `test-without-building` with one exact newly owned UUID and disabled parallelism,
 retains evidence, and removes only its recorded simulator. The separate
 `--cleanup` entry point checks the current run/attempt and actual device identity
