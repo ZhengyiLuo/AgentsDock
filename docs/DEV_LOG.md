@@ -1,8 +1,14 @@
+# Public development log
+
+## 2026-11-29 — Remove a server while its switch reply is outstanding
+
+The native pending-switch journey found an additional renderer failure: main had already changed profile authority, so removal retried a draft save against the retired workspace and failed before invoking local removal. Removal now reuses the original switch draft-save promise. It still waits for an unfinished save, supersedes the switch, and ignores the late reply; a real save failure is not swallowed. Finished superseded transitions release their workspace bookkeeping.
+
+Validation: 6,093 Electron tests passed (6 skipped), TypeScript passed, and the compiled native UI removed AIR while the real switch IPC reply was deliberately delayed. Persisted removal survived release of that reply. The fixture used synthetic update status and isolated local profiles, not a production server. Signed-package replay is pending.
+
 ## 2026-11-29 — Beta.10 candidate integration corrections
 
 Full source CI rejected the first private candidate for Chinese terminology and an outdated notice-stack assertion. Replaced the three new uses of 聊天 with the established 对话 terminology and updated the assertion to include the new dismissible notice while preserving emergency/storage ordering. Both suites passed (10 tests). Cancelled the first desktop/native preparation; no public beta.10 assets or npm versions were published. New signed artifacts will be prepared from the corrected committed source.
-
-# Public development log
 
 ## 2026-11-29 — Remove unreachable connections during update waits
 

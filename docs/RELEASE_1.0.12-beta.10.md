@@ -8,6 +8,7 @@ Matched desktop and server beta with update recovery improvements.
 - Each server shows why it is waiting: running chats, queued turns, background
   tasks, ongoing server changes, or an unreachable connection.
 - Remove an unreachable saved server while a connection switch is pending.
+  The original draft save is preserved without retrying a stale workspace save.
   A late response cannot restore the removed connection. Removal failures appear
   beside the server in Settings.
 - Removed connections no longer remain in the updater's readiness count.
