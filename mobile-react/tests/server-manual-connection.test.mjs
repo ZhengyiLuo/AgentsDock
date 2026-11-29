@@ -142,6 +142,105 @@ test('Android uses a modal without native formSheet touch offsets and resets on 
   }
 })
 
+test('Test reveals only its own settled result once, preserves saved credentials, and cancels stale layout callbacks', async () => {
+  let tree, rejectTest = false, deferredResolve = null, deferTest = false, nextFrame = 0
+  const frames = new Map(), scrolls = [], requests = []
+  const previousRAF = globalThis.requestAnimationFrame
+  const previousCancelRAF = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = callback => { const id = ++nextFrame; frames.set(id, callback); return id }
+  globalThis.cancelAnimationFrame = id => frames.delete(id)
+  const flushFrame = () => { const batch = [...frames.values()]; frames.clear(); for (const callback of batch) callback() }
+  const pressTest = () => input(tree, 'server-profile-test').props.onPress()
+  const resultLayout = () => input(tree, 'server-profile-test-result').props.onLayout
+  try {
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+      profiles: [profile], activeProfileId: profile.id, initialMode: 'edit-active', ...noActions,
+      onTestConnection: async request => {
+        requests.push(request)
+        if (rejectTest) throw new Error('Connection refused')
+        if (deferTest) return await new Promise(resolve => { deferredResolve = resolve })
+        return { ok: true, server_identity: profile.serverIdentity }
+      },
+    }), { createNodeMock: node => node.type === 'Scroll' ? { scrollToEnd: options => scrolls.push(options) } : null }) })
+    assert.equal(input(tree, 'server-profile-token').props.value, '')
+    await act(async () => pressTest())
+    assert.equal(requests[0].profileId, profile.id)
+    assert.equal(Object.hasOwn(requests[0], 'accessToken'), false, 'blank saved token must use the existing profile credential')
+    assert.equal(frames.size, 0, 'no scroll before the native result layout')
+    const firstLayout = resultLayout()
+    firstLayout(); firstLayout()
+    assert.equal(frames.size, 1, 'duplicate native layout events coalesce')
+    flushFrame()
+    firstLayout()
+    assert.equal(frames.size, 0, 'consumed result lease cannot replay')
+    assert.deepEqual(scrolls, [{ animated: false }])
+
+    rejectTest = true
+    await act(async () => pressTest())
+    const failedLayout = input(tree, 'server-profile-feedback').props.onLayout
+    failedLayout()
+    assert.equal(frames.size, 1, 'a settled failed Test also exposes its retry result')
+    await act(async () => input(tree, 'server-profile-url').props.onChangeText('http://changed.invalid:7850'))
+    assert.equal(frames.size, 0, 'editing the connection cancels the pending reveal')
+    failedLayout()
+    assert.equal(frames.size, 0)
+
+    rejectTest = false
+    deferTest = true
+    await act(async () => pressTest())
+    input(tree, 'server-profile-scroll').props.onScrollBeginDrag()
+    await act(async () => deferredResolve({ ok: true, server_identity: profile.serverIdentity }))
+    const draggedPendingLayout = resultLayout()
+    draggedPendingLayout()
+    assert.equal(frames.size, 0, 'dragging while Test is pending opts out of its later result reveal')
+    assert.equal(scrolls.length, 1)
+
+    deferTest = false
+    await act(async () => pressTest())
+    const draggedFrameLayout = resultLayout()
+    draggedFrameLayout()
+    assert.equal(frames.size, 1, 'a new explicit Test restores its own reveal allowance')
+    input(tree, 'server-profile-scroll').props.onScrollBeginDrag()
+    assert.equal(frames.size, 0, 'dragging after layout cancels the scheduled reveal')
+    draggedFrameLayout()
+    flushFrame()
+    assert.equal(frames.size, 0, 'a duplicate result layout cannot override a user drag')
+    assert.equal(scrolls.length, 1)
+
+    await act(async () => pressTest())
+    const oldLayout = resultLayout()
+    deferTest = true
+    await act(async () => pressTest())
+    oldLayout()
+    assert.equal(frames.size, 0, 'an older result cannot reveal a newer pending request')
+    await act(async () => deferredResolve({ ok: true, server_identity: profile.serverIdentity }))
+    const latestLayout = resultLayout()
+    latestLayout()
+    assert.equal(frames.size, 1)
+    await act(async () => input(tree, 'server-editor-back').props.onPress())
+    assert.equal(frames.size, 0, 'leaving the editor cancels the pending result frame')
+    latestLayout()
+    assert.equal(frames.size, 0)
+
+    await act(async () => button(tree, 'Add server').props.onPress())
+    await act(async () => input(tree, 'server-profile-url').props.onChangeText('http://new.invalid:7850'))
+    deferTest = false
+    await act(async () => pressTest())
+    const dismissingLayout = resultLayout()
+    dismissingLayout()
+    await act(async () => tree.unmount())
+    tree = null
+    assert.equal(frames.size, 0, 'sheet unmount cancels the RAF')
+    dismissingLayout()
+    assert.equal(frames.size, 0, 'late native layout cannot act after dismissal')
+    assert.equal(scrolls.length, 1)
+  } finally {
+    if (tree) await act(async () => tree.unmount())
+    globalThis.requestAnimationFrame = previousRAF
+    globalThis.cancelAnimationFrame = previousCancelRAF
+  }
+})
+
 test('connection errors stay inside the editor near its test action and can be retried', async () => {
   let tree, attempts = 0
   await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
