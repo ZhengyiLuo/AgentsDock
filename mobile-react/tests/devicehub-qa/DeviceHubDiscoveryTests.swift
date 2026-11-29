@@ -2,15 +2,14 @@ import AppKit
 import Foundation
 import XCTest
 
-/// Discovery only, on the ephemeral hosted Mac. Selects only its uniquely
-/// verified owned row; never changes postures or dismisses permissions.
+/// Acts only on the owned disposable simulator in the selected Xcode on a hosted Mac.
 final class DeviceHubDiscoveryTests: XCTestCase {
     private let bundleID = "com.apple.dt.Devices"
     private var facts: [String: Any] = [:]
 
     func testDiscoverOwnedDevice() throws {
         continueAfterFailure = false
-        executionTimeAllowance = 90
+        executionTimeAllowance = 150
         let environment = ProcessInfo.processInfo.environment
         guard environment["DEVICEHUB_QA_HOSTED"] == "1",
               let name = environment["DEVICEHUB_QA_DEVICE_NAME"], name.hasPrefix("AgentsDock-Duo-"),
@@ -25,10 +24,18 @@ final class DeviceHubDiscoveryTests: XCTestCase {
             throw failure("Selected Xcode's DeviceHub bundle identity differs")
         }
         try validateOwnedReceipt(environment, name: name, uuid: uuid)
+        let suite = environment["DEVICEHUB_QA_SUITE"] ?? ""
+        let action = environment["DEVICEHUB_QA_ACTION"] ?? "observe"
+        let controls = ["open": "Open", "partial": "Partially Open", "closed": "Closed",
+                        "rotate-left": "Rotate Left", "rotate-right": "Rotate Right"]
+        guard let verifiedPID = Int32(environment["DEVICEHUB_QA_VERIFIED_PID"] ?? ""), verifiedPID > 0,
+              action == "observe" || (suite == "duo-postures" && controls[action] != nil) else {
+            throw failure("Invalid hosted DeviceHub process or requested action")
+        }
         facts = ["schemaVersion": 1, "bundleID": bundleID, "runID": runID,
                  "runAttempt": environment["DEVICEHUB_QA_RUN_ATTEMPT"] ?? "",
                  "source": environment["DEVICEHUB_QA_ARTIFACT_SOURCE"] ?? "",
-                 "target": environment["DEVICEHUB_QA_TARGET"] ?? "", "suite": "devicehub-discovery",
+                 "target": environment["DEVICEHUB_QA_TARGET"] ?? "", "suite": suite, "requestedAction": action,
                  "infrastructureSource": source, "ownedDeviceName": name,
                  "ownedDeviceUUID": uuid.uuidString,
                  "selectionPerformed": false, "postureActionsPerformed": false,
@@ -75,24 +82,32 @@ final class DeviceHubDiscoveryTests: XCTestCase {
         facts["processesAfterWorkspaceOpen"] = runningProcesses()
         facts["status"] = "workspace-open-result"
         emitCheckpoint("devicehub-native-open-result")
-        guard openCompleted, launchError == nil, let actual,
-              isSelectedExecutable(actual, appURL: appURL) else {
-            throw failure("Workspace did not produce a live selected-Xcode DeviceHub process; inspect durable checkpoint")
-        }
+        guard openCompleted, launchError == nil else { throw failure("Opening the selected DeviceHub failed") }
+        // LaunchServices can return an unfinished proxy with PID -1 while the
+        // trampoline hands off. Resolve the live application anew on each check.
+        var current: NSRunningApplication?
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            actual.isFinishedLaunching && !actual.isTerminated
+            let candidates = NSRunningApplication.runningApplications(withBundleIdentifier: self.bundleID)
+            current = candidates.first { $0.processIdentifier == verifiedPID && self.isSelectedExecutable($0, appURL: appURL) }
+            return current?.isFinishedLaunching == true
         }, object: nil)
-        let finished = XCTWaiter.wait(for: [ready], timeout: 15) == .completed
+        let finished = XCTWaiter.wait(for: [ready], timeout: 30) == .completed
         facts["workspaceProcessReady"] = finished
-        facts["processBeforeXCTest"] = processFacts(actual)
+        facts["verifiedHostPID"] = Int(verifiedPID)
+        facts["processBeforeXCTest"] = current.map(processFacts) ?? [:]
         emitCheckpoint("devicehub-native-before-xctest")
-        guard finished, isSelectedExecutable(actual, appURL: appURL) else {
-            throw failure("Selected DeviceHub did not finish launching with its verified process identity")
+        // The host already verified the unique live PID against the selected
+        // executable via ps. A sandbox-hidden PID does not invalidate that
+        // observation. Reject any visible conflicting process before activation.
+        let visible = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard visible.allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath() == appURL &&
+                  ($0.processIdentifier <= 0 || $0.processIdentifier == verifiedPID) }) else {
+            throw failure("The projected DeviceHub identity conflicts with the selected host process")
         }
-        let hub = XCUIApplication(url: appURL)
-        // Public XCTest activation respects native automation authorization.
-        // It preserves an already-running DeviceHub; no relaunch/termination.
-        hub.activate()
+        let hub = XCUIApplication(bundleIdentifier: bundleID)
+        // NSWorkspace already requested activation. Asking XCTest to activate a
+        // foreground app again can route a second request through a stale proxy.
+        if hub.state != .runningForeground { hub.activate() }
         facts["applicationStateRaw"] = hub.state.rawValue
         facts["processesAfterActivation"] = runningProcesses()
         emitCheckpoint("devicehub-native-after-xctest")
@@ -108,43 +123,27 @@ final class DeviceHubDiscoveryTests: XCTestCase {
         initialImage.name = "devicehub-before-owned-selection"
         initialImage.lifetime = .keepAlways
         add(initialImage)
-        let deadline = Date().addingTimeInterval(15)
-        var nodes: [[String: Any]] = []
-        var matches: [[String: Any]] = []
         let rowID = "TableRow.Device." + uuid.uuidString
-        let elements = hub.descendants(matching: .any).allElementsBoundByIndex
-        for element in elements.prefix(350) {
-            if Date() >= deadline { break }
-            var node = snapshot(element)
-            let identifier = element.identifier
-            let exactUUID = identifier.caseInsensitiveCompare(rowID) == .orderedSame ||
-                identifier.caseInsensitiveCompare(uuid.uuidString) == .orderedSame ||
-                element.label.caseInsensitiveCompare(uuid.uuidString) == .orderedSame
-            let exactName = element.label == name || identifier == name || element.value as? String == name
-            if exactUUID || exactName {
-                node["matchedBy"] = exactUUID ? "uuid" : "name"
-                matches.append(node)
-            }
-            nodes.append(node)
+        func exactRows() -> [XCUIElement] {
+            hub.descendants(matching: .tableRow).matching(NSPredicate(format: "identifier ==[c] %@", rowID)).allElementsBoundByIndex
         }
-        facts["nodes"] = nodes
-        facts["truncated"] = nodes.count < elements.count
-        facts["ownedMatches"] = matches
-        facts["ownedUUIDObserved"] = matches.contains { $0["matchedBy"] as? String == "uuid" }
-        facts["status"] = matches.isEmpty ? "owned-device-not-observed" : "owned-device-observed"
-        facts["nativeAutomationAcceptance"] = "discovery-only"
-        // Root authorizes selecting this disposable device only when BOTH its
-        // UUID-bearing row identifier and owned name agree, with no ambiguity.
-        let exactRows = hub.descendants(matching: .tableRow)
-            .matching(NSPredicate(format: "identifier ==[c] %@", rowID)).allElementsBoundByIndex
-        guard exactRows.count == 1, let row = exactRows.first else {
-            throw failure("A unique UUID-bearing owned device row was not observed; no selection performed")
+        if exactRows().isEmpty {
+            let expand = exactButtons("Expand to view all controls", in: hub)
+            if expand.count == 1 && expand[0].isHittable { expand[0].click() }
         }
-        let matchingNames = row.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@ OR value == %@ OR identifier == %@", name, name, name))
-        guard row.label == name || row.value as? String == name || matchingNames.count > 0 else {
-            throw failure("The UUID-bearing row does not contain the exact owned name; no selection performed")
+        let rows = exactRows()
+        let namePredicate = NSPredicate(format: "label == %@ OR title == %@ OR value == %@ OR identifier == %@", name, name, name, name)
+        let namedRows = hub.descendants(matching: .tableRow).allElementsBoundByIndex.filter {
+            $0.label == name || $0.title == name || $0.value as? String == name || $0.descendants(matching: .any).matching(namePredicate).count > 0
         }
+        // The configurator resolves this unique exact name and UUID together
+        // against a fresh live inventory. Prefer the UUID if the row exposes it.
+        guard rows.count <= 1, namedRows.count == 1, let row = namedRows.first,
+              rows.isEmpty || row.identifier.caseInsensitiveCompare(rowID) == .orderedSame else {
+            facts["windowTree"] = String(hub.debugDescription.prefix(64000))
+            throw failure("Unique target not found in the DeviceHub sidebar")
+        }
+        facts["ownedUUIDObserved"] = !rows.isEmpty
         facts["verifiedOwnedRow"] = snapshot(row)
         if !row.isSelected {
             guard row.isHittable else { throw failure("Verified owned row is not hittable") }
@@ -156,26 +155,33 @@ final class DeviceHubDiscoveryTests: XCTestCase {
             throw failure("Owned row selection was not confirmed; no posture action performed")
         }
         facts["ownedRowSelected"] = true
-        let afterDeadline = Date().addingTimeInterval(15)
-        var after: [[String: Any]] = []
-        for element in hub.descendants(matching: .any).allElementsBoundByIndex.prefix(350) {
-            if Date() >= afterDeadline { break }
-            after.append(snapshot(element))
+        facts["postureControlObservations"] = Set(controls.values).sorted().map { label -> [String: Any] in
+            ["requestedLabel": label, "matches": exactButtons(label, in: hub).prefix(4).map(snapshot)]
         }
-        facts["nodesAfterOwnedSelection"] = after
-        facts["postureControlObservations"] = ["Closed", "Partially Open", "Open"].map { label -> [String: Any] in
-            let controls = hub.descendants(matching: .any)
-                .matching(NSPredicate(format: "label == %@ OR identifier == %@", label, label))
-                .allElementsBoundByIndex
-            return ["requestedLabel": label, "matches": controls.prefix(8).map(snapshot),
-                    "actionsPerformed": false]
+        if action != "observe", let label = controls[action] {
+            let buttons = exactButtons(label, in: hub)
+            guard row.isSelected, buttons.count == 1, let button = buttons.first,
+                  button.isEnabled, button.isHittable else {
+                facts["windowTree"] = String(hub.debugDescription.prefix(64000))
+                throw failure("Documented control is unavailable or ambiguous: " + label)
+            }
+            facts["controlBefore"] = snapshot(button)
+            button.click()
+            facts["postureActionsPerformed"] = true
+            guard row.exists, row.isSelected else { throw failure("Owned device selection changed during the action") }
+            facts["controlAfter"] = snapshot(button)
         }
-        facts["status"] = "owned-row-selected-controls-observed"
+        facts["status"] = action == "observe" ? "owned-row-selected-controls-observed" : "requested-control-clicked"
         // This screenshot belongs to DeviceHub only; no desktop or other app.
         let image = XCTAttachment(screenshot: hub.screenshot())
         image.name = "devicehub-owned-process-window"
         image.lifetime = .keepAlways
         add(image)
+    }
+
+    private func exactButtons(_ title: String, in app: XCUIApplication) -> [XCUIElement] {
+        app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR title ==[c] %@ OR identifier ==[c] %@", title, title, title))
+            .allElementsBoundByIndex
     }
 
     private func runningProcesses() -> [[String: Any]] {
@@ -218,7 +224,7 @@ final class DeviceHubDiscoveryTests: XCTestCase {
               evidence == expected, evidence.resolvingSymlinksInPath() == evidence,
               receiptURL.resolvingSymlinksInPath() == receiptURL,
               let receipt = try JSONSerialization.jsonObject(with: Data(contentsOf: receiptURL)) as? [String: Any],
-              receipt["schemaVersion"] as? Int == 1, receipt["suite"] as? String == "devicehub-discovery",
+              receipt["schemaVersion"] as? Int == 1, ["devicehub-discovery", "duo-postures"].contains(receipt["suite"] as? String ?? ""), receipt["suite"] as? String == environment["DEVICEHUB_QA_SUITE"],
               receipt["name"] as? String == name, receipt["udid"] as? String == uuid.uuidString,
               receipt["runID"] as? String == environment["DEVICEHUB_QA_RUN_ID"],
               receipt["runAttempt"] as? String == attempt,
@@ -238,7 +244,7 @@ final class DeviceHubDiscoveryTests: XCTestCase {
                     "nativeAutomationAcceptance", "status", "processesBeforeActivation", "workspaceOpenCompleted",
                     "workspaceOpenProcess", "workspaceOpenError", "processesAfterWorkspaceOpen", "workspaceProcessReady",
                     "processBeforeXCTest", "applicationStateRaw", "processesAfterActivation", "windowsPresent",
-                    "ownedUUIDObserved", "ownedRowSelected", "postureControlObservations"]
+                    "ownedUUIDObserved", "ownedRowSelected", "postureControlObservations", "verifiedHostPID", "requestedAction", "controlBefore", "controlAfter"]
         var checkpoint = facts.filter { keys.contains($0.key) }
         checkpoint["checkpoint"] = name
         guard let data = try? JSONSerialization.data(withJSONObject: checkpoint, options: [.sortedKeys]),

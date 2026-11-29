@@ -178,10 +178,10 @@ export function hostedContext(env, platform = process.platform) {
   assert.equal(env.SOURCE_SHA, env.GITHUB_SHA)
   assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, env.ARTIFACT_DEVICE_TARGET), 'Explicit supported native target required')
   const target = env.ARTIFACT_DEVICE_TARGET
-  assert.ok(['layout', 'server-setup', 'devicehub-discovery'].includes(env.ARTIFACT_SUITE), 'Explicit native suite required')
+  assert.ok(['layout', 'server-setup', 'devicehub-discovery', 'duo-postures'].includes(env.ARTIFACT_SUITE), 'Explicit native suite required')
   const suite = env.ARTIFACT_SUITE
   assert.ok(suite !== 'server-setup' || ['phone', 'ipad'].includes(target), 'Authenticated suite is restricted to ordinary phone/iPad')
-  assert.ok(suite !== 'devicehub-discovery' || ['duo', 'duo-27-1'].includes(target), 'DeviceHub discovery requires an explicit Duo')
+  assert.ok(!['devicehub-discovery', 'duo-postures'].includes(suite) || ['duo', 'duo-27-1'].includes(target), 'DeviceHub discovery requires an explicit Duo')
   return { runID: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
     target, suite,
     infrastructureSource: env.SOURCE_SHA,
@@ -256,7 +256,7 @@ export function captureHostDiagnostics({ run, write, owned, stage, includeSimula
 
 export function captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage }) {
   validateOwnership(owned, context)
-  assert.equal(context.suite, 'devicehub-discovery')
+  assert.ok(['devicehub-discovery', 'duo-postures'].includes(context.suite))
   assert.ok(['before', 'after'].includes(stage))
   const report = { schemaVersion: 1, stage, udid: owned.udid, processes: [], logStatus: 'pending' }
   try {
@@ -449,7 +449,7 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
-  captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, verifyInstalledPayload, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
+  captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, runPoseDraft, verifyInstalledPayload, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
   const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
   const report = { schemaVersion: 1, status: 'failed', ...context, pose,
@@ -465,7 +465,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       report.screenshots.push(...facts.displayCapture.screenshots)
     } catch (error) { facts.screenshotError = String(error.message).slice(0, 2000) }
     try {
-      if (context.suite === 'devicehub-discovery') facts.deviceHubAX = { status: 'native-runner-owns-discovery' }
+      if (['devicehub-discovery', 'duo-postures'].includes(context.suite)) facts.deviceHubAX = { status: 'native-runner-owns-discovery' }
       else facts.deviceHubAX = duo ? await captureAX(stage, owned) : { status: 'not-requested-standard-device' }
     }
     catch (error) { facts.deviceHubAX = { status: 'unavailable', error: String(error.message).slice(0, 2000) } }
@@ -505,6 +505,34 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     await wait(5_000)
     assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
     await capture('before-tests')
+    if (context.suite === 'duo-postures') {
+      report.controlDiscovery = await discoverDeviceHub(owned)
+      report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
+      const sessionPID = launchedPID(simctl(['launch', udid, BUNDLE_ID]))
+      const verifySession = () => assert.equal(ownedAppPID(simctl(['spawn', udid, 'launchctl', 'list'])), sessionPID,
+        'The original chat app process must survive each pose')
+      verifySession()
+      runPoseDraft(owned, 'pose-prepare', 'default-unverified', 'prepare')
+      verifySession()
+      for (const [stage, action] of [
+        ['flat', 'open'], ['book', 'partial'], ['tabletop-left', 'rotate-left'],
+        ['book-return', 'rotate-right'], ['tabletop-right', 'rotate-right'], ['folded', 'closed'],
+      ]) {
+        const control = await discoverDeviceHub(owned, action, stage)
+        report[stage] = control
+        verifySession()
+        await wait(1000)
+        await capture(stage)
+        assert.ok(report.stages.at(-1)?.displayCapture?.screenshots?.length >= 2, 'Expected both integrated Duo displays')
+        if (stage === 'tabletop-left' || stage === 'folded') {
+          runPoseDraft(owned, 'pose-verify', stage === 'folded' ? 'closed' : 'partially-open-tabletop', stage)
+          verifySession()
+        }
+      }
+      report.draftAndProcessRetained = true
+      report.status = 'passed_pending_pose_visual_review'
+      return report
+    }
     if (context.suite === 'devicehub-discovery') {
       assert.equal(typeof discoverDeviceHub, 'function')
       report.deviceHubDiscovery = await discoverDeviceHub(owned)
@@ -569,7 +597,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     if (owned && !report.privatePhaseStarted) await capture('failure')
   } finally {
     if (owned) {
-      try { report.offlineServerCleanup = context.suite !== 'layout' ? { status: 'not_requested' } : cleanupOfflineFixture(owned) }
+      try { report.offlineServerCleanup = !['layout', 'duo-postures'].includes(context.suite) ? { status: 'not_requested' } : cleanupOfflineFixture(owned) }
       catch (error) {
         report.offlineServerCleanup = { status: 'failed', error: String(error.message).slice(0, 2000) }
         report.status = 'failed'
@@ -592,6 +620,15 @@ export function commandOutput(result, command, args) {
   // Other commands return clean stdout for their JSON/plist consumers.
   return command === 'xcrun' && args[0] === 'simctl' && args[1] === 'bootstatus'
     ? `${result.stdout ?? ''}\n${result.stderr ?? ''}` : result.stdout ?? ''
+}
+
+function requireOnePassedTest(run, bundle) {
+  const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', bundle], 30_000))
+  assert.equal(summary.totalTestCount, 1)
+  assert.equal(summary.passedTests, 1)
+  assert.equal(summary.failedTests, 0)
+  assert.equal(summary.skippedTests, 0)
+  return summary
 }
 
 async function main() {
@@ -694,27 +731,53 @@ async function main() {
           xctestrun: path.join(products, xctestruns[0]), configureScript,
           fixtureScript: path.join(scriptDirectory, 'ios-real-server-fixture.py'), env: process.env })
       },
-      discoverDeviceHub: async owned => {
+      runPoseDraft: (owned, phase, pose, stage) => {
         validateOwnership(owned, context)
-        captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'before' })
+        assert.equal(context.suite, 'duo-postures')
+        const config = path.join(products, `duo-${stage}-${phase}.xctestrun`)
+        run('python3', [configureScript, path.join(products, xctestruns[0]), config,
+          '--pose', pose, '--source', context.source, '--target', context.target, '--phase', phase], 30_000)
+        const method = phase === 'pose-prepare' ? 'testPrepareRetainedDraftForPosture' : 'testVerifyRetainedDraftAfterPosture'
+        const bundle = path.join(directory, `draft-${stage}.xcresult`)
+        run('xcodebuild', ['test-without-building', '-xctestrun', config,
+          '-destination', `platform=iOS Simulator,id=${owned.udid}`, '-parallel-testing-enabled', 'NO',
+          `-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/${method}`, '-resultBundlePath', bundle], 300_000)
+        requireOnePassedTest(run, bundle)
+      },
+      discoverDeviceHub: async (owned, action = 'observe', stage = 'discovery') => {
+        validateOwnership(owned, context)
+        if (action === 'observe') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'before' })
         try {
-          const configured = path.join(products, 'owned-devicehub-discovery.xctestrun')
-          run('python3', [configureScript, path.join(products, xctestruns[0]), configured,
-            '--owned-device', path.join(directory, 'owned-device.json')], 30_000)
-          const resultBundle = path.join(directory, 'devicehub-discovery.xcresult')
-          run('xcodebuild', ['test-without-building', '-xctestrun', configured,
+          const macProducts = path.join(temp, 'agentsdock-devicehub-ui-runner/DerivedData/Build/Products')
+          const templates = readdirSync(macProducts).filter(name => name.endsWith('.xctestrun') && !name.startsWith('owned-devicehub-'))
+          assert.equal(templates.length, 1)
+          const configured = path.join(macProducts, `owned-devicehub-${stage}.xctestrun`)
+          run('python3', [path.resolve(scriptDirectory, '../tests/devicehub-qa/configure_run.py'),
+            path.join(macProducts, templates[0]), configured, '--action', action,
+            '--owned-device', path.join(directory, 'owned-device.json')], 90_000)
+          const resultBundle = path.join(directory, `devicehub-${stage}.xcresult`)
+          const output = run('xcodebuild', ['test-without-building', '-xctestrun', configured,
             '-destination', 'platform=macOS,arch=arm64', '-parallel-testing-enabled', 'NO',
             '-only-testing:DeviceHubDiscoveryTests/DeviceHubDiscoveryTests/testDiscoverOwnedDevice',
-            '-resultBundlePath', resultBundle], 180_000)
-          const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', resultBundle], 30_000))
-          write('devicehub-test-summary.json', summary)
-          assert.equal(summary.totalTestCount, 1)
-          assert.equal(summary.passedTests, 1)
-          assert.equal(summary.failedTests, 0)
-          assert.equal(summary.skippedTests, 0)
-          return { status: 'completed_pending_control_review', resultBundle, foldAcceptance: 'not-tested' }
+            '-resultBundlePath', resultBundle], 255_000)
+          const summary = requireOnePassedTest(run, resultBundle)
+          write(`devicehub-${stage}-test-summary.json`, summary)
+          const marker = 'AGENTSDOCK_DEVICEHUB_CHECKPOINT '
+          const checkpoints = output.split('\n').filter(line => line.startsWith(marker))
+            .map(line => JSON.parse(line.slice(marker.length))).filter(row => row.checkpoint === 'devicehub-native-final')
+          assert.equal(checkpoints.length, 1)
+          const observed = checkpoints[0]
+          assert.equal(observed.runID, context.runID)
+          assert.equal(observed.source, context.source)
+          assert.equal(observed.infrastructureSource, context.infrastructureSource)
+          assert.equal(observed.ownedDeviceUUID, owned.udid)
+          assert.equal(observed.ownedRowSelected, true)
+          assert.equal(observed.requestedAction, action)
+          assert.equal(observed.postureActionsPerformed, action !== 'observe')
+          write(`devicehub-${stage}-observations.json`, observed)
+          return { action, resultBundle, status: observed.status, foldAcceptance: 'pending-visual-review' }
         } finally {
-          captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'after' })
+          if (action === 'observe') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'after' })
         }
       },
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),

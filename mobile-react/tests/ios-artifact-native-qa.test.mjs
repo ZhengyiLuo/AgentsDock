@@ -484,6 +484,7 @@ for (const { failure, target, suite = 'layout' } of [
   ...[null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete'].map(failure => ({ failure, target: 'duo' })),
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
   ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
+  ...[null, 'pose-relaunch', 'pose-discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
   ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
 ]) {
   test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}`, async () => {
@@ -511,8 +512,11 @@ for (const { failure, target, suite = 'layout' } of [
         if (failure === 'headroom' || (failure === 'headroom-after-create' && headroomChecks === 2)) throw new Error('low disk')
       },
       captureAX: async stage => ({ status: 'permission_denied', stage }),
-      discoverDeviceHub: async () => {
-        assert.equal(suite, 'devicehub-discovery')
+      runPoseDraft: (_owned, phase, pose) => { stages.push(`${phase}:${pose}`) },
+      discoverDeviceHub: async (_owned, action = 'observe') => {
+        stages.push(`host:${action}`)
+        assert.ok(['devicehub-discovery', 'duo-postures'].includes(suite))
+        if (failure === 'pose-discovery') throw new Error('Owned DeviceHub unavailable')
         if (failure === 'discovery') throw new Error('Discovery unavailable')
         return { status: 'completed_pending_control_review', foldAcceptance: 'not-tested' }
       },
@@ -524,14 +528,16 @@ for (const { failure, target, suite = 'layout' } of [
       },
       seedOfflineFixture: async (_owned, verified) => {
         assert.equal(verified.source, context.source)
-        assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
-        assert.ok(evidence['test-summary.json'])
+        if (suite === 'layout') {
+          assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
+          assert.ok(evidence['test-summary.json'])
+        } else assert.ok(stages.includes('host:observe'))
         seeds += 1
         if (failure === 'seed') throw new Error('Existing user cache refused')
         return { label: 'synthetic-offline-layout-only', credentialsWritten: false }
       },
       cleanupOfflineFixture: () => {
-        assert.equal(suite, 'layout', 'Server suite must never use the offline fixture cleanup path')
+        assert.ok(['layout', 'duo-postures'].includes(suite), 'Server suite must never use the offline fixture cleanup path')
         if (failure === 'offline-cleanup') throw new Error('Responder cleanup failed')
         return { status: seeds ? 'stopped' : 'not_started' }
       },
@@ -567,12 +573,15 @@ for (const { failure, target, suite = 'layout' } of [
         if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
         if (operation === 'bootstatus') return failure === 'migration' ? 'Data Migration Failed' : 'Finished booting'
         if (operation === 'launch') return `${BUNDLE_ID}: 42\n`
+        if (operation === 'spawn' && failure === 'pose-relaunch' && stages.includes('host:open')) {
+          return `43 0 UIKitApplication:${BUNDLE_ID}[123]\n`
+        }
         if (operation === 'spawn') return failure === 'dead-app' ? 'PID Status Label\n' : `42 0 UIKitApplication:${BUNDLE_ID}[123]\n`
         return ''
       },
     })
     assert.equal(report.status, failure ? 'failed' : suite === 'devicehub-discovery' ? 'discovery_completed_pending_review'
-      : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
+      : suite === 'duo-postures' ? 'passed_pending_pose_visual_review' : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
     assert.equal(report.nativeAcceptance, 'pending')
     assert.equal(report.foldAcceptance, isDuo ? 'pending' : 'not-applicable-standard-device')
     assert.equal(report.duoAcceptance, isDuo ? 'pending' : 'not-tested')
@@ -591,7 +600,20 @@ for (const { failure, target, suite = 'layout' } of [
     if (failure === 'rehash' || failure === 'migration') assert.ok(!calls.some(call => call[2] === 'install'))
     if (failure === 'headroom-after-create') assert.ok(!calls.some(call => call[2] === 'boot'))
     if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
-    if (suite === 'devicehub-discovery') {
+    if (suite === 'duo-postures') {
+      assert.equal(seeds, failure === 'pose-discovery' ? 0 : 1)
+      if (!failure) {
+        assert.equal(report.draftAndProcessRetained, true)
+        assert.ok(stages.indexOf('pose-prepare:default-unverified') < stages.indexOf('host:open'))
+        assert.deepEqual(stages.filter(name => name.startsWith('host:')),
+          ['host:observe', 'host:open', 'host:partial', 'host:rotate-left', 'host:rotate-right', 'host:rotate-right', 'host:closed'])
+        assert.ok(stages.includes('pose-verify:partially-open-tabletop'))
+        assert.ok(stages.includes('pose-verify:closed'))
+      } else {
+        assert.equal(report.draftAndProcessRetained, undefined)
+        assert.ok(!stages.includes('host:partial'))
+      }
+    } else if (suite === 'devicehub-discovery') {
       assert.equal(verifies, 2)
       assert.equal(seeds, 0)
       assert.equal(nativeRuns, 0)

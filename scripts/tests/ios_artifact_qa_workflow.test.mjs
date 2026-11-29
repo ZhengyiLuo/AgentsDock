@@ -78,7 +78,7 @@ test('reuse validates provenance before building only an isolated UI test runner
   assert.match(job, /node --test [^\n]*tests\/ios-offline-chat-fixture\.test\.mjs [^\n]*tests\/ios-installed-app-harness\.test\.mjs/)
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('GH_TOKEN:'))
   assert.ok(job.indexOf('-checkFirstLaunchStatus') < job.indexOf('scripts/ios-artifact-native-qa.mjs'))
-  assert.match(job, /if \[ "\$ARTIFACT_SUITE" = devicehub-discovery \] \|\| \[ "\$CHECK_BEFORE" -ne 0 \]; then/)
+  assert.match(job, /if \[ "\$ARTIFACT_SUITE" = devicehub-discovery \] \|\| \[ "\$ARTIFACT_SUITE" = duo-postures \] \|\| \[ "\$CHECK_BEFORE" -ne 0 \]; then/)
   assert.match(job, /spawnSync\('\/usr\/bin\/sudo', \['-n', '\/usr\/bin\/env', `DEVELOPER_DIR=\$\{process\.env\.DEVELOPER_DIR\}`,[^]*?'\/usr\/bin\/xcodebuild', '-runFirstLaunch'\]/)
   assert.match(job, /timeout: 300000, killSignal: 'SIGKILL'/)
   assert.match(job, /setup-status\.json/)
@@ -94,8 +94,8 @@ test('reuse validates provenance before building only an isolated UI test runner
 })
 
 test('native evidence survives test failures and cleanup targets only its orchestrator receipt', () => {
-  assert.match(job, /timeout-minutes: 40/)
-  assert.match(job, /- id: native\n        name: [^\n]+\n        timeout-minutes: 30\n/)
+  assert.ok(job.includes("timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 55 || 40 }}"))
+  assert.match(job, /- id: native\n        name: [^\n]+\n        timeout-minutes: \$\{\{ inputs\.artifact_suite == 'duo-postures' && 45 \|\| 30 \}\}\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs --cleanup/)
   assert.match(job, /always\(\) && steps\.native\.outcome != '' && steps\.native\.outcome != 'skipped'/)
@@ -110,7 +110,7 @@ test('native evidence survives test failures and cleanup targets only its orches
 })
 
 test('authenticated setup is explicit, isolated and cannot upload its private tree', () => {
-  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, server-setup, devicehub-discovery\]\n        default: layout/)
+  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, server-setup, devicehub-discovery, duo-postures\]\n        default: layout/)
   assert.match(job, /ARTIFACT_SUITE: \$\{\{ inputs\.artifact_suite \}\}/)
   const runtimeStep = job.split('name: Prepare only the isolated real-server fixture runtime\n')[1].split('\n      - ')[0]
   assert.match(runtimeStep, /if: inputs\.artifact_suite == 'server-setup'/)
@@ -121,7 +121,7 @@ test('authenticated setup is explicit, isolated and cannot upload its private tr
 })
 
 test('DeviceHub discovery has an independent bounded runner and concurrency group', () => {
-  assert.match(workflow, /inputs\.artifact_suite == 'devicehub-discovery' && 'agentsdock-ios-devicehub-discovery' \|\| 'agentsdock-ios-artifact-native-qa'/)
+  assert.match(workflow, /inputs\.artifact_suite == 'duo-postures'\) && 'agentsdock-ios-devicehub-discovery' \|\| 'agentsdock-ios-artifact-native-qa'/)
   assert.match(workflow, /cancel-in-progress: false/)
   const step = job.split('name: Build only the separate DeviceHub discovery runner\n')[1].split('\n      - ')[0]
   assert.match(step, /if: inputs\.artifact_suite == 'devicehub-discovery'/)
@@ -146,6 +146,7 @@ test('complete artifact requests cannot replace a source build pending in its se
   assert.equal(group(), 'agentsdock-ios-artifact-native-qa')
   assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-artifact-native-qa')
   assert.equal(group({ artifact_suite: 'devicehub-discovery', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
+  assert.equal(group({ artifact_suite: 'duo-postures', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
   // Layout and authentication intentionally share their own queue. GitHub can
   // replace pending runs within that queue, so the caller serializes dispatches.
   for (const changes of [{ artifact_run_id: '' }, { artifact_source_sha: '' }, { source_sha: 'c'.repeat(40) },

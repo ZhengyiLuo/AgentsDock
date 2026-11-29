@@ -1,65 +1,32 @@
-# Hosted DeviceHub discovery
+# Hosted iPhone Duo posture tests
 
-This separate macOS XCTest target is a discovery tool. It uses
-public `XCUIApplication(url:)` and `activate()` for the DeviceHub bundle inside
-the selected Xcode. It does not rebuild or launch the mobile candidate, fold a
-device, change permissions, or dismiss an alert.
+Use the unsigned iOS artifact workflow with an explicit source, build run,
+and Duo device target. The `devicehub-discovery` suite only opens Device Hub
+and observes its controls. The `duo-postures` suite also operates the
+[Apple-documented pose and rotation buttons](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub).
 
-Run only on the ephemeral GitHub-hosted Mac after the iOS orchestrator created
-and booted its unique disposable Duo. The configurator validates the current
-run/source ownership receipt and a fresh `simctl list devices --json` inventory.
-It refuses a local or self-hosted environment. The native test records real
-`NSRunningApplication` process IDs and executable paths, bounded DeviceHub
-accessibility elements, and exact owned-name/UUID matches. Its screenshot is
-scoped to DeviceHub. It may select one row only after a unique
-`TableRow.Device.<owned UUID>` identifier and its exact owned name both match.
-It then records the canvas and actual Closed / Partially Open / Open control
-availability without invoking them. A green discovery test is not posture or
-fold acceptance.
+The orchestrator creates a disposable simulator, verifies the packaged app,
+and validates the selected Xcode and the live simulator name, UUID, runtime,
+and model. It opens the selected Device Hub and waits for the exact executable
+to appear after its trampoline. On the hosted Mac, LaunchServices may expose
+a startup proxy with PID -1. The host independently checks the selected
+binary's PID before the XCTest runner resolves its active window. Discovery
+requires a unique exact device name across the inventory and the sidebar.
+It cross-checks the UUID-bearing row when available and confirms selection
+before enabling a pose action.
 
-Copy this directory to `$RUNNER_TEMP/agentsdock-devicehub-ui-runner`, generate
-the project with the already-installed CocoaPods Ruby/xcodeproj, and build only
-the runner:
+The posture suite seeds two disposable offline chats and types an unsent
+multiline draft. It requests Open, Partially Open, Rotate Left, Rotate Right
+twice (back through portrait), and Closed. After each action it captures both
+integrated displays and checks that the original app process is alive.
+The iOS tests verify the exact draft after the first landscape rotation
+and again after closing. Inspect the UI and display screenshots to identify
+the rendered posture, keyboard placement and available panels. A control
+click by itself only records the request.
 
-```sh
-ruby create_project.rb
-xcodebuild build-for-testing -project DeviceHubDiscoveryQA.xcodeproj \
-  -scheme DeviceHubDiscoveryTests -configuration Debug -sdk macosx \
-  -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath "$RUNNER_TEMP/agentsdock-devicehub-ui-runner/DerivedData" \
-  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- \
-  CLANG_MODULE_CACHE_PATH="$RUNNER_TEMP/agentsdock-devicehub-ui-runner/ModuleCache.noindex" \
-  SWIFT_MODULECACHE_PATH="$RUNNER_TEMP/agentsdock-devicehub-ui-runner/ModuleCache.noindex"
-```
-
-Configure the generated xctestrun using `configure_run.py INPUT OUTPUT
---owned-device OWNERSHIP_RECEIPT` with the existing hosted source/run environment.
-The explicit manual workflow must set `ARTIFACT_SUITE=devicehub-discovery` and
-`ARTIFACT_DEVICE_TARGET` to the receipt's exact Duo target. Other suites and
-non-dispatch events are refused before any Simulator inventory probe.
-The output remains beside its input. Invoke `xcodebuild test-without-building`
-with that xctestrun, `-destination 'platform=macOS,arch=arm64'`, disabled parallel
-testing, the exact `DeviceHubDiscoveryTests/DeviceHubDiscoveryTests/testDiscoverOwnedDevice`
-selector, and an external result-bundle path. Bound the host command to 180
-seconds and retain the xcresult even on failure. Normal macOS automation/TCC
-requirements apply; a denied permission is an explicit blocker, never bypassed.
-
-The first evidence must be reviewed before any separate control implementation.
-The existing JXA evidence showed PID 0 and no windows, which does not distinguish
-an inaccessible process from a launch/component-update failure. DeviceHub's
-official bundle starts `DevicesTrampoline`, which may perform component setup
-before starting its main executable. This test observes that state without
-clicking through setup or permission dialogs.
-
-Native discovery also reproduced the PID 0 state. It now calls the standard
-`NSWorkspace.openApplication` API and records its actual completion/error before
-XCTest activation. A positive live PID, the selected Xcode's bundle URL, and a
-known executable inside that bundle must all match before proceeding. No process
-termination, forced new instance, component repair, or permission bypass is used.
-
-After verifying the ownership receipt, the sandboxed runner sends compact
-launch checkpoints through XCTest attachments and a single-line
-`AGENTSDOCK_DEVICEHUB_CHECKPOINT` record on stdout. The native runner only
-reads the evidence directory. Each checkpoint identifies its run, attempt,
-source, suite, target, and device UUID. Full UI trees stay in XCTest
-attachments. Review the checkpoints alongside the owned-device receipt.
+Each state has its own XCTest result. The sandboxed Mac UI runner reads the
+ownership receipt, adds scoped screenshots and JSON observations as XCTest
+attachments, and emits bounded `AGENTSDOCK_DEVICEHUB_CHECKPOINT` records to
+standard output. The host verifies their run, source, UUID and action.
+No changes to the machine's accessibility permissions are required by the
+workflow. If Apple denies automation, the suite reports the failure.

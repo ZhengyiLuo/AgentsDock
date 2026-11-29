@@ -77,6 +77,17 @@ class DeviceHubConfigurationTests(unittest.TestCase):
         self.inventory['devices'][self.owned['runtime']] = [self.device, self.device]
         with self.assertRaises(AssertionError): self.configured()
 
+    def test_actions_require_posture_suite_and_live_unique_name_and_uuid(self):
+        def call(action):
+            return module.configure(copy.deepcopy(self.data), self.owned, self.inventory, self.environment,
+                                    '/Applications/SelectedXcode.app/Contents/Applications/DeviceHub.app', action, 2121)
+        with self.assertRaises(AssertionError): call('open')
+        self.owned['suite'] = self.environment['ARTIFACT_SUITE'] = 'duo-postures'
+        self.assertEqual(call('rotate-left')['Target']['EnvironmentVariables']['DEVICEHUB_QA_ACTION'], 'rotate-left')
+        with self.assertRaises(AssertionError): call('delete')
+        self.inventory['devices'][self.owned['runtime']].append(dict(self.device, udid='other'))
+        with self.assertRaises(AssertionError): call('closed')
+
     def test_refuses_multiple_test_targets(self):
         self.data['Other'] = copy.deepcopy(self.data['Target'])
         with self.assertRaises(AssertionError): self.configured()
