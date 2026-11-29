@@ -43,6 +43,23 @@
   live Claude validation requires a renewed test sign-in.
 - Availability: tested local Mac package and private candidate drafts only.
   No public release, installed-app replacement or production server restart.
+## 2026-11-28 — Keep workspace tab dragging within the tab strip
+
+- Constrain workspace reordering to the horizontal tab strip. Keep its height
+  fixed and remove the visible scrollbar while retaining horizontal overflow
+  navigation. Dragging no longer scrolls the conversation or creates vertical
+  overflow in the tab row.
+- Cancel drops outside the strip and restore the original scroll position so
+  the selected workspace does not disappear after an aborted drag. Preserve
+  keyboard reordering, active selection and server-scoped persistence.
+- Verification: reproduced vertical overflow in the previous packaged beta.
+  The corrected compiled Electron app passed actual pointer drags downward and
+  beyond both horizontal edges, cancelled drops, horizontal reordering, and
+  narrow light/dark presentation in an isolated profile. Authenticated server
+  connection and preference persistence used production transports; no provider
+  turn was invoked. All 35 focused tests, TypeScript and production compilation
+  passed. No production server or installed app was changed.
+- Availability: source fix; not included in the previously prepared beta.8.
 
 ## 2026-11-27 — Accessible chat/file splits and compact goal details
 
