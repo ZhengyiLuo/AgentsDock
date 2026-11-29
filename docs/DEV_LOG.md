@@ -16,6 +16,8 @@
   short windows retain a scrollable input and toolbar.
 - Require Xcode 27 and iOS SDK 27.1 or newer in both Simulator and TestFlight
   packaging, including verification of the compiled application's SDK metadata.
+- Adopt Expo's supported iOS scene lifecycle for SDK 27 startup, retaining
+  single-window behavior and forwarding app links and foreground transitions.
 - Refresh only native text paragraphs whose measured width changes, preventing
   right-edge clipping after rotation while retaining the chat, draft and
   streaming paragraphs at unchanged widths.

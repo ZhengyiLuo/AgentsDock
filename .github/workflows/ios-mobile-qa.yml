@@ -115,6 +115,7 @@ jobs:
           pnpm exec expo prebuild --platform ios --no-install
           pod install --project-directory=ios
           pnpm verify:ios-native
+          node scripts/verify-ios-scene-lifecycle.mjs --project-root .
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -125,7 +126,7 @@ jobs:
           assert.match(project, /AgentsDockLayoutGeometryView\.swift in Sources/);
           assert.match(project, /AgentsDockLayoutGeometryModule\.swift in Sources/);
           JS
-          node --test tests/ios-release-metadata.test.mjs
+          node --test tests/ios-release-metadata.test.mjs tests/ios-scene-lifecycle.test.mjs
 
       - name: Build only the unsigned arm64 Release Simulator app
         working-directory: mobile-react
@@ -197,6 +198,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.zhengyiluo.ZenithDock
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist")" = iPhoneSimulator
           test "$(lipo -archs "$APP/AgentsDock")" = arm64
+          node scripts/verify-ios-scene-lifecycle.mjs --project-root . --app "$APP"
           pnpm verify:ios-archive-abi "$APP"
           STAGE="$RUNNER_TEMP/agentsdock-ios-qa-package"
           mkdir "$STAGE"
@@ -245,6 +247,20 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+      - id: duo_setup
+        name: Prepare packaged Xcode components before Duo boot
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          STATUS_DIR="$RUNNER_TEMP/agentsdock-ios-duo-preflight"
+          mkdir "$STATUS_DIR"
+          if ! xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1; then
+            # This job already requires the canonical disposable hosted Mac.
+            sudo -n /usr/bin/env "DEVELOPER_DIR=$DEVELOPER_DIR" /usr/bin/xcodebuild -runFirstLaunch \
+              >"$STATUS_DIR/setup.log" 2>&1
+          fi
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1
+
       - id: duo
         name: Smoke test the exact Release app on a disposable iPhone Duo
         timeout-minutes: 12
@@ -261,10 +277,12 @@ jobs:
         run: node scripts/ios-duo-smoke.mjs --cleanup
 
       - name: Preserve bounded Duo smoke evidence even on failure
-        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
+        if: ${{ always() && steps.duo_setup.outcome != '' && steps.duo_setup.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agentsdock-ios-duo-smoke-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/agentsdock-ios-duo-smoke/
+          path: |
+            ${{ runner.temp }}/agentsdock-ios-duo-smoke/
+            ${{ runner.temp }}/agentsdock-ios-duo-preflight/
           if-no-files-found: error
           retention-days: 7
