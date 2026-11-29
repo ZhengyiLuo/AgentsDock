@@ -246,6 +246,99 @@ final class DuoInstalledAppTests: XCTestCase {
         stage = "offline-chat-completed"
     }
 
+    private let postureDraft = "UNSENT posture check\nBook and tabletop\nKeep this entire draft."
+
+    func testPrepareRetainedDraftForPosture() throws {
+        try activateRunningPostureApp(for: "pose-prepare")
+        try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
+        let input = item("chat-composer-input")
+        try require(fieldIsBlank(input), "Posture fixture already contains a draft")
+        try tap(input)
+        try waitForPostureKeyboard()
+        try waitForStableFrame(input)
+        input.typeText(postureDraft)
+        try expectDraft(postureDraft)
+        try checkPostureComposer()
+        stage = "posture-draft-prepared"
+    }
+
+    func testVerifyRetainedDraftAfterPosture() throws {
+        try activateRunningPostureApp(for: "pose-verify")
+        // Check identity and text before any tap, scroll, or refocus. Typing
+        // again would hide a remount or draft loss during the host's action.
+        try expectDraft(postureDraft)
+        try require(item("workspace-chat").staticTexts["OFFLINE QA — Codex layout"].firstMatch.exists,
+                    "Posture transition lost the active fixture chat")
+        let keyboardWasVisible = visibleAlphabeticKey(in: ownedKeyboardFrames()) != nil
+        observations.append(["stage": "after-posture-before-refocus", "exactDraftRetained": true,
+                             "keyboardVisibleBeforeRefocus": keyboardWasVisible])
+        if !keyboardWasVisible { try tap(item("chat-composer-input")) }
+        try waitForPostureKeyboard()
+        try checkPostureComposer()
+        stage = "posture-draft-verified"
+    }
+
+    private func activateRunningPostureApp(for expected: String) throws {
+        try require(isDuoTarget && phase == expected, "Posture check requires the owned Duo phase")
+        stage = expected
+        let state = app.state
+        try require([.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(state),
+                    "Posture check requires the same running app")
+        if state != .runningForeground { app.activate() }
+        try wait("Owned app did not resume") { self.app.state == .runningForeground }
+    }
+
+    private func waitForPostureKeyboard() throws {
+        try wait("Posture check requires visible, hittable software letter keys") {
+            self.visibleAlphabeticKey(in: self.ownedKeyboardFrames()) != nil
+        }
+    }
+
+    private func checkPostureComposer() throws {
+        let input = item("chat-composer-input"), dock = item("chat-composer-dock")
+        let chat = item("workspace-chat"), toolbar = item("chat-composer-toolbar"), send = item("chat-send")
+        try waitForStableFrame(input)
+        try waitForStableFrame(dock)
+        let owners = app.windows.containing(.any, identifier: "chat-composer-input").allElementsBoundByIndex
+        guard let window = owners.filter({ $0.exists && !$0.frame.isEmpty }).min(by: {
+            $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+        }) else { throw NSError(domain: "DuoInstalledAppQA", code: 4,
+                                userInfo: [NSLocalizedDescriptionKey: "Cannot locate the window containing the composer"]) }
+        func clear(_ element: XCUIElement) -> Bool {
+            guard element.exists else { return false }
+            // Accessibility element frames use screen coordinates. The owned
+            // keyboard can sit beside or below the app's pane when folded.
+            let frame = element.frame, keyboards = ownedKeyboardFrames()
+            return !frame.isEmpty && window.frame.contains(frame) && chat.frame.contains(frame) &&
+                dock.frame.contains(frame) && !keyboards.isEmpty && keyboards.allSatisfy { $0.intersection(frame).isEmpty }
+        }
+        let body = item("chat-available-body"), shelves = item("chat-interaction-shelves")
+        let height = body.exists ? body.frame.height - (shelves.exists ? shelves.frame.height : 0) : 0
+        let scrollable = height > 0 && height < 124 && dock.frame.height <= height + 0.5 &&
+            !dock.frame.isEmpty && window.frame.contains(dock.frame) && chat.frame.contains(dock.frame) &&
+            ownedKeyboardFrames().allSatisfy { $0.intersection(dock.frame).isEmpty }
+        func reveal(_ controls: [XCUIElement], inputEnd: Bool) throws {
+            if scrollable {
+                for _ in 0..<3 where !controls.allSatisfy(clear) {
+                    if inputEnd { dock.swipeDown() } else { dock.swipeUp() }
+                    try waitForStableFrame(controls[0])
+                }
+            }
+            try require(controls.allSatisfy(clear), "Composer control is outside its pane or covered by the keyboard")
+        }
+        try reveal([input], inputEnd: true)
+        try require(input.isHittable, "Composer input cannot be tapped")
+        let inputFrame = input.frame
+        try reveal([toolbar, send], inputEnd: false)
+        try require(!send.isEnabled, "Offline posture fixture unexpectedly allows sending")
+        try expectDraft(postureDraft)
+        observations.append(["stage": "posture-composer", "window": rect(window.frame), "chat": rect(chat.frame),
+                             "dock": rect(dock.frame), "input": rect(inputFrame), "toolbar": rect(toolbar.frame),
+                             "send": rect(send.frame), "keyboards": ownedKeyboardFrames().map(rect),
+                             "scrollableTinyComposer": scrollable, "draftRetained": true])
+        if scrollable { try reveal([input], inputEnd: true) }
+    }
+
     /// This phase runs against an owned real AgentsServer. The host keeps its
     /// xctestrun, console and xcresult private because typeText records actions.
     func testRealServerAddAuthenticationRetryAndPersistence() throws {
@@ -739,13 +832,17 @@ final class DuoInstalledAppTests: XCTestCase {
             .max(by: { $0.width * $0.height < $1.width * $1.height }) ?? app.frame
     }
 
-    private func visibleKeyboardFrames() -> [CGRect] {
+    private func ownedKeyboardFrames() -> [CGRect] {
         app.keyboards.allElementsBoundByIndex.filter { $0.exists }.map(\.frame)
-            .filter { $0.width > 0 && $0.height > 0 && $0.intersects(self.app.frame) }
+            .filter { $0.width > 0 && $0.height > 0 }
     }
 
-    private func visibleAlphabeticKey() -> XCUIElement? {
-        let frames = visibleKeyboardFrames()
+    private func visibleKeyboardFrames() -> [CGRect] {
+        ownedKeyboardFrames().filter { $0.intersects(app.frame) }
+    }
+
+    private func visibleAlphabeticKey(in keyboardFrames: [CGRect]? = nil) -> XCUIElement? {
+        let frames = keyboardFrames ?? visibleKeyboardFrames()
         guard !frames.isEmpty else { return nil }
         // English is an explicit harness prerequisite. Letter keys distinguish
         // a real expanded keyboard from the collapsed accessory/password bar.

@@ -33,6 +33,15 @@ system evidence confirm it. The harness does not move the hinge; the first hoste
 run uses `default-unverified`. Closed, book, tabletop and open pose acceptance stays
 pending until the actual Device Hub controls and resulting app have been inspected.
 
+For a host-driven Duo test, `pose-prepare` opens the seeded Codex chat in the
+already running app and types a three-line draft. After the host changes the
+posture, `pose-verify` reads the exact draft before touching the composer and
+records whether its keyboard stayed visible. It checks the full input, toolbar
+and Send frames against their chat pane, owning window and actual keyboard
+rectangles, including a side-by-side keyboard. A measured body under 124 points
+can scroll its controls individually. The host must verify the same app process
+and the actual device posture for every check.
+
 ## Reuse a verified app in hosted QA
 
 The registered `ios-mobile-qa.yml` workflow has an optional artifact mode. Supply
