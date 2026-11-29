@@ -23,6 +23,12 @@ on:
         type: choice
         options: [duo, duo-27-1, phone, ipad, phone-and-ipad, all-supported]
         default: duo
+      artifact_suite:
+        description: Explicit installed-app suite; authenticated fixture runs separately from layout
+        required: false
+        type: choice
+        options: [layout, server-setup, devicehub-discovery]
+        default: layout
   # Register this workflow only. A push must never prepare an app.
   push:
     branches: [release/mobile-goal-queue-190]
@@ -32,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: agentsdock-ios-mobile-qa
+  group: ${{ inputs.artifact_suite == 'devicehub-discovery' && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' && 'agentsdock-ios-devicehub-discovery' || 'agentsdock-ios-mobile-qa' }}
   cancel-in-progress: false
 
 jobs:
@@ -302,6 +308,7 @@ jobs:
       ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
       ARTIFACT_SOURCE_SHA: ${{ inputs.artifact_source_sha }}
       ARTIFACT_TARGET_REQUEST: ${{ inputs.artifact_device_target }}
+      ARTIFACT_SUITE: ${{ inputs.artifact_suite }}
       CI: '1'
     defaults:
       run:
@@ -327,6 +334,12 @@ jobs:
             duo:duo|duo-27-1:duo-27-1|phone:phone|ipad:ipad|phone-and-ipad:phone|phone-and-ipad:ipad|all-supported:phone|all-supported:ipad|all-supported:duo-27-1) ;;
             *) exit 1 ;;
           esac
+          case "$ARTIFACT_SUITE:$ARTIFACT_TARGET_REQUEST:$ARTIFACT_DEVICE_TARGET" in
+            layout:*) ;;
+            server-setup:phone:phone|server-setup:ipad:ipad|server-setup:phone-and-ipad:phone|server-setup:phone-and-ipad:ipad) ;;
+            devicehub-discovery:duo:duo|devicehub-discovery:duo-27-1:duo-27-1) ;;
+            *) exit 1 ;;
+          esac
 
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -344,7 +357,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           node --test scripts/tests/ios_mobile_qa_workflow.test.mjs scripts/tests/ios_artifact_qa_workflow.test.mjs
-          node --test mobile-react/tests/ios-qa-artifact.test.mjs mobile-react/tests/ios-artifact-native-qa.test.mjs mobile-react/tests/ios-offline-chat-fixture.test.mjs mobile-react/tests/ios-installed-app-harness.test.mjs
+          node --test mobile-react/tests/ios-qa-artifact.test.mjs mobile-react/tests/ios-artifact-native-qa.test.mjs mobile-react/tests/ios-offline-chat-fixture.test.mjs mobile-react/tests/ios-installed-app-harness.test.mjs mobile-react/tests/ios-real-server-native-qa.test.mjs
+          python3 -m unittest discover -s mobile-react/tests/devicehub-qa -p test_configure.py
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { execFileSync } from 'node:child_process';
@@ -375,7 +389,23 @@ jobs:
           ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
         run: node mobile-react/scripts/ios-qa-artifact.mjs
 
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        if: inputs.artifact_suite == 'server-setup'
+        with:
+          enable-cache: false
+
+      - name: Prepare only the isolated real-server fixture runtime
+        if: inputs.artifact_suite == 'server-setup'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/agentsdock-real-setup/runtime/.venv"
+          export UV_CACHE_DIR="$RUNNER_TEMP/agentsdock-real-setup/runtime/uv-cache"
+          uv sync --project "$GITHUB_WORKSPACE/server" --python 3.13 --frozen --no-dev
+          python3 -m unittest discover -s mobile-react/tests -p test_ios_real_server_fixture.py
+
       - name: Build only the separate installed-app UI test runner
+        if: inputs.artifact_suite != 'devicehub-discovery'
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/agentsdock-ios-ui-runner"
@@ -407,6 +437,33 @@ jobs:
             SWIFT_MODULECACHE_PATH="$STAGE/ModuleCache.noindex" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
+      - name: Build only the separate DeviceHub discovery runner
+        if: inputs.artifact_suite == 'devicehub-discovery'
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/agentsdock-devicehub-ui-runner"
+          mkdir "$STAGE"
+          cp mobile-react/tests/devicehub-qa/DeviceHubDiscoveryTests.swift "$STAGE/"
+          cp mobile-react/tests/devicehub-qa/create_project.rb "$STAGE/"
+          RUBY_BIN="$(command -v ruby)"
+          if ! "$RUBY_BIN" -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
+            POD_PREFIX="$(brew --prefix cocoapods)"
+            RUBY_PREFIX="$(brew --prefix ruby)"
+            export GEM_HOME="$POD_PREFIX/libexec"
+            RUBY_BIN="$RUBY_PREFIX/bin/ruby"
+            test -d "$GEM_HOME"
+            test -x "$RUBY_BIN"
+          fi
+          cd "$STAGE"
+          "$RUBY_BIN" create_project.rb
+          xcodebuild -quiet build-for-testing \
+            -project DeviceHubDiscoveryQA.xcodeproj -scheme DeviceHubDiscoveryTests \
+            -configuration Debug -sdk macosx -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$STAGE/DerivedData" -resultBundlePath "$STAGE/build-for-testing.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- \
+            CLANG_MODULE_CACHE_PATH="$STAGE/ModuleCache.noindex" \
+            SWIFT_MODULECACHE_PATH="$STAGE/ModuleCache.noindex"
+
       - id: native
         name: Exercise the same candidate on one fresh explicitly selected device
         timeout-minutes: 30
@@ -431,6 +488,7 @@ jobs:
             ${{ runner.temp }}/agentsdock-ios-artifact-native-qa/
             ${{ runner.temp }}/agentsdock-ios-qa-verified/verification-receipt.json
             ${{ runner.temp }}/agentsdock-ios-ui-runner/build-for-testing.xcresult
+            ${{ runner.temp }}/agentsdock-devicehub-ui-runner/build-for-testing.xcresult
             ${{ runner.temp }}/agentsdock-ios-ui-preflight/
           if-no-files-found: error
           retention-days: 7

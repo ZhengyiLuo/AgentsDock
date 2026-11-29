@@ -59,6 +59,22 @@ Phone/iPad results never establish Duo or fold acceptance. They skip DeviceHub
 posture discovery; both Duo targets retain it. The four runtime/model pairs above
 were observed in hosted inventory, which alone does not prove successful boot.
 
+`artifact_suite=layout` is the default and runs the unsaved form followed by the
+synthetic offline chat. `server-setup` is a separate explicit suite, restricted
+to phone/iPad targets, using a fresh app and an isolated real AgentsServer on
+loopback. Its generated credential, test configuration, native results and
+process logs stay in a private directory outside the upload paths. Only
+allowlisted observations, server audit facts and explicitly captured screenshots
+after the token field is blank can be exported. It never starts a provider turn.
+
+`devicehub-discovery` is restricted to one explicit Duo target and uses a
+separate macOS XCTest runner. It may select a row only when its exact owned UUID
+and name match uniquely, then records available controls. It performs no fold
+action. This diagnostic has its own workflow concurrency group so it cannot
+replace a pending layout run. A passing discovery test does not establish
+posture acceptance. Both additional suites require review of actual native
+evidence before release claims.
+
 Before any simulator boot, the job verifies Xcode first-launch readiness and, if
 needed, runs the standard component setup on that disposable hosted Mac. It then
 checks readiness again and retains the setup logs. No local setup is performed.

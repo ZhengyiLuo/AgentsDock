@@ -178,8 +178,12 @@ export function hostedContext(env, platform = process.platform) {
   assert.equal(env.SOURCE_SHA, env.GITHUB_SHA)
   assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, env.ARTIFACT_DEVICE_TARGET), 'Explicit supported native target required')
   const target = env.ARTIFACT_DEVICE_TARGET
+  assert.ok(['layout', 'server-setup', 'devicehub-discovery'].includes(env.ARTIFACT_SUITE), 'Explicit native suite required')
+  const suite = env.ARTIFACT_SUITE
+  assert.ok(suite !== 'server-setup' || ['phone', 'ipad'].includes(target), 'Authenticated suite is restricted to ordinary phone/iPad')
+  assert.ok(suite !== 'devicehub-discovery' || ['duo', 'duo-27-1'].includes(target), 'DeviceHub discovery requires an explicit Duo')
   return { runID: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
-    target,
+    target, suite,
     infrastructureSource: env.SOURCE_SHA,
     source: env.ARTIFACT_SOURCE_SHA,
     name: `AgentsDock-${NATIVE_QA_TARGETS[target].label}-Artifact-QA-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}` }
@@ -276,7 +280,7 @@ export function validateInstalledMetadata(info, manifest, architecture, executab
 export function validateOwnership(owned, context) {
   assert.equal(owned.schemaVersion, 1)
   assert.match(owned.udid ?? '', UUID)
-  for (const key of ['runID', 'runAttempt', 'source', 'infrastructureSource', 'name', 'target']) assert.equal(owned[key], context[key], `Owned device ${key} mismatch`)
+  for (const key of ['runID', 'runAttempt', 'source', 'infrastructureSource', 'name', 'target', 'suite']) assert.equal(owned[key], context[key], `Owned device ${key} mismatch`)
   assert.ok(Object.hasOwn(NATIVE_QA_TARGETS, context.target))
   assert.equal(owned.deviceType, NATIVE_QA_TARGETS[context.target].deviceType)
   assert.equal(owned.runtime, NATIVE_QA_TARGETS[context.target].runtime)
@@ -350,7 +354,7 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
-  captureAX, hostDiagnostics, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
+  captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
   const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
   const report = { schemaVersion: 1, status: 'failed', ...context, pose,
@@ -403,6 +407,24 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     await wait(5_000)
     assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
     await capture('before-tests')
+    if (context.suite === 'devicehub-discovery') {
+      assert.equal(typeof discoverDeviceHub, 'function')
+      report.deviceHubDiscovery = await discoverDeviceHub(owned)
+      await capture('after-devicehub-discovery')
+      report.status = 'discovery_completed_pending_review'
+      return report
+    }
+    if (context.suite === 'server-setup') {
+      // No token-bearing command, screenshot or exception may pass through the
+      // ordinary public command/capture path after this explicit boundary.
+      report.privatePhaseStarted = true
+      delete report.savedCredentials
+      report.credentialScope = 'ephemeral-loopback-fixture'
+      assert.equal(typeof runServerSetup, 'function')
+      report.realServerSetup = await runServerSetup(owned)
+      report.status = report.realServerSetup.status === 'passed' ? 'passed_pending_visual_review' : 'failed'
+      return report
+    }
     const configured = path.join(products, `${context.target}-form.xctestrun`)
     run('python3', [configureScript, xctestrun, configured, '--pose', pose, '--source', context.source,
       '--target', context.target, '--phase', 'form'], 30_000)
@@ -441,14 +463,15 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     await capture('after-offline-chat')
     report.status = duo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review'
   } catch (error) {
-    report.error = String(error?.message ?? error).slice(0, 4000)
+    report.error = report.privatePhaseStarted ? 'Private server-setup phase failed; review the sanitized phase receipt.'
+      : String(error?.message ?? error).slice(0, 4000)
     if (owned && !report.initialAppPID && hostDiagnostics) {
       report.failureDiagnostics = hostDiagnostics('before-install-failure', owned, !report.installBoundaryVerification)
     }
-    if (owned) await capture('failure')
+    if (owned && !report.privatePhaseStarted) await capture('failure')
   } finally {
     if (owned) {
-      try { report.offlineServerCleanup = cleanupOfflineFixture(owned) }
+      try { report.offlineServerCleanup = context.suite !== 'layout' ? { status: 'not_requested' } : cleanupOfflineFixture(owned) }
       catch (error) {
         report.offlineServerCleanup = { status: 'failed', error: String(error.message).slice(0, 2000) }
         report.status = 'failed'
@@ -509,6 +532,18 @@ async function main() {
     catch (error) { if (error.code === 'ENOENT') return; throw error }
     validateOwnership(owned, context)
     let responderError
+    if (context.suite === 'server-setup' && existsSync(path.join(directory, 'real-server-phase.json'))) {
+      try {
+        const { cleanupRealServerFixture } = await import('./ios-real-server-native-qa.mjs')
+        const result = await cleanupRealServerFixture({ owned, context, env: process.env,
+          fixtureScript: path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'ios-real-server-fixture.py') })
+        write('real-server-cleanup.json', result)
+        if (result.status === 'failed') responderError = new Error('Private fixture cleanup failed')
+      } catch {
+        responderError = new Error('Private fixture cleanup failed')
+        write('real-server-cleanup.json', { status: 'failed', reason: 'private_fixture_cleanup_failed' })
+      }
+    }
     try { write('offline-server-cleanup.json', cleanupOfflineResponder({ directory, owned, run })) }
     catch (error) { responderError = error; write('offline-server-cleanup.json', { status: 'failed', error: String(error.message) }) }
     write('cleanup-receipt.json', cleanupOwnedDevice({ run, owned, context }))
@@ -518,8 +553,9 @@ async function main() {
   mkdirSync(directory) // Refuse to replace evidence or start a second owned device.
   const scriptDirectory = path.dirname(fileURLToPath(import.meta.url))
   const appPath = path.join(temp, 'agentsdock-ios-qa-verified/unpacked/AgentsDock.app')
-  const products = path.join(temp, 'agentsdock-ios-ui-runner/DerivedData/Build/Products')
-  const configureScript = path.resolve(scriptDirectory, '../tests/installed-app-qa/configure_run.py')
+  const discoverySuite = context.suite === 'devicehub-discovery'
+  const products = path.join(temp, discoverySuite ? 'agentsdock-devicehub-ui-runner/DerivedData/Build/Products' : 'agentsdock-ios-ui-runner/DerivedData/Build/Products')
+  const configureScript = path.resolve(scriptDirectory, discoverySuite ? '../tests/devicehub-qa/configure_run.py' : '../tests/installed-app-qa/configure_run.py')
   try {
     const app = realpathSync(appPath)
     assert.equal(app, appPath, 'Verified app must be the exact unpacked artifact, not a symlink')
@@ -545,6 +581,31 @@ async function main() {
     const report = await runArtifactNativeQA({ run, write, app, directory, products, context, configureScript,
       xctestrun: path.join(products, xctestruns[0]), verifyArtifact,
       hostDiagnostics: (stage, owned, includeSimulatorLog) => captureHostDiagnostics({ run, write, owned, stage, includeSimulatorLog }),
+      runServerSetup: async owned => {
+        write('real-server-phase.json', { ...owned, started: true })
+        const { runRealServerNativeQA } = await import('./ios-real-server-native-qa.mjs')
+        return runRealServerNativeQA({ owned, context, directory,
+          xctestrun: path.join(products, xctestruns[0]), configureScript,
+          fixtureScript: path.join(scriptDirectory, 'ios-real-server-fixture.py'), env: process.env })
+      },
+      discoverDeviceHub: async owned => {
+        validateOwnership(owned, context)
+        const configured = path.join(products, 'owned-devicehub-discovery.xctestrun')
+        run('python3', [configureScript, path.join(products, xctestruns[0]), configured,
+          '--owned-device', path.join(directory, 'owned-device.json')], 30_000)
+        const resultBundle = path.join(directory, 'devicehub-discovery.xcresult')
+        run('xcodebuild', ['test-without-building', '-xctestrun', configured,
+          '-destination', 'platform=macOS,arch=arm64', '-parallel-testing-enabled', 'NO',
+          '-only-testing:DeviceHubDiscoveryTests/DeviceHubDiscoveryTests/testDiscoverOwnedDevice',
+          '-resultBundlePath', resultBundle], 180_000)
+        const summary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', resultBundle], 30_000))
+        write('devicehub-test-summary.json', summary)
+        assert.equal(summary.totalTestCount, 1)
+        assert.equal(summary.passedTests, 1)
+        assert.equal(summary.failedTests, 0)
+        assert.equal(summary.skippedTests, 0)
+        return { status: 'completed_pending_control_review', resultBundle, foldAcceptance: 'not-tested' }
+      },
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
       seedOfflineFixture: async (owned, verification) => {
         validateOwnership(owned, context)

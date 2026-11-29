@@ -7,7 +7,7 @@ import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
   GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '123456', GITHUB_RUN_ATTEMPT: '2', ARTIFACT_SOURCE_SHA: 'a'.repeat(40),
-  SOURCE_SHA: 'd'.repeat(40), GITHUB_SHA: 'd'.repeat(40), ARTIFACT_DEVICE_TARGET: 'duo' }
+  SOURCE_SHA: 'd'.repeat(40), GITHUB_SHA: 'd'.repeat(40), ARTIFACT_DEVICE_TARGET: 'duo', ARTIFACT_SUITE: 'layout' }
 const context = hostedContext(env, 'darwin')
 const udid = '12345678-1234-1234-1234-123456789ABC'
 const runtime = { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4', version: '27.2', buildversion: '24B91016s', isAvailable: true,
@@ -185,10 +185,13 @@ test('hosted gate rejects local/self-hosted/other repository and non-dispatch ex
   for (const [key, value] of [['GITHUB_ACTIONS', 'false'], ['RUNNER_ENVIRONMENT', 'self-hosted'],
     ['GITHUB_REPOSITORY', 'someone/AgentsDock'], ['GITHUB_EVENT_NAME', 'push'], ['GITHUB_RUN_ID', ''],
     ['GITHUB_RUN_ATTEMPT', ''], ['ARTIFACT_SOURCE_SHA', 'main'], ['SOURCE_SHA', 'a'.repeat(40)], ['GITHUB_SHA', ''],
-    ['SOURCE_SHA', `${'d'.repeat(40)}\n`], ['ARTIFACT_DEVICE_TARGET', 'unknown'], ['ARTIFACT_DEVICE_TARGET', '']]) {
+    ['SOURCE_SHA', `${'d'.repeat(40)}\n`], ['ARTIFACT_DEVICE_TARGET', 'unknown'], ['ARTIFACT_DEVICE_TARGET', ''],
+    ['ARTIFACT_SUITE', 'unknown'], ['ARTIFACT_SUITE', ''], ['ARTIFACT_SUITE', 'server-setup']]) {
     assert.throws(() => hostedContext({ ...env, [key]: value }, 'darwin'))
   }
   assert.throws(() => hostedContext(env, 'linux'))
+  assert.equal(hostedContext({ ...env, ARTIFACT_SUITE: 'devicehub-discovery' }, 'darwin').suite, 'devicehub-discovery')
+  assert.throws(() => hostedContext({ ...env, ARTIFACT_SUITE: 'devicehub-discovery', ARTIFACT_DEVICE_TARGET: 'phone' }, 'darwin'))
 })
 
 test('explicit targets revalidate exact observed runtime/build/model support without fallback', () => {
@@ -368,19 +371,21 @@ for (const scenario of ['running', 'already-stopped', 'exit-race', 'still-runnin
   })
 }
 
-for (const { failure, target } of [
+for (const { failure, target, suite = 'layout' } of [
   ...[null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete'].map(failure => ({ failure, target: 'duo' })),
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
+  ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
+  ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
 ]) {
-  test(`artifact native QA preserves ${target} ownership and cleanup across ${failure ?? 'success'}`, async () => {
+  test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}`, async () => {
     const targetFacts = NATIVE_QA_TARGETS[target]
-    const targetContext = hostedContext({ ...env, ARTIFACT_DEVICE_TARGET: target }, 'darwin')
+    const targetContext = hostedContext({ ...env, ARTIFACT_DEVICE_TARGET: target, ARTIFACT_SUITE: suite }, 'darwin')
     const targetRuntime = { ...runtime, identifier: targetFacts.runtime, version: targetFacts.version, buildversion: targetFacts.build,
       supportedDeviceTypes: [{ identifier: targetFacts.deviceType }] }
     const targetActual = { ...actual, name: targetContext.name, deviceTypeIdentifier: targetFacts.deviceType }
     const isDuo = targetFacts.family === 'duo'
     const calls = [], evidence = {}, stages = []
-    let verifies = 0, nativeRuns = 0, seeds = 0
+    let verifies = 0, nativeRuns = 0, seeds = 0, privateRuns = 0
     let headroomChecks = 0
     const report = await runArtifactNativeQA({
       app, directory: '/runner/evidence', products: '/runner/products', xctestrun: '/runner/products/original.xctestrun',
@@ -397,6 +402,17 @@ for (const { failure, target } of [
         if (failure === 'headroom' || (failure === 'headroom-after-create' && headroomChecks === 2)) throw new Error('low disk')
       },
       captureAX: async stage => ({ status: 'permission_denied', stage }),
+      discoverDeviceHub: async () => {
+        assert.equal(suite, 'devicehub-discovery')
+        if (failure === 'discovery') throw new Error('Discovery unavailable')
+        return { status: 'completed_pending_control_review', foldAcceptance: 'not-tested' }
+      },
+      runServerSetup: async () => {
+        assert.equal(suite, 'server-setup')
+        privateRuns += 1
+        if (failure === 'private-throw') throw new Error('secret-fixture-token-must-not-leak')
+        return { status: failure === 'private-reported' ? 'failed' : 'passed', visualAcceptance: 'pending-review' }
+      },
       seedOfflineFixture: async (_owned, verified) => {
         assert.equal(verified.source, context.source)
         assert.equal(nativeRuns, 1, 'Fresh form must finish before any fixture seed')
@@ -406,6 +422,7 @@ for (const { failure, target } of [
         return { label: 'synthetic-offline-layout-only', credentialsWritten: false }
       },
       cleanupOfflineFixture: () => {
+        assert.equal(suite, 'layout', 'Server suite must never use the offline fixture cleanup path')
         if (failure === 'offline-cleanup') throw new Error('Responder cleanup failed')
         return { status: seeds ? 'stopped' : 'not_started' }
       },
@@ -445,7 +462,8 @@ for (const { failure, target } of [
         return ''
       },
     })
-    assert.equal(report.status, failure ? 'failed' : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
+    assert.equal(report.status, failure ? 'failed' : suite === 'devicehub-discovery' ? 'discovery_completed_pending_review'
+      : isDuo ? 'passed_pending_visual_and_fold_review' : 'passed_pending_visual_review')
     assert.equal(report.nativeAcceptance, 'pending')
     assert.equal(report.foldAcceptance, isDuo ? 'pending' : 'not-applicable-standard-device')
     assert.equal(report.duoAcceptance, isDuo ? 'pending' : 'not-tested')
@@ -464,7 +482,22 @@ for (const { failure, target } of [
     if (failure === 'rehash' || failure === 'migration') assert.ok(!calls.some(call => call[2] === 'install'))
     if (failure === 'headroom-after-create') assert.ok(!calls.some(call => call[2] === 'boot'))
     if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
-    if (!failure) {
+    if (suite === 'devicehub-discovery') {
+      assert.equal(verifies, 2)
+      assert.equal(seeds, 0)
+      assert.equal(nativeRuns, 0)
+      assert.equal(privateRuns, 0)
+      assert.deepEqual(report.stages.map(stage => stage.stage), ['before-tests', failure ? 'failure' : 'after-devicehub-discovery'])
+      if (!failure) assert.equal(report.deviceHubDiscovery.foldAcceptance, 'not-tested')
+    } else if (suite === 'server-setup') {
+      assert.equal(privateRuns, 1)
+      assert.equal(verifies, 2)
+      assert.equal(seeds, 0)
+      assert.equal(nativeRuns, 0, 'Authenticated XCTest cannot pass through the public command wrapper')
+      assert.deepEqual(report.stages.map(stage => stage.stage), ['before-tests'])
+      assert.doesNotMatch(JSON.stringify(evidence), /secret-fixture-token/)
+      assert.equal(report.credentialScope, 'ephemeral-loopback-fixture')
+    } else if (!failure) {
       assert.equal(verifies, 3)
       assert.equal(seeds, 1)
       assert.equal(nativeRuns, 2)
