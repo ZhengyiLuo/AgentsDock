@@ -1,5 +1,17 @@
 # Public development log
 
+## 2026-11-29 — Remove unreachable connections during update waits
+
+- Local connection removal remains available during a pending server switch.
+  Removing that switch's target supersedes its late response and restores the
+  remaining workspace. Removal failures appear beside the affected connection.
+- Coordinated installation drops removed profiles from both readiness counts
+  and its durable plan, including when an old update response arrives late.
+  Removal does not contact the deleted server or cancel remote work.
+- Validation: 150 focused coordinator, connection-management and notice tests;
+  targeted store race regression; TypeScript checking passed. Native UI and
+  final beta.10 package checks are pending before publication.
+
 ## 2026-11-29 — Dismissible update progress with server wait reasons
 
 - Replaced the full-screen installing overlay with a dismissible notice in the

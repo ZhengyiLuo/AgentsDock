@@ -1197,7 +1197,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async removeServer(profileId) {
-    if (profileId !== get().activeProfileId) {
+    if (profileId !== get().activeProfileId && profileId !== get().switchingProfileId) {
       await window.agentsDock.servers.remove(profileId)
       set({ profiles: await window.agentsDock.servers.list() })
       return true

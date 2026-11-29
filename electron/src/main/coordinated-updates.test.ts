@@ -82,6 +82,33 @@ describe('signed coordinated release contract', () => {
     await f.manager.reconcileAll()
     expect(f.manager.status()[0]).toMatchObject({ phase: 'pending', blockerCounts: undefined, preparationPhase: undefined })
   })
+  it('removes deleted server profiles from a pending install and never waits on their stale records', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = fixture(['a', 'b'])
+      const preparing = f.manager.prepareForInstall(signed(), '1.2.0-beta.2')
+      await vi.waitFor(() => expect(f.manager.status()).toHaveLength(2))
+      await vi.waitFor(() => expect(f.clients.b.ensureServerUpdate).toHaveBeenCalled())
+      f.profiles.splice(1, 1)
+      f.clients.a.health.mockResolvedValue(health('a', { server_version: '1.2.0-beta.2' }))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await preparing
+      expect(f.manager.status()).toEqual([expect.objectContaining({ profileId: 'a', phase: 'current' })])
+      expect(f.saved()?.records.map(record => record.profileId)).toEqual(['a'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not restore a deleted profile when its update response arrives late', async () => {
+    const f = fixture(['a', 'b'])
+    let finish!: (status: ServerUpdateStatus) => void
+    f.clients.b.ensureServerUpdate.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const resuming = f.manager.resume(signed())
+    await vi.waitFor(() => expect(f.clients.b.ensureServerUpdate).toHaveBeenCalled())
+    f.profiles.splice(1, 1)
+    finish({ phase: 'pending', current_version: '1.1.0-beta.1', server_identity: 'server-b', server_instance_id: 'boot-b' })
+    await resuming
+    expect(f.manager.status().map(record => record.profileId)).toEqual(['a'])
+  })
   it('authenticates exact bytes, target version and compatibility before enrollment', () => {
     expect(verifyPairedRelease(signed(), '1.2.0-beta.2', publicKey).minimum_server_api_contract).toBe(8)
     expect(() => verifyPairedRelease(signed(), '1.2.0-beta.3', publicKey)).toThrow('does not match')

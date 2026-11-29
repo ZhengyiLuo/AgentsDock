@@ -252,9 +252,28 @@ export class CoordinatedUpdateManager {
     this.save()
   }
 
+  private discardRemovedProfiles(): void {
+    if (!this.plan) return
+    const profiles = this.profilesForUpdate()
+    const retained = this.plan.records.filter(record => profiles.some(profile =>
+      profile.id === record.profileId && profile.serverIdentity === record.serverIdentity))
+    if (retained.length === this.plan.records.length) return
+    for (const record of this.plan.records) {
+      if (!retained.includes(record)) {
+        this.observations.delete(record.profileId)
+        this.pendingObservations.delete(record.profileId)
+      }
+    }
+    this.plan.records = retained
+    this.save()
+  }
+
   async reconcileAll(): Promise<void> {
     if (!this.plan) return
+    this.discardRemovedProfiles()
     await Promise.all(this.profilesForUpdate().map(profile => this.reconcile(profile.id)))
+    // A profile can be removed while its health/update request is in flight.
+    this.discardRemovedProfiles()
   }
 
   private reconcile(profileId: string): Promise<void> {
