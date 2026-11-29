@@ -136,8 +136,8 @@ final class DuoInstalledAppTests: XCTestCase {
         try wait("Home did not background the owned app") { self.app.state != .runningForeground }
         app.activate()
         try wait("Owned app did not reactivate") { self.app.state == .runningForeground }
-        try require(!fieldIsBlank(item("server-profile-token")), "Background transition lost the unsaved dummy token")
-        try tap(item("server-profile-token"))
+        try expectSecureFieldLength(item("server-profile-token"), equals: dummyToken.count)
+        try focusTokenInForm()
         try expectTokenClear(stage)
 
         stage = "back-cancels-unsaved-form"
@@ -151,7 +151,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try require(fieldIsBlank(item("server-profile-token")), "Canceled token remained in a fresh draft")
 
         stage = "close-while-keyboard-visible"
-        try tap(item("server-profile-token"))
+        try focusTokenInForm()
         try wait("Full software keyboard did not appear") { self.visibleAlphabeticKey() != nil }
         item("server-profile-token").typeText(dummyToken)
         try expectSecureFieldLength(item("server-profile-token"), equals: dummyToken.count)
@@ -784,6 +784,22 @@ final class DuoInstalledAppTests: XCTestCase {
         try wait("Control is absent or cannot be tapped") { element.exists && element.isHittable }
         try waitForStableFrame(element)
         element.tap()
+    }
+
+    private func focusTokenInForm() throws {
+        let token = item("server-profile-token"), scroll = item("server-profile-scroll")
+        // A freshly opened or resumed landscape form may start at its top with
+        // the keyboard closed. Reach the field through the form's own scroll.
+        // An open keyboard must already leave the focused field accessible.
+        if !token.isHittable && ownedKeyboardFrames().isEmpty {
+            try require(scroll.exists && scroll.isHittable, "Server editor cannot scroll to the token")
+            for _ in 0..<3 {
+                if token.isHittable { break }
+                scroll.swipeUp()
+                try waitForStableFrame(token)
+            }
+        }
+        try tap(token)
     }
 
     private func waitForStableFrame(_ element: XCUIElement) throws {
