@@ -59,7 +59,9 @@ test('Android chat body consumes edge-to-edge IME insets instead of sitting unde
   assert.equal(config.android.softwareKeyboardLayoutMode, 'resize')
   assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
   assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
-  assert.match(chatScreen, /paddingBottom: Platform\.OS === 'ios'[\s\S]*?: keyboardVisible \? 0 : insets\.bottom/)
+  assert.match(chatScreen, /const safeBottom = bottomSafeArea \?\? insets\.bottom/)
+  assert.match(chatScreen, /const dockBottom = Platform\.OS === 'ios'[\s\S]*?: keyboardVisible \? 0 : safeBottom/)
+  assert.match(chatScreen, /paddingBottom: dockBottom/)
 })
 
 test('Android sideload updater is signer-pinned while the Play flavor has no install permission', () => {

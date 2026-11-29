@@ -22,10 +22,10 @@ concurrency:
 jobs:
   simulator:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       AGENTSDOCK_APP_VARIANT: production
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
@@ -70,7 +70,25 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$SOURCE_SHA" = "$GITHUB_SHA"
-          node --test scripts/tests/ios_mobile_qa_workflow.test.mjs
+          node --test scripts/tests/ios_mobile_qa_workflow.test.mjs scripts/tests/ios_toolchain_guard.test.mjs
+
+      - name: Require Xcode 27 and iOS 27.1 or newer SDKs
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          const xcodeOutput = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).trim();
+          const xcode = /^Xcode ([0-9]+)(?:\.[0-9]+){1,2}\nBuild version [A-Za-z0-9]+$/.exec(xcodeOutput);
+          assert.ok(xcode && Number(xcode[1]) >= 27, 'Duo requires Xcode 27 or newer');
+          for (const platform of ['iphoneos', 'iphonesimulator']) {
+            const version = execFileSync('xcrun', ['--sdk', platform, '--show-sdk-version'], { encoding: 'utf8' }).trim();
+            const sdk = /^([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$/.exec(version);
+            assert.ok(sdk && (Number(sdk[1]) > 27 || (Number(sdk[1]) === 27 && Number(sdk[2]) >= 1)), `${platform} SDK must be 27.1 or newer for the full Duo display`);
+            console.log(`${platform} SDK ${version}`);
+          }
+          console.log(xcodeOutput);
+          JS
 
       - name: Install locked dependencies and validate source
         working-directory: mobile-react
@@ -80,7 +98,11 @@ jobs:
           pnpm typecheck
           pnpm test:side-chat
           node scripts/run-history-tests.mjs src/lib/chat-layout.test.ts
+          node scripts/run-history-tests.mjs src/lib/layout-geometry.test.ts
+          node scripts/run-history-tests.mjs src/lib/workspace-regions.test.ts
+          node scripts/run-history-tests.mjs src/lib/composer-viewport-regression.test.ts
           node scripts/run-component-tests.mjs tests/adaptive-chat-workspace.test.tsx
+          node --test tests/layout-geometry-native.test.mjs tests/layout-geometry-observer.test.mjs tests/ios-duo-smoke.test.mjs
           node --test tests/markdown-reconciliation.test.mjs tests/markdown-content-compact.test.mjs tests/timeline-text-selection.test.mjs
           node --test tests/server-manual-connection.test.mjs tests/server-profiles.test.mjs tests/interaction-reliability.test.mjs
           node --test tests/expo-ui-touch-lifecycle.test.mjs tests/media-save-config.test.mjs tests/server-qr-scanner.test.mjs tests/backend-mark.test.mjs
@@ -93,6 +115,16 @@ jobs:
           pnpm exec expo prebuild --platform ios --no-install
           pod install --project-directory=ios
           pnpm verify:ios-native
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          for (const file of ['ios/Podfile.lock', 'ios/Pods/Manifest.lock']) {
+            assert.match(readFileSync(file, 'utf8'), /^  - AgentsDockLayoutGeometry \(1\.0\.0\):$/m, `${file} must include the native layout geometry module`);
+          }
+          const project = readFileSync('ios/Pods/Pods.xcodeproj/project.pbxproj', 'utf8');
+          assert.match(project, /AgentsDockLayoutGeometryView\.swift in Sources/);
+          assert.match(project, /AgentsDockLayoutGeometryModule\.swift in Sources/);
+          JS
           node --test tests/ios-release-metadata.test.mjs
 
       - name: Build only the unsigned arm64 Release Simulator app
@@ -121,6 +153,57 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/agentsdock-ios-qa-derived-data" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
+
+      - name: Require the built app to use the Duo SDK
+        env:
+          IOS_VALIDATION_APP: ${{ runner.temp }}/agentsdock-ios-qa-derived-data/Build/Products/Release-iphonesimulator/AgentsDock.app
+          IOS_VALIDATION_PLATFORM: IOSSIMULATOR
+          IOS_VALIDATION_SDK_PREFIX: iphonesimulator
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import path from 'node:path';
+          const app = process.env.IOS_VALIDATION_APP;
+          const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')], { encoding: 'utf8' }));
+          assert.equal(info.CFBundleExecutable, 'AgentsDock');
+          const output = execFileSync('xcrun', ['vtool', '-show-build', path.join(app, info.CFBundleExecutable)], { encoding: 'utf8' });
+          const platforms = [...output.matchAll(/^\s*platform (\S+)\s*$/gm)].map(match => match[1]);
+          assert.deepEqual(platforms, [process.env.IOS_VALIDATION_PLATFORM]);
+          const sdks = [...output.matchAll(/^\s*sdk (\S+)\s*$/gm)].map(match => match[1]);
+          assert.equal(sdks.length, 1, 'Expected one arm64 Mach-O SDK record');
+          const sdk = /^([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$/.exec(sdks[0]);
+          assert.ok(sdk && (Number(sdk[1]) > 27 || (Number(sdk[1]) === 27 && Number(sdk[2]) >= 1)), 'Built app SDK must be 27.1 or newer for the full Duo display');
+          assert.equal(info.DTSDKName, `${process.env.IOS_VALIDATION_SDK_PREFIX}${sdks[0]}`);
+          assert.match(info.DTXcode, /^[0-9]{4,}$/);
+          assert.ok(Number(info.DTXcode) >= 2700, 'Built app must use Xcode 27 or newer');
+          console.log(`Verified built app SDK ${info.DTSDKName}, Xcode ${info.DTXcode}`);
+          JS
+
+      - id: duo
+        name: Smoke test the exact Release app on a disposable iPhone Duo
+        timeout-minutes: 12
+        working-directory: mobile-react
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ios-duo-smoke.mjs
+
+      - name: Always clean up only this run's disposable Duo
+        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
+        working-directory: mobile-react
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ios-duo-smoke.mjs --cleanup
+
+      - name: Preserve bounded Duo smoke evidence even on failure
+        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agentsdock-ios-duo-smoke-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agentsdock-ios-duo-smoke/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify and package only the app with its source manifest
         working-directory: mobile-react

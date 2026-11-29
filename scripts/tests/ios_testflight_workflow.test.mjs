@@ -8,7 +8,7 @@ const workflow = readFileSync(new URL('../../.github/workflows/ios-testflight.ym
 test('upload requires manual canonical hosted dispatch with an exact reviewed source pin', () => {
   assert.match(workflow, /if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo\/AgentsDock'/)
   assert.match(workflow, /environment: direct-production/)
-  assert.match(workflow, /runs-on: macos-26/)
+  assert.match(workflow, /runs-on: xcode-27/)
   assert.match(workflow, /test "\$RUNNER_ENVIRONMENT" = github-hosted/)
   assert.match(workflow, /test "\$SOURCE_SHA" = "\$GITHUB_SHA"/)
   assert.match(workflow, /test "\$\(git rev-parse HEAD\)" = "\$SOURCE_SHA"/)
@@ -16,7 +16,7 @@ test('upload requires manual canonical hosted dispatch with an exact reviewed so
   assert.match(workflow, /cancel-in-progress: false/)
   assert.match(workflow, /branches: \[release\/mobile-goal-queue-190\]/)
   assert.match(workflow, /paths: \[\.github\/workflows\/ios-testflight\.yml\]/)
-  assert.match(workflow, /DEVELOPER_DIR: \/Applications\/Xcode_26\.6\.app\/Contents\/Developer/)
+  assert.match(workflow, /DEVELOPER_DIR: \/Applications\/Xcode_27\.2\.app\/Contents\/Developer/)
   assert.equal((workflow.match(/test "\$\(git rev-parse HEAD\)" = "\$SOURCE_SHA"/g) ?? []).length, 3)
   assert.doesNotMatch(workflow, /(?:contents|packages|actions): write/)
 })
@@ -83,7 +83,7 @@ test('Apple credentials are step-local and disposable, not package-manager envir
 
 test('inline shell and JavaScript parse without running signing or upload', () => {
   const bodies = [...workflow.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)].map(match => match[1].split('\n').map(line => line.slice(10)).join('\n'))
-  assert.equal(bodies.length, 9)
+  assert.equal(bodies.length, 11)
   for (const body of bodies) {
     const bash = spawnSync('/bin/bash', ['--noprofile', '--norc', '-n'], { input: body, encoding: 'utf8' })
     assert.equal(bash.status, 0, bash.stderr)

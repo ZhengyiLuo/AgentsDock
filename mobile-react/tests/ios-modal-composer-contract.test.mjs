@@ -53,7 +53,7 @@ test('composer keeps auxiliary content scrollable above a pinned toolbar and pre
 test('iOS composer corrects the app safe-area coordinate space without fallible automatic measurement', () => {
   assert.match(app, /edges=\{\['top', 'left', 'right'\]\}/)
   assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
-  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top : 0\}/)
+  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top \+ viewportTop : 0\}/)
   assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
   assert.match(composer, /toolbar: \{ minHeight: 48, flexShrink: 0/)
   assert.match(composerToolbarLayout, /COMPOSER_COMPACT_TOOLBAR_HEIGHT = 44/)
