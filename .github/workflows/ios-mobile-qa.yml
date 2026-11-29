@@ -45,7 +45,8 @@ concurrency:
         ((inputs.artifact_suite == 'layout' && contains(fromJSON('["duo","duo-27-1","phone","ipad","phone-and-ipad","all-supported"]'), inputs.artifact_device_target)) ||
          (inputs.artifact_suite == 'server-setup' && contains(fromJSON('["phone","ipad","phone-and-ipad"]'), inputs.artifact_device_target)) ||
          ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && contains(fromJSON('["duo","duo-27-1"]'), inputs.artifact_device_target))) &&
-        ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && 'agentsdock-ios-devicehub-discovery' || 'agentsdock-ios-artifact-native-qa') ||
+        ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && 'agentsdock-ios-devicehub-discovery' ||
+         (inputs.artifact_suite == 'server-setup' && 'agentsdock-ios-server-setup-qa' || 'agentsdock-ios-layout-qa')) ||
         'agentsdock-ios-mobile-qa' }}
   cancel-in-progress: false
 

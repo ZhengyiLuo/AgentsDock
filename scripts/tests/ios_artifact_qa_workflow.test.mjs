@@ -121,7 +121,6 @@ test('authenticated setup is explicit, isolated and cannot upload its private tr
 })
 
 test('DeviceHub discovery has an independent bounded runner and concurrency group', () => {
-  assert.match(workflow, /inputs\.artifact_suite == 'duo-postures'\) && 'agentsdock-ios-devicehub-discovery' \|\| 'agentsdock-ios-artifact-native-qa'/)
   assert.match(workflow, /cancel-in-progress: false/)
   const step = job.split('name: Build only the separate DeviceHub discovery runner\n')[1].split('\n      - ')[0]
   assert.match(step, /if: inputs\.artifact_suite == 'devicehub-discovery'/)
@@ -143,8 +142,8 @@ test('complete artifact requests cannot replace a source build pending in its se
       startsWith: (value, prefix) => value.startsWith(prefix), contains: (array, value) => array.includes(value), fromJSON: JSON.parse })
   const source = group({ artifact_run_id: '', artifact_source_sha: '' })
   assert.equal(source, 'agentsdock-ios-mobile-qa')
-  assert.equal(group(), 'agentsdock-ios-artifact-native-qa')
-  assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-artifact-native-qa')
+  assert.equal(group(), 'agentsdock-ios-layout-qa')
+  assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-server-setup-qa')
   assert.equal(group({ artifact_suite: 'devicehub-discovery', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
   assert.equal(group({ artifact_suite: 'duo-postures', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
   // Layout and authentication intentionally share their own queue. GitHub can
