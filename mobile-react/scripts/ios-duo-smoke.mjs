@@ -121,7 +121,11 @@ async function main() {
     captureAX: async () => {
       const deviceHub = path.resolve(process.env.DEVELOPER_DIR, '../Applications/DeviceHub.app')
       try { run('/usr/bin/open', ['-g', '-a', deviceHub], 15_000) } catch (error) { write('devicehub-open.json', { error: String(error.message).slice(0, 2000) }) }
-      const output = run('/usr/bin/osascript', ['-l', 'JavaScript', path.join(path.dirname(fileURLToPath(import.meta.url)), 'ios-devicehub-ax.js'), name], 30_000)
+      await new Promise(resolve => setTimeout(resolve, 2_000))
+      // main() has already required the canonical ephemeral GitHub-hosted run.
+      // Its DeviceHub can have a generic window title; retain its bounded tree
+      // to find the exact owned Simulator row without inspecting other apps.
+      const output = run('/usr/bin/osascript', ['-l', 'JavaScript', path.join(path.dirname(fileURLToPath(import.meta.url)), 'ios-devicehub-ax.js'), name, '--hosted-full-window-trees'], 30_000)
       const result = JSON.parse(output)
       write('devicehub-ax.json', result)
       return { status: result.status }

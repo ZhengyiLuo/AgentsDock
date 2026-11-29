@@ -184,6 +184,7 @@ jobs:
             -authenticationKeyPath "$KEY_DIRECTORY/AuthKey.p8" \
             -authenticationKeyID "$APPLE_API_KEY_ID" \
             -authenticationKeyIssuerID "$APPLE_API_ISSUER" \
+            IPHONEOS_DEPLOYMENT_TARGET=16.4 \
             DEVELOPMENT_TEAM=KRR35MWWHD CODE_SIGN_STYLE=Automatic archive
 
       - name: Require the built app to use the Duo SDK
