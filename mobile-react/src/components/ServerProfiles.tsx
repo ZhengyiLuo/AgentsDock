@@ -215,10 +215,31 @@ export function ServerProfilesManager({
   const testLease = useRef(0)
   const testController = useRef<AbortController | null>(null)
   const mounted = useRef(true)
+  const resultRevealAllowance = useRef<number | null>(null)
+  const resultRevealLease = useRef<number | null>(null)
+  const resultRevealFrame = useRef<number | null>(null)
+  const cancelResultReveal = useCallback(() => {
+    resultRevealAllowance.current = null
+    resultRevealLease.current = null
+    if (resultRevealFrame.current != null) cancelAnimationFrame(resultRevealFrame.current)
+    resultRevealFrame.current = null
+  }, [])
+  const revealTestResult = useCallback((lease: number | null) => {
+    if (lease == null || !mounted.current || testLease.current !== lease || resultRevealLease.current !== lease || resultRevealFrame.current != null) return
+    resultRevealFrame.current = requestAnimationFrame(() => {
+      resultRevealFrame.current = null
+      if (!mounted.current || testLease.current !== lease || resultRevealLease.current !== lease) return
+      resultRevealAllowance.current = null
+      resultRevealLease.current = null
+      // Native formSheet can reset its scroll frame when a result is inserted.
+      // Reveal this explicit Test result once, after its native layout commit.
+      formScroll.current?.scrollToEnd({ animated: false })
+    })
+  }, [])
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false; testLease.current += 1; testController.current?.abort() }
-  }, [])
+    return () => { mounted.current = false; testLease.current += 1; testController.current?.abort(); cancelResultReveal() }
+  }, [cancelResultReveal])
   const editedProfile = useMemo(() => profiles.find(profile => profile.id === draft?.profileId) ?? null, [draft?.profileId, profiles])
   const duplicateProfile = useMemo(
     () => findProfileByIdentity(profiles, tested?.server_identity, draft?.profileId),
@@ -248,6 +269,7 @@ export function ServerProfilesManager({
   const identityResetUnconfirmed = Boolean(testedIdentityChanged && !draft?.resetServerIdentity)
 
   const invalidateTest = () => {
+    cancelResultReveal()
     testLease.current += 1
     testController.current?.abort()
     setTested(null)
@@ -283,8 +305,10 @@ export function ServerProfilesManager({
 
   const testConnection = async (candidate = draft, expectedIdentity = qrIdentity) => {
     if (!candidate?.serverUrl.trim()) return
+    cancelResultReveal()
     dismissAppKeyboard()
     const request = ++testLease.current
+    resultRevealAllowance.current = request
     testController.current?.abort()
     const controller = new AbortController()
     testController.current = controller
@@ -309,11 +333,15 @@ export function ServerProfilesManager({
       if (!result.server_identity?.trim()) throw new Error('This AgentsServer did not report a stable server identity.')
       if (expectedIdentity && result.server_identity !== expectedIdentity) throw new Error('This server does not match the scanned QR. Generate a fresh QR on the intended server.')
       if (request === testLease.current) {
+        if (resultRevealAllowance.current === request) resultRevealLease.current = request
         setDraft(current => current ? { ...current, serverUrl: selected.serverURL } : current)
         setTested(result)
       }
     } catch (error) {
-      if (request === testLease.current) setFeedback({ tone: 'error', message: errorMessage(error) })
+      if (request === testLease.current) {
+        if (resultRevealAllowance.current === request) resultRevealLease.current = request
+        setFeedback({ tone: 'error', message: errorMessage(error) })
+      }
     } finally {
       if (request === testLease.current) setBusy(null)
     }
@@ -349,6 +377,7 @@ export function ServerProfilesManager({
 
   const save = async () => {
     if (!draft?.serverUrl.trim() || busy) return
+    cancelResultReveal()
     if (!draft.profileId && !tested?.ok) {
       setFeedback({ tone: 'error', message: 'Test this connection successfully before adding the server.' })
       return
@@ -438,8 +467,11 @@ export function ServerProfilesManager({
     )
   }
 
+  // Capture the rendered request, not whichever request owns a delayed event.
+  const renderedResultLease = resultRevealLease.current
   const feedbackNotice = feedback ? <View
     testID="server-profile-feedback"
+    onLayout={() => revealTestResult(renderedResultLease)}
     accessibilityRole="alert"
     accessibilityLiveRegion="polite"
     style={[styles.feedback, {
@@ -462,6 +494,7 @@ export function ServerProfilesManager({
     mode={Platform.OS === 'ios' ? 'layout' : 'insets'}
     ref={formScroll}
     onLayout={ensureFocusedFieldVisible}
+    onScrollBeginDrag={cancelResultReveal}
     testID="server-profile-scroll"
     style={styles.manager}
     contentContainerStyle={[styles.managerContent, { paddingBottom: spacing.xl + (Platform.OS === 'ios' ? insets.bottom : 0) }]}
@@ -610,7 +643,7 @@ export function ServerProfilesManager({
       </View> : null}
 
       {feedbackNotice}
-      {tested ? <View testID="server-profile-test-result" accessibilityRole="alert" style={[styles.testResult, { backgroundColor: `${duplicateProfile || testedIdentityChanged ? colors.orange : colors.green}18` }]}>
+      {tested ? <View testID="server-profile-test-result" accessibilityRole="alert" onLayout={() => revealTestResult(renderedResultLease)} style={[styles.testResult, { backgroundColor: `${duplicateProfile || testedIdentityChanged ? colors.orange : colors.green}18` }]}>
         <Check size={16} color={duplicateProfile || testedIdentityChanged ? colors.orange : colors.green} />
         <Text style={[typography.caption, { flex: 1, color: duplicateProfile || testedIdentityChanged ? colors.orange : colors.green }]}>
           {duplicateProfile
