@@ -26,10 +26,16 @@
   runtime. Requests now retain automatic delivery when Claude becomes ready.
   This requires the paired server update. Live Claude latency and interruption
   parity remain unverified because the available test sign-in is expired.
-- Native upgrade/rollback rehearsals and public distribution are pending. Their
-  scoped reports do not establish populated provider-history migration, actual
-  busy-provider upgrades, logout/reboot or native Windows updater acceptance.
-  No existing installation or production server was changed.
+- All eleven Mac jobs in [upgrade/recovery rehearsal](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46233010290)
+  and both [Linux rollback jobs](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46233012631)
+  passed on attempt 1. Independently verified all 13 original artifact archive
+  digests and all 31 reports against the frozen source and candidate receipt.
+  Eight checks retain blocked full acceptance: populated provider history,
+  actual busy/queued provider work, interactive setup and logout/reboot remain
+  unobserved. Reports preserve publicationEligible/releaseAcceptance false;
+  native Windows updater acceptance is also not established.
+- Public distribution is in progress. No existing installation or production
+  server was changed.
 
 ## 2026-11-27 — Prepare beta.8 Mac candidate and verify desktop controls
 
