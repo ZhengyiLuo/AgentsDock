@@ -38,7 +38,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.artifact_suite == 'devicehub-discovery' && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' && 'agentsdock-ios-devicehub-discovery' || 'agentsdock-ios-mobile-qa' }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+        inputs.source_sha == github.sha && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' &&
+        ((inputs.artifact_suite == 'layout' && contains(fromJSON('["duo","duo-27-1","phone","ipad","phone-and-ipad","all-supported"]'), inputs.artifact_device_target)) ||
+         (inputs.artifact_suite == 'server-setup' && contains(fromJSON('["phone","ipad","phone-and-ipad"]'), inputs.artifact_device_target)) ||
+         (inputs.artifact_suite == 'devicehub-discovery' && contains(fromJSON('["duo","duo-27-1"]'), inputs.artifact_device_target))) &&
+        (inputs.artifact_suite == 'devicehub-discovery' && 'agentsdock-ios-devicehub-discovery' || 'agentsdock-ios-artifact-native-qa') ||
+        'agentsdock-ios-mobile-qa' }}
   cancel-in-progress: false
 
 jobs:

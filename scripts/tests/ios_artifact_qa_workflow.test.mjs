@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 const workflow = readFileSync(new URL('../../.github/workflows/ios-mobile-qa.yml', import.meta.url), 'utf8')
 const job = workflow.split('\n  artifact:\n')[1]
@@ -120,7 +121,7 @@ test('authenticated setup is explicit, isolated and cannot upload its private tr
 })
 
 test('DeviceHub discovery has an independent bounded runner and concurrency group', () => {
-  assert.match(workflow, /group: \$\{\{ inputs\.artifact_suite == 'devicehub-discovery' && inputs\.artifact_run_id != '' && inputs\.artifact_source_sha != '' && 'agentsdock-ios-devicehub-discovery' \|\| 'agentsdock-ios-mobile-qa' \}\}/)
+  assert.match(workflow, /inputs\.artifact_suite == 'devicehub-discovery' && 'agentsdock-ios-devicehub-discovery' \|\| 'agentsdock-ios-artifact-native-qa'/)
   assert.match(workflow, /cancel-in-progress: false/)
   const step = job.split('name: Build only the separate DeviceHub discovery runner\n')[1].split('\n      - ')[0]
   assert.match(step, /if: inputs\.artifact_suite == 'devicehub-discovery'/)
@@ -128,6 +129,32 @@ test('DeviceHub discovery has an independent bounded runner and concurrency grou
   assert.match(step, /-destination 'platform=macOS,arch=arm64'/)
   assert.match(step, /CODE_SIGN_IDENTITY=-/)
   assert.match(job, /python3 -m unittest discover -s mobile-react\/tests\/devicehub-qa -p test_configure\.py/)
+})
+
+test('complete artifact requests cannot replace a source build pending in its separate group', () => {
+  const expression = workflow.match(/concurrency:\n  group: >-\n    \$\{\{ ([^]*?) \}\}\n  cancel-in-progress: false/)?.[1]
+  assert.ok(expression)
+  const github = { event_name: 'workflow_dispatch', repository: 'ZhengyiLuo/AgentsDock',
+    ref: 'refs/heads/release/qa', sha: 'a'.repeat(40) }
+  const inputs = { source_sha: github.sha, artifact_run_id: '123', artifact_source_sha: 'b'.repeat(40),
+    artifact_suite: 'layout', artifact_device_target: 'all-supported' }
+  const group = (inputChanges = {}, githubChanges = {}) => runInNewContext(expression,
+    { inputs: { ...inputs, ...inputChanges }, github: { ...github, ...githubChanges },
+      startsWith: (value, prefix) => value.startsWith(prefix), contains: (array, value) => array.includes(value), fromJSON: JSON.parse })
+  const source = group({ artifact_run_id: '', artifact_source_sha: '' })
+  assert.equal(source, 'agentsdock-ios-mobile-qa')
+  assert.equal(group(), 'agentsdock-ios-artifact-native-qa')
+  assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-artifact-native-qa')
+  assert.equal(group({ artifact_suite: 'devicehub-discovery', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
+  // Layout and authentication intentionally share their own queue. GitHub can
+  // replace pending runs within that queue, so the caller serializes dispatches.
+  for (const changes of [{ artifact_run_id: '' }, { artifact_source_sha: '' }, { source_sha: 'c'.repeat(40) },
+    { artifact_suite: 'unknown' }, { artifact_device_target: 'unknown' },
+    { artifact_suite: 'server-setup', artifact_device_target: 'duo' },
+    { artifact_suite: 'devicehub-discovery', artifact_device_target: 'phone' }]) assert.equal(group(changes), source)
+  for (const changes of [{ event_name: 'push' }, { repository: 'fork/AgentsDock' }, { ref: 'refs/pull/1/head' }]) {
+    assert.equal(group({}, changes), source)
+  }
 })
 
 test('artifact job shell and SDK checks parse without running any native or network action', () => {
