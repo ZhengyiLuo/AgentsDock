@@ -420,6 +420,24 @@ function ownedAppPID(launchctl) {
   return pids.length ? Number(pids[0]) : null
 }
 
+// A first launch on a freshly booted Duo can outlast simctl's client. Check
+// the installed candidate's live process before treating a timeout as failure.
+export function launchInstalledApp({ run, owned, context }) {
+  validateOwnership(owned, context)
+  try {
+    const output = run('xcrun', ['simctl', 'launch', owned.udid, BUNDLE_ID], 180_000)
+    return { pid: launchedPID(output), status: 'launched' }
+  } catch (error) {
+    if (error?.cause?.code !== 'ETIMEDOUT') throw error
+    const devices = JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices
+    assertSeedDevice({ owned, context, devices })
+    const processes = run('xcrun', ['simctl', 'spawn', owned.udid, 'launchctl', 'list'], 30_000)
+    const pid = ownedAppPID(processes)
+    assert.ok(pid, 'Timed-out launch has no live process for the installed app')
+    return { pid, status: 'reconciled_running' }
+  }
+}
+
 export function assertSeedBoundary({ owned, context, devices, launchctl }) {
   assertSeedDevice({ owned, context, devices })
   assert.equal(ownedAppPID(launchctl), null, 'Stop the exact owned app before writing its cache')
@@ -501,14 +519,16 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       sdk: installVerification.manifest.sdk, source: installVerification.source,
     }
     report.installation = installVerifiedApp({ run, owned, context, app, verifyArtifact, verifyInstalledPayload, write })
-    report.initialAppPID = launchedPID(simctl(['launch', '--terminate-running-process', udid, BUNDLE_ID]))
+    report.initialLaunch = launchInstalledApp({ run, owned, context })
+    report.initialAppPID = report.initialLaunch.pid
     await wait(5_000)
     assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
     await capture('before-tests')
     if (context.suite === 'duo-postures') {
       report.controlDiscovery = await discoverDeviceHub(owned)
       report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
-      const sessionPID = launchedPID(simctl(['launch', udid, BUNDLE_ID]))
+      report.draftSessionLaunch = launchInstalledApp({ run, owned, context })
+      const sessionPID = report.draftSessionLaunch.pid
       const verifySession = () => assert.equal(ownedAppPID(simctl(['spawn', udid, 'launchctl', 'list'])), sessionPID,
         'The original chat app process must survive each pose')
       verifySession()

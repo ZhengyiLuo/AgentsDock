@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { appPayloadHashes, assertSeedBoundary, captureDeviceHubProcessDiagnostics, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { appPayloadHashes, assertSeedBoundary, captureDeviceHubProcessDiagnostics, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, launchInstalledApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -25,6 +25,32 @@ const owned = { schemaVersion: 1, ...context, udid, runtime: runtime.identifier,
 const actual = { udid, name: context.name, deviceTypeIdentifier: DUO_DEVICE_TYPE, state: 'Booted' }
 const axSnapshot = (windows = [], status = 'captured') => ({ bundleId: 'com.apple.dt.Devices', status,
   processes: [{ windowCount: windows.length, menuBarCount: 1, windows }] })
+
+test('cold launch reconciles a timeout against the exact simulator and running app without a second launch', () => {
+  const timeOut = new Error('simctl client timed out', { cause: Object.assign(new Error(), { code: 'ETIMEDOUT' }) })
+  const scenarios = [
+    { processes: '', error: /no live process/ },
+    { processes: '123 0 UIKitApplication:com.example.other[ab][1]', error: /no live process/ },
+    { processes: `123 0 UIKitApplication:${BUNDLE_ID}[ab][1]\n234 0 UIKitApplication:${BUNDLE_ID}[ab][2]`, error: /at most one/ },
+    { processes: `123 0 UIKitApplication:${BUNDLE_ID}[ab][1]` },
+  ]
+  for (const { processes, error } of scenarios) {
+    const calls = []
+    const run = (_command, args, timeout) => {
+      calls.push(args[1])
+      if (args[1] === 'launch') {
+        assert.deepEqual(args, ['simctl', 'launch', udid, BUNDLE_ID]); assert.equal(timeout, 180_000)
+        throw timeOut
+      }
+      if (args[1] === 'list') return JSON.stringify({ devices: { [runtime.identifier]: [actual] } })
+      assert.deepEqual(args, ['simctl', 'spawn', udid, 'launchctl', 'list']); return processes
+    }
+    const launch = () => launchInstalledApp({ run, owned, context })
+    if (error) assert.throws(launch, error)
+    else assert.deepEqual(launch(), { pid: 123, status: 'reconciled_running' })
+    assert.deepEqual(calls, ['launch', 'list', 'spawn'])
+  }
+})
 
 test('DeviceHub diagnostics retain only bounded process identities and scoped component logs', () => {
   const discovery = { ...context, suite: 'devicehub-discovery' }
