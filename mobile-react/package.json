@@ -101,6 +101,7 @@
         "buildFromSource": [
           "@expo/ui",
           "expo-camera",
+          "expo-image",
           "expo-media-library",
           "expo-video"
         ]

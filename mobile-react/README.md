@@ -53,6 +53,9 @@ packaged scene manifest when updating dependencies. The app uses one scene;
 adaptive navigation does not create additional app windows.
 Constants, file-system, and DOM WebView are aligned with this Expo patch so
 autolinking and JavaScript consumers resolve compatible installed packages.
+Expo Image also builds from source against the installed core; its precompiled
+framework targets a different Swift ABI. Native parity and archive ABI checks
+must pass before an image-library or runtime update can ship.
 
 `@expo/ui` is pinned to 57.0.7 for the iOS hosted-view touch-handler cleanup
 ([Expo #47713](https://github.com/expo/expo/pull/47713)). Older native builds can
