@@ -59,6 +59,7 @@
         {
           "ios": {
             "enableSceneSupport": true,
+            "buildReactNativeFromSource": true,
             "deploymentTarget": "16.4"
           }
         }
