@@ -21,6 +21,7 @@ import { InspectorDock } from './components/InspectorDock'
 import { InspectorWorkspace, type InspectorWorkspaceTab } from './components/InspectorWorkspace'
 import { SideChatPopover } from './components/SideChatPopover'
 import { SideChatController } from './lib/side-chat'
+import { UpdateInstallProgress } from './components/UpdateInstallProgress'
 import { Sidebar } from './components/Sidebar'
 import { TerminalDock } from './components/TerminalDock'
 import { TeamNetwork, type PendingSecurePeerInvite, type TeamNetworkMailboxTarget, type TeamNetworkMessageTarget, type TeamNetworkSection } from './components/TeamNetwork'
@@ -604,9 +605,9 @@ function AppWorkspace() {
           <button type="button" disabled={retryingStorage} onClick={() => { void retryStorage() }}>{t('storage.retrySaving')}</button>
         </div>}
         <UpdateNotice />
+        <UpdateInstallNotice />
       </div>
       <Dialogs key={`dialogs:${activeRenderKey}`} />
-      <UpdateInstallGate />
     </main>
   )
 }
@@ -783,7 +784,7 @@ function UpdateNotice() {
   </aside>
 }
 
-function UpdateInstallGate() {
+function UpdateInstallNotice() {
   const [status, setStatus] = useState<AppUpdateStatus | null>(null)
   useEffect(() => {
     let active = true
@@ -792,11 +793,5 @@ function UpdateInstallGate() {
     return () => { active = false; unsubscribe() }
   }, [])
   if (status?.state !== 'installing') return null
-  return <div className="coordinated-update-gate" role="status" aria-live="polite">
-    <div className="coordinated-update-gate-card">
-      <strong>Updating AgentsDock {status.availableVersion}…</strong>
-      <span>{status.message || 'Preparing matching servers and the app.'}</span>
-      <small>Running chats may resume after the server update. Check completed file changes before repeating actions.</small>
-    </div>
-  </div>
+  return <UpdateInstallProgress key={status.availableVersion} status={status} />
 }

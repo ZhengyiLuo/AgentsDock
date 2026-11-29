@@ -2,8 +2,19 @@ import { LoaderCircle } from 'lucide-react'
 import type { CoordinatedServerUpdate } from '@shared/types'
 import { t } from '../lib/i18n'
 
-function updateDescription(server: CoordinatedServerUpdate): string {
+export function updateDescription(server: CoordinatedServerUpdate): string {
   const raw = server.message.trim()
+  if (server.phase === 'pending' && server.preparationPhase === 'ready' && server.blockerCounts) {
+    const counts = server.blockerCounts
+    const parts = ([['active_runs', 'runs'], ['queued_turns', 'queued'],
+      ['provider_background_tasks', 'background'], ['in_flight_server_changes', 'changes']] as const)
+      .flatMap(([field, label]) => {
+        const count = counts[field]
+        return Number.isSafeInteger(count) && count > 0
+          ? [t(`coordinatedUpdate.wait.${label}.${count === 1 ? 'one' : 'many'}`, { count })] : []
+      })
+    if (parts.length) return t('coordinatedUpdate.wait.work', { work: parts.join(t('coordinatedUpdate.wait.separator')) })
+  }
   if (/\b429\b|too many requests|temporarily limited update requests/i.test(raw)) {
     if (/temporarily limited update requests/i.test(raw) && /try again in \d+ seconds/i.test(raw)) return raw
     return t('coordinatedUpdate.busyHelp')

@@ -1,5 +1,26 @@
 # Public development log
 
+## 2026-11-29 — Dismissible update progress with server wait reasons
+
+- Replaced the full-screen installing overlay with a dismissible notice in the
+  existing notice area. Hiding progress does not cancel an update or restart
+  server work. Repeated progress events keep it hidden; a later installation
+  attempt shows a new notice. Settings remains available.
+- Forwarded live server blocker counts and preparation phase into coordinated
+  update records. The notice and Settings show running chats, queued turns,
+  background tasks and server changes when waiting for idle. Offline servers
+  retain their connection explanation; missing counts are not treated as zero.
+  Counts clear after loss of contact or a response that no longer supplies them.
+- Validation: 133 focused coordinator/settings/notice tests passed across the
+  affected suites; TypeScript checking and production compilation passed.
+  An isolated compiled Electron run exercised native mouse dismissal, later
+  progress events, opening Settings, a second attempt and narrow light/dark
+  presentation. The updater status was synthetic over native IPC; no provider,
+  live-server update or native installer was exercised by that UI check.
+- Availability: source fix and local compilation only. Existing public beta.9
+  files and installed apps remain unchanged. This change explains and hides the
+  wait; it does not change update ordering or force/cancel server operations.
+
 ## 2026-11-28 — Verified beta.9 desktop/server candidate
 
 - Accepted package source `caf04593e0f1a80224e756d169af08aedd3b1991`, version

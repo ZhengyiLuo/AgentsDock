@@ -289,6 +289,7 @@ export class CoordinatedUpdateManager {
         plan.records.push(record)
       }
       Object.assign(record, update)
+      if (record.phase !== 'pending') record.blockerCounts = undefined
       if (record.paused || ['current', 'failed', 'blocked'].includes(record.phase)) record.awaitingActivation = false
       this.save()
     }
@@ -456,7 +457,7 @@ export class CoordinatedUpdateManager {
           }
         } catch (error) {
           if (error instanceof ServerError && error.status === 409) {
-            patch({ phase: 'pending', forceRequestedScheduleId: undefined, forceRequestId: undefined,
+            patch({ phase: 'pending', preparationPhase: status.preparation_phase, blockerCounts: status.blocker_counts, forceRequestedScheduleId: undefined, forceRequestId: undefined,
               forceRetryAt: Date.now() + 30_000,
               scheduleId: status.schedule_id, operationId: status.update_id ?? undefined,
               operationTargetVersion: manifest.version,
@@ -468,7 +469,8 @@ export class CoordinatedUpdateManager {
         }
       }
       const recoveryFailed = ['server_update_recovery_failed', 'server_update_recovery_launch_failed'].includes(status.error_code ?? '')
-      patch({ phase: recoveryFailed ? 'failed' : status.phase === 'pending' ? 'pending' : status.phase === 'failed' ? 'failed'
+      patch({ preparationPhase: status.preparation_phase, blockerCounts: status.phase === 'pending' ? status.blocker_counts : undefined,
+        phase: recoveryFailed ? 'failed' : status.phase === 'pending' ? 'pending' : status.phase === 'failed' ? 'failed'
         : ACTIVE_PHASES.has(status.phase) ? 'updating' : 'pending',
         awaitingActivation: admittedActivation,
         ...(recoveryFailed ? { paused: true } : {}),

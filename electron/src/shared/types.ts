@@ -2103,6 +2103,9 @@ export type AppUpdateState = 'disabled' | 'idle' | 'checking' | 'available' | 'd
 export type AppUpdateChannel = 'development' | 'direct' | 'app-store'
 export type AppUpdateTrack = 'stable' | 'beta'
 export interface CoordinatedServerUpdate {
+  /** Live server-reported work delaying activation; absent when unknown. */
+  blockerCounts?: ServerUpdateBlockerCounts
+  preparationPhase?: ServerUpdateStatus['preparation_phase']
   profileId: string
   name: string
   serverIdentity: string | null

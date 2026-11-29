@@ -65,6 +65,23 @@ describe('signed coordinated release contract', () => {
     }
     expect(keyDer(publicKey)).not.toEqual(appKey)
   })
+  it('publishes live wait counts and clears them when a server becomes unreachable or omits them', async () => {
+    const f = fixture()
+    const counts = { active_runs: 1, queued_turns: 0, provider_background_tasks: 2, in_flight_server_changes: 0 }
+    f.clients.a.ensureServerUpdate.mockResolvedValue({ phase: 'pending', current_version: '1.1.0-beta.1',
+      server_identity: 'server-a', server_instance_id: 'boot-a', target_version: '1.2.0-beta.2',
+      schedule_id: 'schedule-a', preparation_phase: 'ready', blocker_counts: counts })
+    await f.manager.resume(signed())
+    expect(f.manager.status()[0]).toMatchObject({ phase: 'pending', preparationPhase: 'ready', blockerCounts: counts })
+    expect(f.options.publish).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ blockerCounts: counts })]))
+    f.clients.a.health.mockRejectedValueOnce(new Error('Server offline'))
+    await f.manager.reconcileAll()
+    expect(f.manager.status()[0]).toMatchObject({ phase: 'offline', blockerCounts: undefined })
+    f.clients.a.ensureServerUpdate.mockResolvedValue({ phase: 'pending', current_version: '1.1.0-beta.1',
+      server_identity: 'server-a', server_instance_id: 'boot-a', target_version: '1.2.0-beta.2', schedule_id: 'schedule-a' })
+    await f.manager.reconcileAll()
+    expect(f.manager.status()[0]).toMatchObject({ phase: 'pending', blockerCounts: undefined, preparationPhase: undefined })
+  })
   it('authenticates exact bytes, target version and compatibility before enrollment', () => {
     expect(verifyPairedRelease(signed(), '1.2.0-beta.2', publicKey).minimum_server_api_contract).toBe(8)
     expect(() => verifyPairedRelease(signed(), '1.2.0-beta.3', publicKey)).toThrow('does not match')
