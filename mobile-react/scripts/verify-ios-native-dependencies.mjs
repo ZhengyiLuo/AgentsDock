@@ -53,6 +53,14 @@ assert.match(podLock, new RegExp(`^  - ExpoCamera \\(${escapeRegExp(cameraVersio
 assert.match(manifest, new RegExp(`^  - ExpoCamera \\(${escapeRegExp(cameraVersion)}\\):$`, 'm'), 'Pods/Manifest.lock does not match expo-camera')
 assert.match(podsProject, /CameraViewModule\.swift in Sources/, 'ExpoCamera is not compiled from its installed Swift source')
 assert.doesNotMatch(podsProject, /ExpoCamera\.xcframework/, 'ExpoCamera still references the ABI-incompatible precompiled XCFramework')
+const imageVersion = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', 'expo-image', 'package.json'), 'utf8')).version
+const imagePod = JSON.parse(fs.readFileSync(path.join(root, 'ios', 'Pods', 'Local Podspecs', 'ExpoImage.podspec.json'), 'utf8'))
+assert.ok(appPackage.expo?.autolinking?.ios?.buildFromSource?.includes('expo-image'), 'ExpoImage must build against the installed ExpoModulesCore')
+assert.equal(imagePod.version, imageVersion, 'ExpoImage local podspec does not match the installed JavaScript package')
+assert.match(podLock, new RegExp(`^  - ExpoImage \\(${escapeRegExp(imageVersion)}\\):$`, 'm'), 'Podfile.lock does not match expo-image')
+assert.match(manifest, new RegExp(`^  - ExpoImage \\(${escapeRegExp(imageVersion)}\\):$`, 'm'), 'Pods/Manifest.lock does not match expo-image')
+assert.match(podsProject, /ImageModule\.swift in Sources/, 'ExpoImage is not compiled from its installed Swift source')
+assert.doesNotMatch(podsProject, /ExpoImage\.xcframework/, 'ExpoImage must not use an ABI-incompatible precompiled framework')
 const uiVersion = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', '@expo', 'ui', 'package.json'), 'utf8')).version
 const mediaVersion = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', 'expo-media-library', 'package.json'), 'utf8')).version
 const mediaPod = JSON.parse(fs.readFileSync(path.join(root, 'ios', 'Pods', 'Local Podspecs', 'ExpoMediaLibrary.podspec.json'), 'utf8'))
@@ -97,7 +105,7 @@ assert.match(nativeVideoView, /accessibilityIdentifier = "agentsdock-video-play-
 assert.match(nativeVideoView, /VoiceOver adjusts UISlider/, 'The iOS video timeline must seek for accessible adjustments')
 assert.match(nativeVideoView, /guard let url = URL\(string: value\), url\.isFileURL/, 'The Apple-native view must reject non-local video sources')
 
-console.log(`iOS native dependency parity verified: source-built ExpoVideo ${packageVersion}, ExpoCamera ${cameraVersion}, ExpoUI ${uiVersion}, ExpoMediaLibrary ${mediaVersion}, and app-owned AVPlayer video`)
+console.log(`iOS native dependency parity verified: source-built ExpoVideo ${packageVersion}, ExpoCamera ${cameraVersion}, ExpoImage ${imageVersion}, ExpoUI ${uiVersion}, ExpoMediaLibrary ${mediaVersion}, and app-owned AVPlayer video`)
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
