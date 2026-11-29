@@ -46,6 +46,36 @@ installed Expo version includes that fix, and run
 Restart Metro and reload the Dev app after applying the patch. A stale dev
 bundle can still require one full reload; release builds do not use HMR.
 
+The pinned `react-native@0.86.0` patch backports the narrow native TextInput fix
+from [React Native #59197](https://github.com/react/react-native/pull/59197),
+commit `a91468ffe62122bc49d964a08b493374f0af4775`. This is an unmerged upstream
+proposal under native acceptance, not a released React Native fix. It avoids
+rewriting unchanged controlled text when UIKit supplies default attributes or
+single-line paragraph metrics, which can otherwise discard keys delivered
+during that write. Real text/color/alignment changes, multiline paragraph
+styles, and the existing marked-text, dictation and secure-entry behavior are
+preserved. The broader genuine-write changes in #59198 are not included.
+
+The patch retains the original four-argument comparison ABI and adds its
+five-argument overload. Its three production changes are unchanged from that
+commit; the two upstream native test files are included, with only insertion
+context adjusted for 0.86.0. React Native's MIT notices remain in those files.
+`patches/react-native@0.86.0.metadata.json` records exact installed-file hashes.
+`ios.buildReactNativeFromSource` must remain enabled: modifying `.mm` files
+does not change a precompiled React Native framework. Expo autolinking also
+builds its modules from source in this mode; expect longer native builds.
+
+`verify:ios-native` checks the installed patch and actual CocoaPods source
+phases. `node scripts/verify-ios-text-input-patch.mjs --app APP_PATH` additionally
+requires the linked native overload, using UUID-matched archive dSYMs if the
+application was stripped. The focused Node tests validate these build guards;
+they do not execute the upstream Objective-C++ tests. Native acceptance must
+exercise fast `XCTest.typeText` into an initially empty server Name, verify the
+exact value before and after Next, then cover URL, secure token retry, multiline
+draft retention and navigation in the packaged app. Do not replace that burst
+with slower per-character input that can hide the race. Until those checks pass,
+the backport remains a candidate rather than a verified fix.
+
 iOS enables Expo's supported scene lifecycle through `expo-build-properties`.
 The iOS 27 SDK requires this at launch. Keep Expo and ExpoModulesCore aligned
 with the scene-support backport, and verify the generated native project and

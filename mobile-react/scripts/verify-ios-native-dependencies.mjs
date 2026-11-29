@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolveIosWorkspace } from './resolve-ios-workspace.mjs'
+import { verifyIosTextInputPatch } from './verify-ios-text-input-patch.mjs'
 
 const root = process.cwd()
+verifyIosTextInputPatch(root)
 const appPackagePath = path.join(root, 'package.json')
 const packagePath = path.join(root, 'node_modules', 'expo-video', 'package.json')
 const playerPath = path.join(root, 'node_modules', 'expo-video', 'ios', 'VideoPlayer.swift')

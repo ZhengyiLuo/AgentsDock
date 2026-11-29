@@ -1,0 +1,13 @@
+{
+  "version": "0.86.0",
+  "upstreamPullRequest": "https://github.com/react/react-native/pull/59197",
+  "upstreamCommit": "a91468ffe62122bc49d964a08b493374f0af4775",
+  "patchSha256": "07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561",
+  "files": {
+    "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm": "c08f441475df313923415a5f05e06f954642ff64846c35521c1516073c981786",
+    "React/Tests/Text/RCTAttributedTextUtilsTest.mm": "2db686dc929e5f014d948443cbb6e7722e6bb52be93c5b49e9914a31526fa1cc",
+    "React/Tests/Text/RCTTextInputComponentViewTests.mm": "074cd79ca9eab99c32b5f910b7091d24605cd2607bbdac8ca9cf116f671dc3ba",
+    "ReactCommon/react/renderer/textlayoutmanager/platform/ios/react/renderer/textlayoutmanager/RCTAttributedTextUtils.h": "b8863dcf2432ea9ea71113be4085c2b58921110c19524fe85d9b31ac0d7f0279",
+    "ReactCommon/react/renderer/textlayoutmanager/platform/ios/react/renderer/textlayoutmanager/RCTAttributedTextUtils.mm": "dfa1c6b86ba5515d01656929afd78d9031b6dfa6a05df9af4eeae4693c72988d"
+  }
+}
