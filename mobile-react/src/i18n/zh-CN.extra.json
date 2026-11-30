@@ -424,5 +424,11 @@
   "Could not load inbox messages. Try again.": "无法加载收件消息，请重试。",
   "Could not delete this message. Try again.": "无法删除此消息，请重试。",
   "Could not cancel this message. Try again.": "无法取消此消息，请重试。",
-  "Update the server to manage inbox messages.": "请更新服务器以管理收件消息。"
+  "Update the server to manage inbox messages.": "请更新服务器以管理收件消息。",
+  "Chat actions": "对话操作",
+  "Find": "查找",
+  "Paste image": "粘贴图片",
+  "No image on the clipboard": "剪贴板中没有图片",
+  "Could not paste image": "无法粘贴图片",
+  "Preparing image…": "正在准备图片…"
 }
