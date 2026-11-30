@@ -9,6 +9,15 @@
   A delayed receipt no longer restarts a finished chat’s running indicator.
 - Fold the queue to see the first message in one line. Its **Run now** action
   stays available when that message is eligible.
+- Retrying keeps the error with its message and the button in place.
+  Repeated taps preserve the open keyboard and submit a single request.
+- Verified build 207’s archived JavaScript on the folded and unfolded iOS 27.2
+  Duo simulator with two authenticated test servers. Stop, retry and promotion
+  kept the target in place. The older messages being read stayed at the same
+  screen coordinates. Codex admission and a Claude in-run follow-up each
+  delivered once. A deferral can expand the folded queue to show its reason.
+- App Store Connect confirmed **0.1.4 (207)** from `135f364b` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Switch mobile servers during a send
 
