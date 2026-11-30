@@ -251,6 +251,22 @@ Publishing to TestFlight requires explicit user authorization; local validation
 alone does not authorize an upload. See [Mac parity audit](docs/MAC_PARITY_AUDIT.md)
 for the implemented goal/chat controls and remaining desktop differences.
 
+If a fresh runner reaches Apple's development-certificate limit, a Mac with
+the app's existing Apple Development identity and matching provisioning profile
+can build the Release archive. Use automatic signing and leave provisioning
+updates off for the archive. Run the checks from the iOS TestFlight workflow
+and verify the signed app's push entitlement against its embedded profile.
+Hermes publishes its release symbols separately in Maven Central's
+`com.facebook.hermes:hermes-ios` package. Before uploading, extract the
+`hermes-framework-dSYM-release` archive for the installed Hermes version
+and pass its iPhoneOS directory to `scripts/collect-ios-archive-symbols.mjs`
+as the second argument after the archive path. The collector checks the
+device binary's UUID before copying its dSYM.
+The subsequent App Store Connect export uses
+`../scripts/config/ios-app-store-upload.plist` with provisioning updates enabled.
+`scripts/ios-testflight-metadata.mjs` in this package checks the build number,
+Apple processing and internal tester group.
+
 ## Architecture
 
 HTTP deadlines cover response headers and body consumption. Cancellation also

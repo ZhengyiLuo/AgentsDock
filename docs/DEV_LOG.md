@@ -47,6 +47,11 @@
   software keys in both landscapes and again in portrait added each letter
   to the original draft without refocusing. Switching chats and returning
   restored the complete edited draft.
+- On the iOS 27.2 iPhone Duo simulator, the draft stayed focused through
+  flat, book, both tabletop orientations and the return to the cover display.
+  A tap on a software letter key in closed landscape edited the same draft.
+- Released iOS 0.1.4 (199) to internal TestFlight and verified that Apple
+  associated the processed build with the internal tester group.
 
 ## 2026-11-28 — Keep workspace tab dragging within the tab strip
 
