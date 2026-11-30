@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -64,9 +65,16 @@ def run():
     summary = {"target": "phone", "installedExecutableSHA256": expected_hash}
     observer = None
     pid = None
-    test = subprocess.Popen(["xcodebuild", *sys.argv[4:]])
+    test = None
     try:
-        while time.time() - start < 180 and test.poll() is None:
+        # Seed preparation has stopped the candidate. Let LLDB finish its
+        # first symbol load before XCTest interacts with any views.
+        try:
+            subprocess.run(["xcrun", "simctl", "launch", udid, BUNDLE], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=150, check=True)
+        except subprocess.TimeoutExpired:
+            pass
+        for _ in range(20):
             probe = subprocess.run(["xcrun", "simctl", "spawn", udid, "launchctl", "list"],
                                    capture_output=True, text=True, timeout=20)
             service = re.search(r"^\s*([1-9]\d*)\s+\S+\s+UIKitApplication:" + re.escape(BUNDLE) + r"\[",
@@ -88,9 +96,28 @@ def run():
                 ["xcrun", "lldb", "--batch", "--no-lldbinit", "-o", f'command script import "{module}"',
                  "-o", "script ios_keyboard_lldb.run(lldb.debugger)"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+            stack_file = directory / "keyboard-responder-stacks.jsonl"
+            deadline = time.monotonic() + 150
+            while observer.poll() is None and time.monotonic() < deadline:
+                if stack_file.exists() and '"event": "attached"' in stack_file.read_text():
+                    summary["attachedBeforeTest"] = True
+                    break
+                time.sleep(1)
         else:
             summary["attachBoundary"] = "exact_live_installed_executable_not_observed"
-        result = test.wait(timeout=max(1, 610 - (time.time() - start)))
+        args = sys.argv[4:]
+        index = args.index("-xctestrun") + 1
+        config_path = Path(args[index]).resolve(strict=True)
+        config = plistlib.loads(config_path.read_bytes())
+        targets = [target for entry in config["TestConfigurations"] for target in entry["TestTargets"]]
+        assert len(targets) == 1
+        targets[0]["EnvironmentVariables"]["DUO_QA_TRACE_ROTATION"] = "1"
+        diagnostic = config_path.with_name("phone-trace-rotation.xctestrun")
+        with diagnostic.open("xb") as output:
+            plistlib.dump(config, output)
+        args[index] = str(diagnostic)
+        test = subprocess.Popen(["xcodebuild", *args])
+        result = test.wait(timeout=max(1, 630 - (time.time() - start)))
     finally:
         (directory / "keyboard-trace-finished").touch()
         if observer is not None:
@@ -99,7 +126,7 @@ def run():
             except subprocess.TimeoutExpired:
                 observer.terminate()
                 summary["observerExit"] = "timed_out_detaching"
-        if test.poll() is None:
+        if test is not None and test.poll() is None:
             test.terminate()
         if pid:
             try:

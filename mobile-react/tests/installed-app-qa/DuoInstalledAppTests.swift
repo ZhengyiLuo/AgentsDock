@@ -171,6 +171,10 @@ final class DuoInstalledAppTests: XCTestCase {
     /// There is no credential, live connection, provider output or send action.
     func testOfflineChatSidebarDraftAndResizing() throws {
         try require(phase == "offline-chat", "Offline chat requires its separately seeded phase")
+        if ProcessInfo.processInfo.environment["DUO_QA_TRACE_ROTATION"] == "1" {
+            try traceKeyboardRotation()
+            return
+        }
         stage = "offline-chat-launch"
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -254,6 +258,32 @@ final class DuoInstalledAppTests: XCTestCase {
     }
 
     private let postureDraft = "UNSENT posture check\nBook and tabletop\nKeep this entire draft."
+
+    private func traceKeyboardRotation() throws {
+        try require(deviceTarget == "phone", "Keyboard diagnostic requires its owned offline phone")
+        try require([.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(app.state),
+                    "Expected the prelaunched, observed fixture app")
+        app.activate()
+        stage = "trace-select-chat"
+        try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
+        let input = item("chat-composer-input")
+        let draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"
+        try tap(input)
+        try wait("Diagnostic needs a real software keyboard") { self.visibleAlphabeticKey() != nil }
+        input.typeText(draft)
+        try expectDraft(draft)
+        try require(visibleAlphabeticKey() != nil && app.frame.height > app.frame.width,
+                    "Diagnostic must begin with a focused draft in portrait")
+        stage = "trace-rotation"
+        observations.append(["stage": "trace-before-rotation", "epoch": Date().timeIntervalSince1970])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try wait("Landscape window did not appear") { self.app.frame.width > self.app.frame.height }
+        try expectDraft(draft)
+        capture("trace-after-rotation")
+        observations.append(["stage": "trace-after-rotation", "epoch": Date().timeIntervalSince1970,
+                             "exactDraftRetained": true, "fullKeyboardVisible": visibleAlphabeticKey() != nil])
+        try require(visibleAlphabeticKey() != nil, "Rotation dismissed the focused offline chat keyboard")
+    }
 
     func testPrepareRetainedDraftForPosture() throws {
         try activateRunningPostureApp(for: "pose-prepare")
