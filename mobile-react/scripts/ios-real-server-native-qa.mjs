@@ -318,6 +318,15 @@ export function runRealServerNativeQA({ owned, context, directory, xctestrun, co
     report.nativeUIAcceptance = 'real-server-setup-passed'
   } catch {
     report.failure = { phase: stage, reason: 'private_phase_or_contract_failed' }
+    if (stage === 'fixture-start' && paths) {
+      try {
+        secureDirectory(paths.privateDirectory)
+        const diagnostic = JSON.parse(boundedFile(path.join(paths.privateDirectory, 'startup-status.json'), paths.privateDirectory, 128))
+        if (['launcher-exit-71', 'server-exited', 'health-deadline'].includes(diagnostic.reason)) {
+          report.failure.reason = diagnostic.reason
+        }
+      } catch { /* The fixture may have failed before its child was started. */ }
+    }
   } finally {
     if (sink && paths && existsSync(paths.receipt)) {
       const stopped = sink.run('fixture-stop', 'python3', [fixtureScript, 'stop', '--owned-device', path.join(directory, 'owned-device.json')], 15_000, true)
