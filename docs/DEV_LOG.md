@@ -9,6 +9,17 @@
 - A pending send follows its original chat. Switching chats keeps any failure
   and retry draft there. A requested server switch proceeds after outstanding
   sends settle, without a warning or a second tap.
+- On the iOS 27.2 Duo simulator, native taps opened and closed Side chat with
+  either keyboard visible. The divider resized the pane and the composer entry
+  worked when the device folded. Repeated visits to Codex Running, a late send
+  acknowledgement and toggling the goal timer retained the same message at the
+  same screen position. Latest still reached the newest message.
+- Delayed success and failure were exercised across chats and two isolated
+  servers with matching chat IDs. Each accepted prompt reached its origin once.
+  A rejection restored its draft and explanation only in the originating chat.
+- TestFlight **0.1.4 (202)** from `bbf6cc1c` passed the signed-archive
+  checks. App Store Connect confirmed the build is valid and available to the
+  Zenith Tester internal group.
 
 ## 2026-11-29 — Resizable Side chat on the open Duo
 
