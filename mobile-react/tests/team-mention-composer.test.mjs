@@ -16,6 +16,7 @@ const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyb
 globalThis.__teamComposerFixture = fixture
 const mocks = {
   'react-native': `import { createElement } from 'react'; const fixture=globalThis.__teamComposerFixture;
+    export const AccessibilityInfo={isReduceMotionEnabled:async()=>Boolean(fixture.reduceMotion),addEventListener:(_,callback)=>{fixture.motionChanged=callback;return{remove:()=>{if(fixture.motionChanged===callback)fixture.motionChanged=null}}}};
     export const View='View', Text='Text', ScrollView='ScrollView', ActivityIndicator='ActivityIndicator';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({pressed:false}) : props.children);
     export const Modal = ({visible=true,...props}) => visible ? createElement('Modal',props) : null;
@@ -66,6 +67,7 @@ function health() { return { ok: true, server_identity: 'local-server', server_i
 } } }
 function reset(patch = {}) {
   fixture.nativeClears = 0
+  fixture.reduceMotion = false
   fixture.nativeFocuses = 0; fixture.nativeBlurs = 0; fixture.keyboardDismisses = 0
   fixture.alerts.length=0; fixture.reads.length=0; fixture.sends.length=0; fixture.client.isValidated=true; fixture.client.validationRevision=1
   fixture.routeReads.length=0;fixture.revokes.length=0;fixture.skips.length=0;fixture.width=390;fixture.scheme='dark'
@@ -1011,4 +1013,120 @@ test('captured server row cannot select after same-profile recipient reload and 
   const second=await renderPicker()
   try{assert.equal(byID(second.renderer,'team-target-refresh').length,1);empty=false;await click(second.renderer,'team-target-refresh');assert.ok(recipient(second.renderer))}
   finally{await act(async()=>second.renderer.unmount())}
+})
+
+const queueItem = (id, prompt, position = 0, patch = {}) => ({
+  queued_id: id, session_id: 'chat', prompt, display_prompt: prompt, file_ids: [], position, ...patch,
+})
+
+test('Run now immediately acknowledges one request without moving the timeline or keyboard', async () => {
+  const first = queueItem('a', 'First request')
+  const second = queueItem('b', 'Second request', 1)
+  const calls = []
+  let resolve, scrolls = 0
+  resetRoutes({ snapshots: { chat: { queuedTurns: [first, second] } },
+    runQueuedNow: (...args) => { calls.push(args); return new Promise(done => { resolve = done }) } })
+  const renderer = await render({ onSent: () => { scrolls++ } })
+  try {
+    const one = id => byID(renderer, id)[0]
+    const label = id => one('queued-run-label-' + id).children.join('')
+    const button = id => one('queued-send-now-' + id)
+    assert.equal(label('a'), 'Run now')
+    assert.equal(button('a').props.accessibilityState.busy, false)
+    const originalPress = button('a').props.onPress
+    await act(async () => { originalPress(); originalPress() })
+    assert.deepEqual(calls, [['chat', 'a', 1]])
+    assert.equal(label('a'), 'Sending…')
+    assert.equal(button('a').props.accessibilityState.busy, true)
+    assert.equal(button('a').findAllByType('ActivityIndicator').length, 1)
+    await act(async () => fixture.motionChanged(true))
+    assert.equal(button('a').findAllByType('ActivityIndicator').length, 0, 'Reduce Motion preserves the static busy label and icon')
+    assert.equal(label('a'), 'Sending…')
+    assert.equal(label('b'), 'Run now')
+    assert.equal(button('b').props.disabled, true)
+    assert.equal(button('b').props.accessibilityState.busy, false)
+    await act(async () => store.setState({ pendingQueuedRunIds: new Set(['a']),
+      snapshots: { chat: { queuedTurns: [{ ...first, paused: true, pause_reason: 'delivery_uncertain' }, second] } } }))
+    assert.doesNotMatch(texts(renderer), /Delivery unconfirmed/)
+    await act(async () => {
+      store.setState({ pendingQueuedRunIds: new Set(), snapshots: { chat: { queuedTurns: [second] } } })
+      resolve(true)
+    })
+    assert.equal(byID(renderer, 'queued-send-now-a').length, 0)
+    assert.equal(button('b').props.disabled, false)
+    assert.equal(scrolls, 0)
+    assert.equal(fixture.keyboardDismisses, 0)
+    assert.deepEqual(fixture.alerts, [])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('folded shelf previews its exact target and a fast second tap cannot send the replacement', async () => {
+  const first = queueItem('a', 'Visible target')
+  const second = queueItem('b', 'Next target', 1)
+  const calls = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [first, second] } },
+    runQueuedNow: async (_sessionId, id) => {
+      calls.push(id)
+      store.setState({ snapshots: { chat: { queuedTurns: [second] } } })
+      return true
+    } })
+  const { renderer } = await renderQueue()
+  try {
+    const one = id => byID(renderer, id)[0]
+    await act(async () => one('queued-shelf-toggle').props.onPress())
+    assert.equal(one('queued-shelf-toggle').props.accessibilityState.expanded, false)
+    assert.equal(one('queued-folded-preview').children.join(''), 'Visible target')
+    assert.equal(byID(renderer, 'queued-send-now-a').length, 1)
+    assert.equal(byID(renderer, 'queued-send-now-b').length, 0)
+    await act(async () => one('queued-send-now-a').props.onPress())
+    assert.equal(one('queued-folded-preview').children.join(''), 'Next target')
+    await act(async () => one('queued-send-now-b').props.onPress())
+    assert.deepEqual(calls, ['a'])
+    await act(async () => one('queued-shelf-toggle').props.onPress())
+    assert.equal(byID(renderer, 'queued-folded-preview').length, 0)
+    assert.equal(byID(renderer, 'queued-row-b').length, 1)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('queue control shows confirmed startup, preserves failures and allows retry after a paused promotion', async () => {
+  const first = queueItem('start', 'Starting work', 0, { promoted: true })
+  const second = queueItem('b', 'Later', 1)
+  let calls = 0
+  resetRoutes({ snapshots: { chat: { queuedTurns: [first, second] } }, runQueuedNow: async () => {
+    calls++
+    store.setState({ queuedRunStatus: { chat: { queued_id: 'start', tone: 'error', message: 'Admission rejected' } } })
+    return false
+  } })
+  const { renderer } = await renderQueue()
+  try {
+    const one = id => byID(renderer, id)[0]
+    assert.equal(one('queued-run-label-start').children.join(''), 'Starting…')
+    assert.equal(one('queued-send-now-start').props.disabled, true)
+    assert.equal(one('queued-send-now-b').props.disabled, true)
+    await act(async () => store.setState({ snapshots: { chat: { queuedTurns: [{ ...first, paused: true, pause_reason: 'stopped' }, second] } } }))
+    assert.equal(one('queued-run-label-start').children.join(''), 'Run now')
+    await act(async () => one('queued-send-now-start').props.onPress())
+    assert.equal(calls, 1)
+    assert.equal(one('queued-run-status').props.accessibilityRole, 'alert')
+    assert.match(texts(renderer), /Admission rejected/)
+    assert.equal(one('queued-send-now-start').props.disabled, false)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('folded queue cannot promote a protected peer delivery or bypass an earlier hidden delivery', async () => {
+  const first = queueItem('user', 'User request', 2)
+  let calls = 0
+  resetRoutes({ health: queueHealth(), snapshots: { chat: { queuedTurns: [asyncTurn(), first] } }, runQueuedNow: async () => { calls++; return true } })
+  const { renderer } = await renderQueue()
+  try {
+    await act(async () => byID(renderer, 'queued-shelf-toggle')[0].props.onPress())
+    assert.equal(byID(renderer, 'queued-send-now-incoming').length, 0)
+    assert.equal(byID(renderer, 'queued-send-now-user').length, 0)
+    const hidden = { ...asyncTurn(), purpose: 'secure_peer_handoff_delivery' }
+    await act(async () => store.setState({ snapshots: { chat: { queuedTurns: [hidden, first] } } }))
+    const button = byID(renderer, 'queued-send-now-user')[0]
+    assert.equal(button.props.disabled, true)
+    await act(async () => button.props.onPress())
+    assert.equal(calls, 0)
+  } finally { await act(async () => renderer.unmount()) }
 })

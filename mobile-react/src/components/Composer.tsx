@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AccessibilityInfo,
   ActionSheetIOS,
   ActivityIndicator,
   Alert,
@@ -35,7 +36,7 @@ import {
 import { trackEvent } from '../lib/analytics'
 import { backendLabel, formatBytes, isImage, isVideo } from '../lib/format'
 import { FULLSCREEN_HEADER_GUTTER, FULLSCREEN_HEADER_MIN_HEIGHT, fullscreenModalPadding } from '../lib/fullscreen-modal-layout'
-import { isAsyncQueuedChatMessage, isCrossChatDeliveryQueuedTurn, isUserQueuedTurn, isVisibleQueuedTurn, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier } from '../lib/queue'
+import { isAsyncQueuedChatMessage, isCrossChatDeliveryQueuedTurn, isQueuedTurnStarting, isUserQueuedTurn, isVisibleQueuedTurn, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier } from '../lib/queue'
 import { isImageUpload, isVideoUpload, mediaAssetsToUploads } from '../lib/uploads'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { sideChatSupported } from '../lib/side-chat'
@@ -920,7 +921,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           </View>)}
           {!teamReferencesSupported ? <Text accessibilityRole="alert" style={{ color: colors.red }} localize>Reconnect this server to Team Network or remove the recipient reference.</Text> : null}
         </View> : null}
-        {queued.length || queuedRunStatus ? <QueueShelf sessionId={sessionId} profileId={activeProfileId} profileGeneration={profileGeneration} networkDisabled={networkDisabled} onSent={onSent} /> : null}
+        {queued.length || queuedRunStatus ? <QueueShelf sessionId={sessionId} profileId={activeProfileId} profileGeneration={profileGeneration} networkDisabled={networkDisabled} /> : null}
         {(uploads.length || pending.length || failed.length) ? <AttachmentShelf
           sessionId={sessionId}
           uploads={uploads}
@@ -1431,7 +1432,7 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
   </ScrollView>
 }
 
-export function QueueShelf({ sessionId, profileId, profileGeneration, networkDisabled, onSent }: { sessionId: string; profileId: string | null; profileGeneration: number; networkDisabled: boolean; onSent: () => void }) {
+export function QueueShelf({ sessionId, profileId, profileGeneration, networkDisabled }: { sessionId: string; profileId: string | null; profileGeneration: number; networkDisabled: boolean }) {
   const colors = usePalette()
   const agentPalette = useColorScheme() === 'light'
     ? { background: '#f4effb', accent: '#8566bd', sender: '#7050aa' }
@@ -1477,12 +1478,30 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   const editReferencesRef = useRef<ChatReference[]>([])
   const editTeamReferencesRef = useRef<TeamReference[]>([])
   const editingQueuedIdRef = useRef<string | null>(null)
-  const [busyTurn, setBusyTurn] = useState<string | null>(null)
+  const locale = useLanguageStore(state => state.locale)
+  const [folded, setFolded] = useState(false)
+  const [reduceMotion, setReduceMotion] = useState(true)
+  useEffect(() => {
+    let useInitialValue = true
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', enabled => {
+      useInitialValue = false
+      setReduceMotion(enabled)
+    })
+    void AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
+      if (useInitialValue) setReduceMotion(enabled)
+    }).catch(() => {})
+    return () => { useInitialValue = false; subscription.remove() }
+  }, [])
+  const [action, setAction] = useState<{ id: string; run?: QueuedTurn } | null>(null)
+  const busyTurn = action?.id
+  const lastRunTap = useRef<{ id: string; at: number } | null>(null)
   const actionInFlight = useRef<symbol | null>(null)
   const actionScopeKey = useAppStore(state => composerActionScopeKey(state, sessionId))
   useEffect(() => {
     actionInFlight.current = null
-    setBusyTurn(null)
+    setAction(null)
+    setFolded(false)
+    lastRunTap.current = null
     return () => { actionInFlight.current = null }
   }, [actionScopeKey])
   useEffect(() => {
@@ -1648,7 +1667,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       const updated = await update(sessionId, turn.queued_id, prompt, references, profileGeneration, teamReferences)
       if (updated && actionScopeCurrent()) cancelEdit()
       return updated
-    }, true)
+    }, { savingEdit: true })
   }
   const chooseQueuedAction = (turn: QueuedTurn, reference: ChatReference, currentReferences: ChatReference[]) => {
     if (editing && editing !== turn.queued_id) {
@@ -1676,48 +1695,97 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       },
     })
   }
-  const act = async (queuedId: string, action: () => Promise<boolean>, savingEdit = false) => {
+  const act = async (queuedId: string, perform: () => Promise<boolean>, { savingEdit, run }: { savingEdit?: boolean; run?: QueuedTurn } = {}) => {
     if (actionInFlight.current || (!savingEdit && editingQueuedIdRef.current) || pendingQueuedRunIds.has(queuedId) || networkDisabled || !actionScopeCurrent()) return false
     const token = Symbol()
     actionInFlight.current = token
-    setBusyTurn(queuedId)
+    setAction({ id: queuedId, run })
     try {
-      const result = await action()
+      const result = await perform()
       return actionInFlight.current === token && actionScopeCurrent() ? result : false
     }
     catch { return false }
     finally {
       if (actionInFlight.current === token) {
         actionInFlight.current = null
-        if (actionScopeCurrent()) setBusyTurn(null)
+        if (actionScopeCurrent()) setAction(null)
       }
     }
   }
   const queueBusy = Boolean(busyTurn) || Boolean(editing) || turns.some(value => pendingQueuedRunIds.has(value.queued_id) || skippingDeliveryIds.has(`${sessionId}:${value.queued_id}`))
   const warn = runStatus?.tone === 'error' || runStatus?.delivery_uncertain === true
+  const first = turns[0]
+  const promotionPending = allTurns.some(isQueuedTurnStarting)
+  const runButton = (turn: QueuedTurn) => {
+    const pending = action?.run?.queued_id === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id)
+    const starting = isQueuedTurnStarting(turn)
+    const barrier = queuedTurnHasEarlierDeliveryBarrier(allTurns, turn.queued_id)
+    const disabled = networkDisabled || queueBusy || barrier || promotionPending
+    const label = translate(starting ? 'Starting…' : pending ? 'Sending…' : 'Run now', locale)
+    const press = () => {
+      if (disabled || actionInFlight.current || !actionScopeCurrent()) return
+      const snapshot = useAppStore.getState().snapshots[sessionId]?.queuedTurns ?? EMPTY_QUEUE
+      const current = snapshot.find(candidate => candidate.queued_id === turn.queued_id)
+      if (!current || !isUserQueuedTurn(current) || snapshot.some(isQueuedTurnStarting) || queuedTurnHasEarlierDeliveryBarrier(snapshot, current.queued_id)) return
+      // A quick second tap can land on the next row after the preceding receipt removes its button.
+      const now = performance.now()
+      const previous = lastRunTap.current
+      if (previous && previous.id !== turn.queued_id && now - previous.at < 350
+        && !snapshot.some(candidate => candidate.queued_id === previous.id)) return
+      lastRunTap.current = { id: turn.queued_id, at: now }
+      void act(turn.queued_id, () => runNow(sessionId, turn.queued_id, profileGeneration), { run: turn })
+    }
+    return <Pressable testID={`queued-send-now-${turn.queued_id}`} accessibilityRole="button"
+      accessibilityLabel={pending || starting ? label : translate('Run queued message now', locale)}
+      accessibilityValue={folded ? { text: turn.display_prompt || turn.prompt } : undefined}
+      accessibilityHint={barrier ? translate('Wait for the earlier delivery barrier to finish.', locale) : undefined}
+      accessibilityState={{ disabled, busy: pending || starting }} disabled={disabled} onPress={press}
+      style={({ pressed }) => [styles.runNow, { backgroundColor: pending || starting ? colors.raised : colors.blue,
+        opacity: disabled && !pending && !starting ? 0.45 : pressed ? 0.72 : 1 }]}>
+      <View style={styles.runIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {pending || starting
+          ? reduceMotion ? <Send size={15} color={colors.blue} /> : <ActivityIndicator size="small" color={colors.blue} />
+          : <CornerDownRight size={16} color={colors.onAccent} />}
+      </View>
+      <View style={styles.runLabel}>
+        <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.runLabelSizer}>
+          {['Run now', 'Sending…', 'Starting…'].map(value => <Text key={value} numberOfLines={1} style={styles.runLabelText}>{translate(value, locale)}</Text>)}
+        </View>
+        <Text testID={`queued-run-label-${turn.queued_id}`} numberOfLines={1} style={[styles.runLabelText, { color: pending || starting ? colors.blue : colors.onAccent }]}>{label}</Text>
+      </View>
+    </Pressable>
+  }
   return <View style={styles.queue}>
-    {turns.length ? <Text style={[styles.queueLabel, { color: colors.muted }]} localize>Queued {turns.length}</Text> : null}
+    {first ? <View style={styles.queueHeader}>
+      <Pressable testID="queued-shelf-toggle" accessibilityRole="button" accessibilityState={{ expanded: !folded, disabled: Boolean(editing) }}
+        accessibilityValue={{ text: folded ? first.display_prompt || first.prompt : String(turns.length) }}
+        accessibilityLabel={translate(folded ? 'Expand queue' : 'Collapse queue', locale)} disabled={Boolean(editing)}
+        onPress={() => setFolded(value => !value)} style={({ pressed }) => [styles.queueDisclosure, { opacity: pressed ? 0.68 : 1 }]}>
+        <ChevronDown size={15} color={colors.muted} style={{ transform: [{ rotate: folded ? '-90deg' : '0deg' }] }} />
+        <View style={styles.queueSummary}>
+          <Text style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}</Text>
+          {folded ? <Text testID="queued-folded-preview" numberOfLines={1} style={[styles.queueText, { color: colors.text }]}>{first.display_prompt || first.prompt}</Text> : null}
+        </View>
+      </Pressable>
+      {folded && isUserQueuedTurn(first) ? runButton(first) : null}
+    </View> : null}
     {runStatus ? <View testID="queued-run-status" accessibilityRole={warn ? 'alert' : undefined} accessibilityLiveRegion="polite" style={[styles.queueStatus, { backgroundColor: warn ? `${colors.red}14` : colors.raised, borderColor: warn ? colors.red : colors.controlBorder }]}>
       {warn ? <AlertCircle size={14} color={colors.red} /> : null}
       <Text style={[styles.queueStatusText, { color: colors.text }]}>{runStatus.message}</Text>
       <IconButton icon={X} size={13} onPress={() => { if (composerScopeIsCurrent(profileId, profileGeneration, sessionId)) clearRunStatus(sessionId, profileGeneration) }} label="Dismiss queue status" />
     </View> : null}
-    <View style={styles.queueList}>
+    {!folded && turns.length ? <View style={styles.queueList}>
       {turns.map((turn, index) => {
         const busy = busyTurn === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id) || skippingDeliveryIds.has(`${sessionId}:${turn.queued_id}`)
         const crossChatDelivery = isCrossChatDeliveryQueuedTurn(turn)
         const agentMessage = isAsyncQueuedChatMessage(turn)
         const sender = turn.source_title?.trim() || sourceTitles[turn.source_session_id ?? ''] || 'Unknown agent'
         const canSkip = Boolean(queuedDeliverySkipIdentity(turn, health))
-        const blockedByEarlierDelivery = queuedTurnHasEarlierDeliveryBarrier(allTurns, turn.queued_id)
-        const confirming = pendingQueuedRunIds.has(turn.queued_id)
-        const pausedLabel = confirming ? 'Waiting for provider confirmation…' : turn.paused !== true
-          ? null
-          : turn.pause_reason === 'delivery_uncertain'
-            ? 'Delivery unconfirmed — review before retrying'
-            : turn.pause_reason === 'stopped'
-              ? 'Paused after Stop'
-              : 'Paused'
+        const confirming = action?.run?.queued_id === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id)
+        const statusTurn = confirming ? (action?.run?.queued_id === turn.queued_id ? action.run : undefined) : turn
+        const pausedLabel = !statusTurn?.paused ? null
+          : statusTurn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed — review before retrying'
+          : statusTurn.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused'
         const turnText = turn.display_prompt || turn.prompt
         const storedReferences = parseStoredChatReferences(turn.chat_references, turnText, sessionId)
         const rowReferences = editing === turn.queued_id ? editReferences : storedReferences
@@ -1769,7 +1837,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
               onSelect={target => chooseQueuedTarget(turn.queued_id, target)}
               onClose={() => setEditMention(null)} onDidDismiss={() => {}}
             /> : null}
-          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || networkDisabled || queueBusy }} disabled={crossChatDelivery || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<MentionText value={turnText} chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences} teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES} sourceSessionId={sessionId} style={[styles.queueText, { color: colors.text }]} numberOfLines={3} />{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text localize style={{ color: confirming ? colors.blue : colors.orange, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
+          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy }} disabled={crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<MentionText value={turnText} chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences} teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES} sourceSessionId={sessionId} style={[styles.queueText, { color: colors.text }]} numberOfLines={3} />{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text localize accessibilityElementsHidden={confirming} importantForAccessibility={confirming ? 'no-hide-descendants' : 'auto'} style={{ color: colors.orange, opacity: confirming ? 0 : 1, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
           {!crossChatDelivery && fallbackReferences.length ? <ChatReferenceShelf
             references={fallbackReferences}
             referenceSupported={referenceSupported}
@@ -1793,18 +1861,15 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
             <Pressable accessibilityRole="button" accessibilityLabel="Cancel queued message edit" disabled={Boolean(busyTurn)} onPress={cancelEdit} style={({ pressed }) => [styles.queueEditButton, { backgroundColor: colors.raised, opacity: busyTurn || pressed ? 0.5 : 1 }]}><Text style={[styles.queueEditButtonText, { color: colors.text }]} localize>Cancel</Text></Pressable>
             <Pressable testID={`queued-save-${turn.queued_id}`} accessibilityRole="button" accessibilityLabel="Save queued message" accessibilityState={{ disabled: networkDisabled || busy || !editText.trim() || !validEditReferences, busy }} disabled={networkDisabled || busy || !editText.trim() || !validEditReferences} onPress={() => void commitEdit(turn)} style={({ pressed }) => [styles.queueEditButton, { backgroundColor: colors.blue, opacity: networkDisabled || busy || !editText.trim() || !validEditReferences || pressed ? 0.45 : 1 }]}>{busy ? <ActivityIndicator size="small" color="white" /> : <><Check size={14} color="white" /><Text style={[styles.queueEditButtonText, { color: 'white' }]} localize>Save</Text></>}</Pressable>
           </View> : <View style={styles.queueActions}>
-            <Pressable testID={`queued-send-now-${turn.queued_id}`} accessibilityRole="button" accessibilityLabel="Run queued message now" accessibilityHint={blockedByEarlierDelivery ? 'Wait for the earlier delivery barrier to finish.' : undefined} accessibilityState={{ disabled: networkDisabled || queueBusy || blockedByEarlierDelivery, busy }} disabled={networkDisabled || queueBusy || blockedByEarlierDelivery} onPress={() => void act(turn.queued_id, () => runNow(sessionId, turn.queued_id, profileGeneration)).then(sent => { if (sent && remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) onSent() })} style={({ pressed }) => [styles.runNow, { opacity: networkDisabled || blockedByEarlierDelivery || pressed || queueBusy && !busy ? 0.45 : 1 }]}>
-              {busy ? <ActivityIndicator size="small" color={colors.yellow} /> : <CornerDownRight size={14} color={colors.yellow} />}
-              <Text style={{ color: colors.yellow, fontSize: 11, fontWeight: '800' }} localize>Run now</Text>
-            </Pressable>
+            {runButton(turn)}
             <View style={styles.toolbarSpacer} />
-            <IconButton icon={ArrowUp} size={13} disabled={networkDisabled || index === 0 || queueBusy || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'up')} onPress={() => void act(turn.queued_id, () => move(sessionId, turn.queued_id, 'up', profileGeneration))} label="Move up" />
-            <IconButton icon={ArrowDown} size={13} disabled={networkDisabled || index === turns.length - 1 || queueBusy || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'down')} onPress={() => void act(turn.queued_id, () => move(sessionId, turn.queued_id, 'down', profileGeneration))} label="Move down" />
-            <IconButton icon={Trash2} size={13} disabled={networkDisabled || queueBusy} onPress={() => void act(turn.queued_id, () => remove(sessionId, turn.queued_id, profileGeneration))} label="Remove from queue" />
+            <IconButton icon={ArrowUp} size={13} disabled={isQueuedTurnStarting(turn) || networkDisabled || index === 0 || queueBusy || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'up')} onPress={() => void act(turn.queued_id, () => move(sessionId, turn.queued_id, 'up', profileGeneration))} label="Move up" />
+            <IconButton icon={ArrowDown} size={13} disabled={isQueuedTurnStarting(turn) || networkDisabled || index === turns.length - 1 || queueBusy || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'down')} onPress={() => void act(turn.queued_id, () => move(sessionId, turn.queued_id, 'down', profileGeneration))} label="Move down" />
+            <IconButton icon={Trash2} size={13} disabled={isQueuedTurnStarting(turn) || networkDisabled || queueBusy} onPress={() => void act(turn.queued_id, () => remove(sessionId, turn.queued_id, profileGeneration))} label="Remove from queue" />
           </View>}
         </View>
       })}
-    </View>
+    </View> : null}
   </View>
 }
 
@@ -1889,10 +1954,17 @@ const styles = StyleSheet.create({
   targetIdentity: { minWidth: 0, flex: 1, gap: 3 }, targetTitle: { fontSize: 14, fontWeight: '700' }, targetMeta: { fontSize: 10.5 },
   targetStatus: { minHeight: 25, maxWidth: 104, borderRadius: radius.sm, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }, targetStatusText: { fontSize: 10.5, fontWeight: '700' },
   targetEmpty: { flex: 1, minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: 7, padding: 24 }, targetEmptyTitle: { fontSize: 17, fontWeight: '700' }, targetEmptyBody: { maxWidth: 300, fontSize: 12.5, lineHeight: 18, textAlign: 'center' },
-  queue: { gap: spacing.sm }, queueLabel: { ...typography.caption, fontWeight: '600', textAlign: 'right' },
+  queue: { gap: spacing.sm }, queueLabel: { ...typography.caption, fontWeight: '600' },
+  queueHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm },
+  queueDisclosure: { flex: 1, flexDirection: 'row', minWidth: 0, minHeight: 44, alignItems: 'center', gap: spacing.xs },
+  queueSummary: { flex: 1, minWidth: 0, gap: 2 },
+  runIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
+  runLabel: { alignItems: 'center', justifyContent: 'center' },
+  runLabelSizer: { height: 0, overflow: 'hidden' },
+  runLabelText: { ...typography.caption, fontWeight: '700' },
   queueStatus: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingLeft: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, queueStatusText: { ...typography.caption, minWidth: 0, flex: 1, paddingVertical: spacing.sm },
   queueList: { gap: spacing.sm },
-  queueRow: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.xs }, queuePrompt: { width: '100%', minWidth: 60, minHeight: 44, justifyContent: 'center', paddingVertical: spacing.sm }, queueText: { ...typography.label }, queueInput: { ...typography.label, width: '100%', minHeight: 52, paddingVertical: spacing.sm }, queueActions: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center' }, runNow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm },
+  queueRow: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.xs }, queuePrompt: { width: '100%', minWidth: 60, minHeight: 44, justifyContent: 'center', paddingVertical: spacing.sm }, queueText: { ...typography.label }, queueInput: { ...typography.label, width: '100%', minHeight: 52, paddingVertical: spacing.sm }, queueActions: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center' }, runNow: { minHeight: 44, paddingVertical: spacing.xs, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm },
   queueEditActions: { minHeight: 50, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
   queueEditButton: { minWidth: 82, height: 44, borderRadius: radius.md, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, queueEditButtonText: { fontSize: 12, fontWeight: '800' },
 })

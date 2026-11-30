@@ -439,5 +439,11 @@
   "Codex does not provide a separate blocked reason, and no response from the blocked turn is available here. Check the conversation for the agent’s explanation before resuming.": "Codex 不提供单独的阻塞原因，此处也没有该轮对话的回复。恢复目标前，请在对话中查看代理的说明。",
   "Loading the blocked turn’s report…": "正在加载目标被阻塞时的回复…",
   "Delivery unconfirmed — review before retrying": "送达尚未确认，请在重试前检查",
-  "Paused after Stop": "停止后已暂停"
+  "Paused after Stop": "停止后已暂停",
+  "Sending…": "正在发送…",
+  "Starting…": "正在启动…",
+  "Expand queue": "展开队列",
+  "Collapse queue": "收起队列",
+  "Queued {count}": "排队消息 {count} 条",
+  "Wait for the earlier delivery barrier to finish.": "请等待前面的投递完成。"
 }
