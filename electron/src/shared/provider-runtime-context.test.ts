@@ -26,6 +26,17 @@ describe('imported Codex goal-runtime provenance', () => {
     }
   })
 
+  it('hides the current goal_objective format only with runtime provenance', () => {
+    const prompt = '<codex_internal_context source="goal">\n'
+      + 'Continue working toward the active thread goal.\n\n'
+      + 'Use the current goal_objective context as the task to pursue. If the objective is missing or truncated, retrieve the full objective with get_goal.\n'
+      + 'Budget:\n- Tokens used: 1425536\n</codex_internal_context>'
+    expect(isImportedCodexGoalContext(context({ prompt }))).toBe(true)
+    expect(isImportedCodexGoalContext(context({ prompt, provider_user_authored: true }))).toBe(false)
+    expect(isImportedCodexGoalContext(context({ prompt, provider_runtime_context: undefined }))).toBe(false)
+    expect(isImportedCodexGoalContext(context({ prompt: prompt + '\nWhy do I see this?' }))).toBe(false)
+  })
+
   it.each([
     ['native user input', { imported: false }],
     ['missing import provenance', { imported: undefined }],

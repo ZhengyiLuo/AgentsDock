@@ -1,5 +1,12 @@
 # Public development log
 
+## 2026-11-30 — Hide current Codex goal continuation metadata
+
+- Recognize the native goal continuation format that references `goal_objective`, alongside the older embedded-objective format. Typed runtime context is omitted from new history imports; user-authored quotations remain visible.
+- Repair already-imported entries using the original rollout and ledger proof, including the importer-inferred `user` origin that previously prevented repair. The display projection preserves the stored transcript and real user messages.
+- Validation: 21 history/projection tests, 16 repair-cache tests and 52 renderer/shared tests passed; TypeScript and production compilation passed. A native offscreen Electron run through authenticated isolated AgentsServer HTTP/websocket transport showed the continuation answer with no internal goal prompt or token budget. Provider records were synthetic; the affected production chat has not been retested with the patch.
+- Source fix only in this pass; no production restart, server deployment or public release.
+
 ## 2026-11-29 — Compact Force Send progress
 
 - Codex and Claude now show one neutral spinner and “Sending…” beside the exact queued message while its delivery is pending. The duplicate footer confirmation label and warning-colored queue subtitle are removed. Stop stays available, and genuine delivery uncertainty remains visible after failure.

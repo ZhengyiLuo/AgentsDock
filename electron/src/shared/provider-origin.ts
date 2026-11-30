@@ -148,9 +148,10 @@ function isExactGoalRuntimePrompt(prompt: string): boolean {
   const body = envelope[2].trim()
   return /^Continue working toward the active thread goal\.\s/.test(body)
     && !/<\/?codex_internal_context\b/.test(body)
-    && (body.match(/<objective>/g)?.length ?? 0) === 1
-    && (body.match(/<\/objective>/g)?.length ?? 0) === 1
-    && /<objective>[\s\S]*\S[\s\S]*<\/objective>/.test(body)
+    && (((body.match(/<objective>/g)?.length ?? 0) === 1
+      && (body.match(/<\/objective>/g)?.length ?? 0) === 1
+      && /<objective>[\s\S]*\S[\s\S]*<\/objective>/.test(body))
+      || body.replace(/^Continue working toward the active thread goal\.\s+/, '').startsWith('Use the current goal_objective context as the task to pursue. If the objective is missing or truncated, retrieve the full objective with get_goal.'))
 }
 
 export function hasProviderUserProvenance(event: Event): boolean {
