@@ -449,25 +449,35 @@ for (const initialMode of ['add', 'edit-active']) {
   })
 }
 
-for (const outcome of ['success', 'failed', 'dismissed']) {
-  test(`server row ${outcome} only closes the current drawer after successful switching`, async () => {
-    let tree, finish, closed = 0
+for (const outcome of ['success', 'superseded', 'failed', 'dismissed']) {
+  test(`server selection (${outcome}) closes only after success, and reports errors inline`, async () => {
+    let tree, resolveSwitch, rejectSwitch, closed = 0
     await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
       profiles: [profile], activeProfileId: 'other', ...noActions,
-      onSwitchProfile: () => new Promise(resolve => { finish = resolve }),
+      onSwitchProfile: () => new Promise((resolve, reject) => { resolveSwitch = resolve; rejectSwitch = reject }),
       onSelected: () => { closed++ },
     })) })
-    await act(async () => button(tree, 'Use Saved server').props.onPress())
-    assert.equal(closed, 0)
-    assert.equal(button(tree, 'Use Saved server').props.disabled, true)
-    if (outcome === 'dismissed') await act(async () => tree.unmount())
-    await act(async () => finish(outcome !== 'failed'))
-    assert.equal(closed, outcome === 'success' ? 1 : 0)
-    if (outcome === 'failed') {
-      assert.match(JSON.stringify(tree.toJSON()), /was not activated/)
+    try {
+      await act(async () => button(tree, 'Use Saved server').props.onPress())
+      assert.equal(closed, 0)
+      assert.equal(button(tree, 'Use Saved server').props.disabled, true)
+      if (outcome === 'dismissed') await act(async () => tree.unmount())
+      const error = 'Failed to install the selected connection.'
+      await act(async () => {
+        if (outcome === 'failed') rejectSwitch(new Error(error))
+        else resolveSwitch(outcome !== 'superseded')
+      })
+      assert.equal(closed, outcome === 'success' ? 1 : 0)
+      if (outcome === 'dismissed') return
       assert.equal(button(tree, 'Use Saved server').props.disabled, false)
-    }
-    if (outcome !== 'dismissed') await act(async () => tree.unmount())
+      if (outcome === 'failed') {
+        const feedback = input(tree, 'server-profile-feedback')
+        assert.equal(feedback.props.accessibilityRole, 'alert')
+        assert.equal(feedback.findByType('Text').props.children, error)
+      } else {
+        assert.equal(tree.root.findAllByProps({ testID: 'server-profile-feedback' }).length, 0)
+      }
+    } finally { if (outcome !== 'dismissed') await act(async () => tree.unmount()) }
   })
 }
 

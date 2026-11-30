@@ -118,7 +118,7 @@ test('main UI surfaces opt into shared roles without globally snapping native te
 })
 
 test('native UI corner radii use shared tokens rather than per-component numbers', () => {
-  assert.deepEqual(Object.values(exports.radius).sort((a, b) => a - b), [6, 8, 16, 999])
+  assert.deepEqual({ ...exports.radius }, { grip: 2, sm: 6, md: 8, message: 10, sheet: 16, round: 999 })
   function check(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name)

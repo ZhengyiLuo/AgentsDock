@@ -63,7 +63,7 @@ export function usePalette(): Palette {
 }
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const
-export const radius = { sm: 6, md: 8, message: 10, sheet: 16, round: 999 } as const
+export const radius = { grip: 2, sm: 6, md: 8, message: 10, sheet: 16, round: 999 } as const
 export const fontWeight = { regular: '400', medium: '500', semibold: '600', bold: '700' } as const
 
 // UI roles opt in; measured code/terminal text keeps its own metrics.

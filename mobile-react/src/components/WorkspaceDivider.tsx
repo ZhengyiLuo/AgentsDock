@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react'
 import { PanResponder, StyleSheet, View } from 'react-native'
 import { t } from '../i18n'
 import { clampPaneWidth } from '../lib/workspace-side-rail'
-import { usePalette } from '../theme'
+import { radius, usePalette } from '../theme'
 
 type Props = {
   testID: string
@@ -60,5 +60,5 @@ const styles = StyleSheet.create({
   target: { width: 44, height: 64, justifyContent: 'center', alignItems: 'center' },
   rightGrip: { alignItems: 'flex-end', paddingRight: 4 },
   leftGrip: { alignItems: 'flex-start', paddingLeft: 4 },
-  grip: { width: 4, height: 28, borderRadius: 2 },
+  grip: { width: 4, height: 28, borderRadius: radius.grip },
 })
