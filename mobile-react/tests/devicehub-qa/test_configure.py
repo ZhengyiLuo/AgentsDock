@@ -1,5 +1,8 @@
 import copy
 import importlib.util
+import json
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 
@@ -76,6 +79,18 @@ class DeviceHubConfigurationTests(unittest.TestCase):
         with self.assertRaises(AssertionError): self.configured()
         self.inventory['devices'][self.owned['runtime']] = [self.device, self.device]
         with self.assertRaises(AssertionError): self.configured()
+
+    def test_prepared_inventory_reuse_checks_run_and_source_without_another_simctl_call(self):
+        cached = {k: self.owned[k] for k in ['runID', 'runAttempt', 'source', 'runtime']}
+        cached.update(uniqueName=True, device=self.device)
+        with tempfile.TemporaryDirectory() as folder, patch.object(module.subprocess, 'run', side_effect=AssertionError('unexpected new process')):
+            receipt = Path(folder).resolve() / 'owned-device.json'
+            seed = receipt.with_name('offline-app-stop.json')
+            seed.write_text(json.dumps({'postureInventory': cached}))
+            self.assertEqual(module.discovery_inventory(self.owned, receipt, True), self.inventory)
+            for change in [{'runID': 'wrong'}, {'source': 'wrong'}, {'uniqueName': False}, {'runtime': 'wrong'}]:
+                seed.write_text(json.dumps({'postureInventory': {**cached, **change}}))
+                with self.assertRaises(AssertionError): module.discovery_inventory(self.owned, receipt, True)
 
     def test_actions_require_posture_suite_and_live_unique_name_and_uuid(self):
         def call(action):

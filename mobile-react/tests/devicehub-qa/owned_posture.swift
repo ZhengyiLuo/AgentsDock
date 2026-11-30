@@ -86,7 +86,7 @@ func ownedRows(_ nodes: [AXUIElement], name: String, uuid: String) -> [AXUIEleme
         let contents = tree([row])
         let identifiers = Set(contents.map { string($0, kAXIdentifierAttribute).lowercased() }
             .filter { $0.hasPrefix("tablerow.device.") })
-        return (identifiers.isEmpty || identifiers == [rowID]) && contents.contains { labels($0).contains(name) }
+        return identifiers == [rowID] && contents.contains { labels($0).contains(name) }
     }
 }
 
@@ -178,6 +178,7 @@ func perform(_ action: String) throws {
         Thread.sleep(forTimeInterval: 1.2)
         let after = nodes(), selectedRows = ownedRows(after, name: name, uuid: uuid)
         guard selectedRows.count == 1 && selected(selectedRows[0]) else { throw AXFailure("Owned selection changed following action") }
+        facts["ownedRowAfterAction"] = tree([selectedRows[0]]).flatMap(labels)
         facts["controlAfter"] = buttons(after, title).map(snapshot)
     }
     facts["status"] = action == "observe" ? "owned-row-selected-controls-observed" : "requested-control-clicked"

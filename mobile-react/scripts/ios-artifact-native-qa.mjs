@@ -446,7 +446,7 @@ export function assertSeedBoundary({ owned, context, devices, launchctl }) {
 
 export function stopOwnedAppForSeed({ owned, context, run }) {
   validateOwnership(owned, context)
-  const devices = () => JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices
+  const devices = () => JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 60_000)).devices
   const processes = () => run('xcrun', ['simctl', 'spawn', owned.udid, 'launchctl', 'list'], 30_000)
   assertSeedDevice({ owned, context, devices: devices() })
   const previousPID = ownedAppPID(processes())
@@ -463,8 +463,17 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
       status = 'exited_during_termination'
     }
   }
-  assertSeedBoundary({ owned, context, devices: devices(), launchctl: processes() })
-  return { status, previousPID, appStopped: true, udid: owned.udid }
+  const inventory = devices()
+  assertSeedBoundary({ owned, context, devices: inventory, launchctl: processes() })
+  const result = { status, previousPID, appStopped: true, udid: owned.udid }
+  if (context.suite === 'duo-postures') {
+    const actual = inventory[owned.runtime].find(device => device.udid === owned.udid)
+    result.postureInventory = { runID: context.runID, runAttempt: context.runAttempt, source: context.source,
+      device: { udid: actual.udid, name: actual.name, state: actual.state, isAvailable: actual.isAvailable,
+        deviceTypeIdentifier: actual.deviceTypeIdentifier }, runtime: owned.runtime,
+      uniqueName: Object.values(inventory).flat().filter(device => device.name === owned.name).length === 1 }
+  }
+  return result
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
@@ -690,7 +699,7 @@ function startPostureControl(script, directory, sessionPID) {
     try {
       child.stdin.write(action + '\n')
       const result = await Promise.race([lines.next(), new Promise((_, reject) => {
-        timer = setTimeout(() => { close(); reject(new Error('Timed out waiting for Device Hub: ' + failure)) }, 180_000)
+        timer = setTimeout(() => { close(); reject(new Error('Timed out waiting for Device Hub: ' + failure)) }, 300_000)
       })])
       assert.ok(!result.done, 'Device Hub control ended: ' + failure)
       return JSON.parse(result.value)
