@@ -246,7 +246,7 @@ function SettingsSwitch({ testID, title, help, value, disabled, onChange }: {
       <Text style={[typography.body, { color: colors.text }]}>{t(title)}</Text>
       <Text style={[typography.caption, { color: colors.muted }]}>{t(help)}</Text>
     </Pressable>
-    <Switch testID={testID} accessibilityRole="switch" accessibilityLabel={t(title)} accessibilityHint={t(help)}
+    <Switch style={styles.settingsSwitch} testID={testID} accessibilityRole="switch" accessibilityLabel={t(title)} accessibilityHint={t(help)}
       accessibilityState={{ checked: value, disabled }} value={value} disabled={disabled} onValueChange={onChange} />
   </View>
 }
@@ -1064,6 +1064,7 @@ const styles = StyleSheet.create({
   settingsCategories: { gap: spacing.xl, paddingTop: spacing.sm }, settingsHeading: { ...typography.label, fontWeight: '600', paddingBottom: spacing.sm },
   settingsRow: { minHeight: 56, paddingVertical: spacing.md, gap: spacing.md, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth }, settingsRowTitle: { ...typography.body, flex: 1 }, settingsRowValue: { ...typography.label, maxWidth: '35%' },
   themeOptions: { flexDirection: 'row', gap: spacing.xs, padding: spacing.xs, borderRadius: radius.md, marginBottom: spacing.lg }, themeOption: { flex: 1, minHeight: 76, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', gap: spacing.sm }, themeOptionText: { fontWeight: '600', textAlign: 'center' },
+  settingsSwitch: { alignSelf: 'center' },
   settingsSwitchRow: { paddingVertical: 0, gap: 0 },
   settingsSwitchLabel: { flex: 1, alignSelf: 'stretch', minHeight: 56, justifyContent: 'center', gap: spacing.xs, paddingVertical: spacing.md, paddingRight: spacing.md },
   settingsNetworkCopy: { flex: 1, gap: spacing.xs },
