@@ -20,13 +20,21 @@ TOPICS = {"resign": r"resign", "first_responder": r"first.?responder", "blur": r
           "key_window": r"key window"}
 
 
+def read_state(command):
+    for attempt in range(2):
+        try:
+            return subprocess.run(command, capture_output=True, text=True, timeout=180)
+        except subprocess.TimeoutExpired:
+            if attempt:
+                raise
+
+
 def capture_logs(directory, udid, pid, start):
     categories = ",".join(f'"{key}"' for key in CATEGORIES)
     predicate = f'processID == {pid} AND subsystem BEGINSWITH "com.apple." AND category IN {{{categories}}}'
-    response = subprocess.run(
+    response = read_state(
         ["xcrun", "simctl", "spawn", udid, "log", "show", "--style", "ndjson",
-         "--info", "--debug", "--signpost", "--start", f"@{start}", "--predicate", predicate],
-        capture_output=True, text=True, timeout=55)
+         "--info", "--debug", "--signpost", "--start", f"@{start}", "--predicate", predicate])
     counts = {}
     with (directory / "keyboard-system-events.jsonl").open("x") as out:
         for line in response.stdout.splitlines():
@@ -55,9 +63,9 @@ def run():
     assert owned["runID"] == os.environ["GITHUB_RUN_ID"] and owned["source"] == os.environ["ARTIFACT_SOURCE_SHA"]
     assert (directory / "offline-chat-fixture.json").is_file()
     assert "-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing" in sys.argv[4:]
-    app_path = subprocess.check_output(["xcrun", "simctl", "get_app_container", udid, BUNDLE, "app"],
-                                       text=True, timeout=30).strip()
-    binary = (Path(app_path) / "AgentsDock").resolve(strict=True)
+    container = read_state(["xcrun", "simctl", "get_app_container", udid, BUNDLE, "app"])
+    container.check_returncode()
+    binary = (Path(container.stdout.strip()) / "AgentsDock").resolve(strict=True)
     assert f"/Devices/{udid}/data/Containers/Bundle/Application/" in str(binary)
     assert hashlib.sha256(binary.read_bytes()).hexdigest() == expected_hash
     start = int(time.time())
@@ -68,24 +76,29 @@ def run():
     try:
         # Seed preparation has stopped the candidate. Let LLDB finish its
         # first symbol load before XCTest interacts with any views.
+        candidate = None
         try:
-            subprocess.run(["xcrun", "simctl", "launch", udid, BUNDLE], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=150, check=True)
+            launch = subprocess.run(["xcrun", "simctl", "launch", udid, BUNDLE],
+                                    capture_output=True, text=True, timeout=180, check=True)
+            match = re.fullmatch(re.escape(BUNDLE) + r":\s*([1-9]\d*)", launch.stdout.strip())
+            if match:
+                candidate = int(match.group(1))
         except subprocess.TimeoutExpired:
-            pass
+            pass  # A timed-out launch can still have started the installed app.
         for _ in range(20):
-            probe = subprocess.run(["xcrun", "simctl", "spawn", udid, "launchctl", "list"],
-                                   capture_output=True, text=True, timeout=20)
-            service = re.search(r"^\s*([1-9]\d*)\s+\S+\s+UIKitApplication:" + re.escape(BUNDLE) + r"\[",
-                                probe.stdout, flags=re.M)
-            if service:
-                candidate = int(service.group(1))
-                process = subprocess.run(["ps", "-ww", "-p", str(candidate), "-o", "comm="],
-                                         capture_output=True, text=True, timeout=5)
+            if candidate is None:
+                probe = read_state(["xcrun", "simctl", "spawn", udid, "launchctl", "list"])
+                service = re.search(r"^\s*([1-9]\d*)\s+\S+\s+UIKitApplication:" + re.escape(BUNDLE) + r"\[",
+                                    probe.stdout, flags=re.M)
+                if service:
+                    candidate = int(service.group(1))
+            if candidate is not None:
+                process = read_state(["ps", "-ww", "-p", str(candidate), "-o", "comm="])
                 if process.returncode == 0 and Path(process.stdout.strip()).resolve() == binary:
                     pid = candidate
                     summary["pid"] = pid
                     break
+                candidate = None
             time.sleep(1)
         if pid:
             module = Path(__file__).with_name("ios_keyboard_lldb.py").resolve()
@@ -105,7 +118,7 @@ def run():
         else:
             summary["attachBoundary"] = "exact_live_installed_executable_not_observed"
         test = subprocess.Popen(["xcodebuild", *sys.argv[4:]])
-        result = test.wait(timeout=max(1, 630 - (time.time() - start)))
+        result = test.wait(timeout=600)
     finally:
         (directory / "keyboard-trace-finished").touch()
         if observer is not None:

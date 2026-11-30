@@ -12,6 +12,11 @@ const SHA = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
 const REPOSITORY = 'ZhengyiLuo/AgentsDock'
 
+function tracesPhoneRotation(context) {
+  return process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
+    context.suite === 'offline-chat' && context.target === 'phone'
+}
+
 // These exact pairs were observed in the hosted image's available runtime and
 // supportedDeviceTypes inventory. Every run revalidates that relationship.
 export const NATIVE_QA_TARGETS = {
@@ -470,8 +475,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
   captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, runPoseDraft, verifyInstalledPayload, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
   const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
-  const traceRotation = process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
-    context.suite === 'offline-chat' && context.target === 'phone'
+  const traceRotation = tracesPhoneRotation(context)
   const report = { schemaVersion: 1, status: 'failed', ...context, pose,
     nativeAcceptance: 'pending', duoAcceptance: duo ? 'pending' : 'not-tested',
     foldAcceptance: duo ? 'pending' : 'not-applicable-standard-device', visualReview: 'pending',
@@ -614,7 +618,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       '-resultBundlePath', report.chatResultBundle]
     if (traceRotation) {
       const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ios-keyboard-trace.py')
-      run('python3', [script, directory, udid, report.installBoundaryVerification.executableSHA256, ...chatArgs], 720_000)
+      run('python3', [script, directory, udid, report.installBoundaryVerification.executableSHA256, ...chatArgs], 1_800_000)
     } else {
       run('xcodebuild', chatArgs, 600_000)
     }
@@ -679,6 +683,11 @@ async function main() {
   let callIndex = 0
   const logPrefix = process.argv[2] === '--cleanup' ? 'cleanup-command' : 'command'
   const run = (command, args, timeout = 60_000) => {
+    const diagnosticRead = tracesPhoneRotation(context) && command === 'xcrun' && args[0] === 'simctl' &&
+      (['list', 'get_app_container'].includes(args[1]) || (args[1] === 'spawn' &&
+        ((args[3] === 'launchctl' && args[4] === 'list') || (args[3] === 'log' && args[4] === 'show'))) ||
+        (args[1] === 'io' && args[3] === 'enumerate'))
+    if (diagnosticRead) timeout = Math.max(timeout, 180_000)
     const sequence = `${logPrefix}-${String(++callIndex).padStart(3, '0')}`
     const started = performance.now()
     // Live progress deliberately excludes arguments and command output.
@@ -686,7 +695,12 @@ async function main() {
     if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}-started.json`), JSON.stringify({
       command, args, timeout, killSignal: 'SIGKILL', startedAt: new Date().toISOString(),
     }))
-    const result = spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    const execute = () => spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    let result = execute()
+    if (diagnosticRead && result.error?.code === 'ETIMEDOUT') {
+      console.log(JSON.stringify({ nativeQACommand: sequence, state: 'retry_read_after_timeout' }))
+      result = execute()
+    }
     console.log(JSON.stringify({ nativeQACommand: sequence, executable: path.basename(command), state: 'finished',
       durationMs: Math.round(performance.now() - started), exitCode: result.status, signal: result.signal }))
     const failed = result.error || result.status !== 0

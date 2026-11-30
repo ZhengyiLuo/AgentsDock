@@ -94,8 +94,9 @@ test('reuse validates provenance before building only an isolated UI test runner
 })
 
 test('native evidence survives test failures and cleanup targets only its orchestrator receipt', () => {
-  assert.ok(job.includes("timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 55 || 40 }}"))
-  assert.match(job, /- id: native\n        name: [^\n]+\n        timeout-minutes: \$\{\{ inputs\.artifact_suite == 'duo-postures' && 45 \|\| 30 \}\}\n/)
+  const diagnostic = "github.ref == 'refs/heads/release/ios-composer-keyboard-diagnostic-199' && inputs.artifact_suite == 'offline-chat'"
+  assert.ok(job.includes("timeout-minutes: ${{ " + diagnostic + " && 65 || inputs.artifact_suite == 'duo-postures' && 55 || 40 }}"))
+  assert.ok(job.slice(job.indexOf('- id: native')).includes("timeout-minutes: ${{ " + diagnostic + " && 55 || inputs.artifact_suite == 'duo-postures' && 45 || 30 }}"))
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs\n/)
   assert.match(job, /run: node mobile-react\/scripts\/ios-artifact-native-qa\.mjs --cleanup/)
   assert.match(job, /always\(\) && steps\.native\.outcome != '' && steps\.native\.outcome != 'skipped'/)

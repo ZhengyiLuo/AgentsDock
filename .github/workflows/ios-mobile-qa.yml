@@ -303,7 +303,7 @@ jobs:
   artifact:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && (inputs.artifact_run_id != '' || inputs.artifact_source_sha != '')
     runs-on: xcode-27
-    timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 55 || 40 }}
+    timeout-minutes: ${{ github.ref == 'refs/heads/release/ios-composer-keyboard-diagnostic-199' && inputs.artifact_suite == 'offline-chat' && 65 || inputs.artifact_suite == 'duo-postures' && 55 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -493,7 +493,7 @@ jobs:
 
       - id: native
         name: Exercise the same candidate on one fresh explicitly selected device
-        timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 45 || 30 }}
+        timeout-minutes: ${{ github.ref == 'refs/heads/release/ios-composer-keyboard-diagnostic-199' && inputs.artifact_suite == 'offline-chat' && 55 || inputs.artifact_suite == 'duo-postures' && 45 || 30 }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}

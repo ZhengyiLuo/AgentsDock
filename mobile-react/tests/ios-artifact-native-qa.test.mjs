@@ -462,7 +462,8 @@ test('successful bootstatus stderr participates in migration rejection without c
   assert.throws(() => commandOutput({ ...result, error: new Error('timeout') }, 'xcrun', ['simctl', 'bootstatus', udid, '-b']), /simctl.*bootstatus.*timeout/)
   const module = readFileSync(new URL('../scripts/ios-artifact-native-qa.mjs', import.meta.url), 'utf8')
   assert.match(module, /spawnSync\(command, args, \{ encoding: 'utf8', timeout, killSignal: 'SIGKILL'/)
-  assert.ok(module.indexOf('`${sequence}-started.json`') < module.indexOf('const result = spawnSync'), 'Record the exact operation before a command can hang')
+  const started = module.indexOf('`${sequence}-started.json`')
+  assert.ok(started >= 0 && started < module.indexOf('spawnSync(command, args,'), 'Record the exact operation before a command can hang')
 })
 
 test('offline seeding requires current exact ownership, a booted device, and a stopped app', () => {
