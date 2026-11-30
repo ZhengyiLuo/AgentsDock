@@ -15,7 +15,7 @@ import {
   queueCursorPermissionUpdate,
   type CursorPermissionUpdateScope,
 } from '../lib/cursor-permission-updates'
-import { COMPOSER_PERMISSION_FACE_SIZE, COMPOSER_TOOLBAR_TOUCH_SIZE } from '../lib/composer-toolbar-layout'
+import { COMPOSER_PERMISSION_FACE_SIZE, COMPOSER_SEND_FACE_SIZE, COMPOSER_TOOLBAR_TOUCH_SIZE } from '../lib/composer-toolbar-layout'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import type { CursorPermissionMode, Session } from '../types'
@@ -144,21 +144,21 @@ export function CursorPermissionMenu({ sessionId, compact }: { sessionId: string
         styles.trigger,
         compact ? styles.triggerCompact : styles.triggerWide,
         {
-          backgroundColor: compact ? 'transparent' : colors.raised,
-          borderColor: compact ? 'transparent' : colors.border,
           opacity: !available ? 0.38 : pressed ? 0.64 : 1,
         },
       ]}
     >
-      {compact
-        ? <View style={[styles.triggerCompactFace, { backgroundColor: colors.raised }]}>
-            <Shield size={16} color={colors.muted} />
-          </View>
-        : <>
-            <Shield size={17} color={colors.muted} />
-            <Text style={[styles.triggerText, { color: colors.text }]} numberOfLines={1}>{label}</Text>
-            <ChevronDown size={13} color={colors.muted} />
-          </>}
+      <View pointerEvents="none" style={[styles.triggerFace, !compact && styles.triggerWideFace, { backgroundColor: compact ? 'transparent' : colors.raised, borderColor: colors.border }]}>
+        {compact
+          ? <View style={[styles.triggerCompactFace, { backgroundColor: colors.raised }]}>
+              <Shield size={16} color={colors.muted} />
+            </View>
+          : <>
+              <Shield size={17} color={colors.muted} />
+              <Text style={[styles.triggerText, { color: colors.text }]} numberOfLines={1}>{label}</Text>
+              <ChevronDown size={13} color={colors.muted} />
+            </>}
+      </View>
     </Pressable>
     {open ? <Modal visible animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={close}>
       <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
@@ -227,7 +227,9 @@ function errorMessage(cause: unknown): string {
 const styles = StyleSheet.create({
   trigger: { height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   triggerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE },
-  triggerWide: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, maxWidth: 160, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 9 },
+  triggerWide: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, maxWidth: 160 },
+  triggerFace: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  triggerWideFace: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 9 },
   triggerCompactFace: { width: COMPOSER_PERMISSION_FACE_SIZE, height: COMPOSER_PERMISSION_FACE_SIZE, position: 'relative', borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   triggerText: { minWidth: 0, flexShrink: 1, fontSize: 10.5, fontWeight: '800' },
   sheet: { flex: 1 },

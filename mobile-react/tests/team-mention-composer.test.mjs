@@ -192,6 +192,34 @@ for(const width of [320,390,834]){
   })
 }
 
+test('labeled composer reflows around pinned actions as the draft and split width change', async () => {
+  reset({ health: sideChatHealth(), activeSessionIds: new Set(['chat']) })
+  const renderer = await render({ onSideChat() {} })
+  try {
+    const card = renderer.root.find(node => node.type === 'View' && typeof node.props.onLayout === 'function')
+    const actions = () => byID(renderer, 'chat-composer-actions')[0]
+    const resize = (target, width) => act(async () => target.props.onLayout({ nativeEvent: { layout: { width } } }))
+    const contentStyle = () => flattenStyle(actions().props.contentContainerStyle)
+
+    await resize(card, 622)
+    await resize(actions(), 474)
+    assert.equal(contentStyle().width, 474)
+    assert.equal(byID(renderer, 'chat-send-now').length, 0)
+
+    await act(async () => store.setState({ drafts: { chat: 'New instruction' } }))
+    await resize(actions(), 418)
+    assert.equal(contentStyle().width, 418)
+    assert.equal(byID(renderer, 'chat-send-now').length, 1)
+    assert.equal(byID(renderer, 'chat-stop').length, 1)
+
+    await resize(card, 300)
+    await resize(actions(), 162)
+    assert.equal(contentStyle().width, undefined, 'phone actions retain their scrollable width')
+  } finally {
+    await act(async () => renderer.unmount())
+  }
+})
+
 test('composer Side chat stays hidden without its supported capability, provider, or owner callback',async()=>{
   for(const [capability,backend,callback] of [[health(),'codex',true],[sideChatHealth(),'gemini',true],[sideChatHealth(),'codex',false]]){
     reset({health:capability,sessions:[{id:'chat',title:'Mobile',backend}]})

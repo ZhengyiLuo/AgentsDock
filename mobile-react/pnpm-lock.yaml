@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@bsky.app/react-native-uitextview@2.7.0': bbee719bed0376f6c545fa319925b4888365cfee39c8709fd1c590a1ae2d6653
   expo@57.0.23: 4e310a9bf074bf48e9faefcef353c5585f2048b9695443db4b77051062f6fc22
   react-native-keyboard-controller@1.21.9: 4d06dbafeb83f502f44ddb62065eb04d89bc3c26e6c3745e536c0bf456f32d8a
   react-native@0.86.0: 07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561
@@ -15,7 +16,7 @@ importers:
     dependencies:
       '@bsky.app/react-native-uitextview':
         specifier: 2.7.0
-        version: 2.7.0(react-native@0.86.0(patch_hash=07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561)(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)
+        version: 2.7.0(patch_hash=bbee719bed0376f6c545fa319925b4888365cfee39c8709fd1c590a1ae2d6653)(react-native@0.86.0(patch_hash=07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561)(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)
       '@expo/dom-webview':
         specifier: 57.0.1
         version: 57.0.1(expo@57.0.23)(react-native@0.86.0(patch_hash=07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561)(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)
@@ -3801,7 +3802,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@bsky.app/react-native-uitextview@2.7.0(react-native@0.86.0(patch_hash=07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561)(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)':
+  '@bsky.app/react-native-uitextview@2.7.0(patch_hash=bbee719bed0376f6c545fa319925b4888365cfee39c8709fd1c590a1ae2d6653)(react-native@0.86.0(patch_hash=07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561)(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)':
     dependencies:
       react: 19.2.3
       react-native: 0.86.0(patch_hash=07b432f82e936a38dc9a638122c7e105a74eb5b23791edaa2967ef42d3ed6561)(@babel/core@7.29.7)(@react-native/metro-config@0.86.0(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3)

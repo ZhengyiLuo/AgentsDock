@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Vision
 import XCTest
 
 /// Separate UI-test runner. Exercises only an already-installed disposable app.
@@ -185,6 +186,19 @@ final class DuoInstalledAppTests: XCTestCase {
         try openSyntheticChat(offlineClaudeID, title: "OFFLINE QA — Claude layout")
         try require(fieldIsBlank(item("chat-composer-input")), "Claude fixture must start with an empty draft")
         try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
+
+        // Accessibility exposes the complete string even when a native text
+        // view only paints its first line. Read the actual pixels in each card.
+        try verifyVisibleMessageEndings()
+        let sidebar = item("chat-toggle-sidebar")
+        if sidebar.exists && sidebar.isHittable && sidebar.label == "Hide sidebar" {
+            try tap(sidebar)
+            try wait("Sidebar did not collapse before checking wrapped text") { sidebar.label == "Show sidebar" }
+            try verifyVisibleMessageEndings()
+            try tap(sidebar)
+            try wait("Sidebar did not reopen before checking wrapped text") { sidebar.label == "Hide sidebar" }
+            try verifyVisibleMessageEndings()
+        }
 
         var draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"
         stage = "offline-chat-type-draft"
@@ -637,6 +651,34 @@ final class DuoInstalledAppTests: XCTestCase {
         default: return nil
         }
         return syntheticText(offlineReply + " Selected chat: " + backend + ".")
+    }
+
+    private func verifyVisibleMessageEndings() throws {
+        for (prefix, ending) in [(offlineCanary, "orchard zebra"), (offlineReply, "maple garden")] {
+            let paragraph = try XCTUnwrap(syntheticText(prefix))
+            try waitForStableFrame(paragraph)
+            let screenshot = paragraph.screenshot()
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["en-US"]
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image).perform([request])
+
+            let lines = (request.results ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            let words = lines.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            let normalized = words.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+            let endingVisible = normalized.contains(ending.replacingOccurrences(of: " ", with: ""))
+            if !endingVisible || lines.count < 2 {
+                let evidence = XCTAttachment(screenshot: screenshot)
+                evidence.name = "wrapped-paragraph-" + ending
+                evidence.lifetime = .keepAlways
+                add(evidence)
+            }
+            try require(lines.count >= 2 && endingVisible,
+                        "Expected multiple drawn lines ending in '\(ending)'; OCR read '\(words)'")
+            observations.append(["stage": stage, "pixelVerifiedEnding": ending, "drawnLines": lines.count])
+        }
     }
 
     private func syntheticText(_ text: String) -> XCUIElement? {

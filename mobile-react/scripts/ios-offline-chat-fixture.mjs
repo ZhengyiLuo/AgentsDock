@@ -51,9 +51,9 @@ export function fixtureRows(owned, endpoint) {
     cacheVersion: 5, session, events: [
       { id: `${session.id}-user`, session_id: session.id, seq: 1, ts: timestamp, type: 'turn_started',
         run_id: `${session.id}-synthetic-run`,
-        prompt: 'Synthetic offline layout fixture. Keep the complete final word visible after rotation.' },
+        prompt: 'Synthetic offline layout fixture. Keep the complete final word visible after rotation. Use the full paragraph width while the chat changes size. Even when the sidebar opens, the final words stay visible here: orchard zebra.' },
       { id: `${session.id}-assistant`, session_id: session.id, seq: 2, ts: timestamp, type: 'turn_finished',
-        run_id: `${session.id}-synthetic-run`, result_text: `This cached reply contains no provider output. Selected chat: ${session.backend}.` },
+        run_id: `${session.id}-synthetic-run`, result_text: `This cached reply contains no provider output. Selected chat: ${session.backend}. This synthetic reply spans several lines in the chat pane, including after the sidebar changes width. The reply ends with maple garden.` },
     ], queuedTurns: [], files: [], filesTotal: 0, hasMore: false, total: 2, latestSeq: 2,
     cachedAt: Date.parse(timestamp),
   })

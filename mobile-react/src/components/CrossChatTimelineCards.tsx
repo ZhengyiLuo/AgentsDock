@@ -15,7 +15,7 @@ import type {
   Event,
 } from '../types'
 import { client, useAppStore } from '../store/useAppStore'
-import { radius, usePalette } from '../theme'
+import { radius, spacing, usePalette } from '../theme'
 import { Text } from './AppText'
 import { MarkdownContent } from './MarkdownContent'
 
@@ -1508,7 +1508,7 @@ function CardAction({ testID, label, onPress, destructive = false, disabled = fa
 }
 
 const styles = StyleSheet.create({
-  asyncMessage: { minWidth: 0, marginHorizontal: 14, marginVertical: 8 },
+  asyncMessage: { minWidth: 0, marginHorizontal: spacing.lg, marginVertical: 8 },
   asyncMessageSurface: { minWidth: 0, maxWidth: 760, paddingVertical: 10, paddingHorizontal: 13, borderWidth: 1, borderRadius: radius.md },
   asyncMessageHeader: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 },
   asyncMessageTitle: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
@@ -1516,7 +1516,7 @@ const styles = StyleSheet.create({
   referenceChip: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 },
   referenceText: { flex: 1, minWidth: 0, fontSize: 11.5, lineHeight: 16 },
   referenceStrong: { fontWeight: '800' },
-  card: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  card: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   cardHeader: { minHeight: 54, paddingHorizontal: 11, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 },
   heading: { flex: 1, minWidth: 0, gap: 3 },
   title: { fontSize: 12, lineHeight: 16, fontWeight: '800' },
@@ -1535,7 +1535,7 @@ const styles = StyleSheet.create({
   action: { minHeight: 44, maxWidth: '100%', borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center' },
   actionText: { fontSize: 11, fontWeight: '800' },
   conversationShadow: {
-    marginHorizontal: 14,
+    marginHorizontal: spacing.lg,
     marginVertical: 8,
     borderRadius: radius.md,
     shadowOffset: { width: 0, height: 8 },

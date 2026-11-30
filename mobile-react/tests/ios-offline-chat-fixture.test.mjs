@@ -75,8 +75,8 @@ test('the production timeline projector renders both synthetic messages as a fin
       const projected = projectTimeline(snapshot.events, [])
       const messages = projected.filter(row => row.kind === 'message')
       assert.deepEqual(messages.map(row => row.role), ['user', 'assistant'])
-      assert.equal(rowText(messages[0]), 'Synthetic offline layout fixture. Keep the complete final word visible after rotation.')
-      assert.equal(rowText(messages[1]), `This cached reply contains no provider output. Selected chat: ${snapshot.session.backend}.`)
+      assert.equal(rowText(messages[0]), 'Synthetic offline layout fixture. Keep the complete final word visible after rotation. Use the full paragraph width while the chat changes size. Even when the sidebar opens, the final words stay visible here: orchard zebra.')
+      assert.equal(rowText(messages[1]), `This cached reply contains no provider output. Selected chat: ${snapshot.session.backend}. This synthetic reply spans several lines in the chat pane, including after the sidebar changes width. The reply ends with maple garden.`)
       assert.ok(!projected.some(row => row.kind === 'trace' && row.active))
     }
   } finally { rmSync(temporary, { recursive: true }) }

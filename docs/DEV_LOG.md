@@ -1,5 +1,14 @@
 # Public development log
 
+## 2026-11-29 — Fix clipped iOS chat paragraphs and composer controls
+
+- Lay out selectable message text in its measured native frame as a paragraph
+  grows or the chat changes width. Check the rendered final words of wrapped
+  user and assistant messages in the installed-app sidebar test.
+- Size the composer toolbar to the space available beside Stop, Steer and Send.
+  Align its access and Stop controls while preserving their touch targets.
+  Timeline status cards share the outer inset used by message and trace cards.
+
 ## 2026-11-29 — Prepare adaptive mobile layout and keyboard-safe server setup
 
 - Use available safe-area width for stacked or sidebar navigation, including

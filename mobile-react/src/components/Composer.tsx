@@ -184,6 +184,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   const [pickerQuery, setPickerQuery] = useState('')
   const [inputHeight, setInputHeight] = useState(COMPOSER_INPUT_MIN_HEIGHT)
   const [composerWidth, setComposerWidth] = useState(0)
+  const [leadingActionsWidth, setLeadingActionsWidth] = useState(0)
   const inputRef = useRef<TextInput>(null)
   const draftRef = useRef(draft)
   const referencesRef = useRef<ChatReference[]>(references)
@@ -851,7 +852,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     style={[styles.runtime, compactToolbar && styles.runtimeCompact, denseToolbar && styles.runtimeDense, { opacity: runtimeInteractive ? 1 : 0.45 }]}
   >
     {providerReloading ? <ActivityIndicator size="small" color={colors.muted} /> : <BackendMark backend={backend} size={21} />}
-    {!compactToolbar ? <><Text style={[styles.backend, { color: colors.text }]}>{providerName}</Text><Pill tone="neutral">{model || translate('Server model', locale)}{effort ? ` · ${effort}` : ''}</Pill></> : null}
+    {!compactToolbar ? <><Text style={[styles.backend, { color: colors.text }]} numberOfLines={1}>{providerName}</Text><Pill tone="neutral">{model || translate('Server model', locale)}{effort ? ` · ${effort}` : ''}</Pill></> : null}
   </View> : null
   const runtimeControl = welcome || !runtimeTrigger || !runtimeInteractive || !providerChoice ? runtimeTrigger : <AgentPicker
     key={`${activeProfileId}:${profileGeneration}:${sessionId}`}
@@ -946,9 +947,11 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           style={[styles.input, { color: colors.text, height: displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
         />
         <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
-          {/* Only leading actions may overflow; Stop, Steer and Send stay pinned. */}
+          {/* Bound the labeled row to the space left by Stop, Steer and Send so the model pill can shrink.
+              The compact row can still scroll in very narrow panes. */}
           <ScrollView testID="chat-composer-actions" horizontal keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsHorizontalScrollIndicator={false}
-            style={styles.toolbarActions} contentContainerStyle={[styles.toolbarActionsContent, compactToolbar && styles.toolbarActionsCompact, denseToolbar && styles.toolbarActionsDense, compactToolbar && showSideChat && styles.toolbarActionsWithSideChat]}>
+            onLayout={event => setLeadingActionsWidth(Math.floor(event.nativeEvent.layout.width))}
+            style={styles.toolbarActions} contentContainerStyle={[styles.toolbarActionsContent, !compactToolbar && leadingActionsWidth > 0 && { width: leadingActionsWidth }, compactToolbar && styles.toolbarActionsCompact, denseToolbar && styles.toolbarActionsDense, compactToolbar && showSideChat && styles.toolbarActionsWithSideChat]}>
           {!welcome ? <IconButton icon={Paperclip} disabled={attachmentDisabled} onPress={chooseAttachment} label="Add files, photos, videos, or another chat" testID="chat-attach" /> : null}
           {runtimeControl}
           {!welcome ? quickMessageControl : null}
@@ -967,8 +970,17 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
             testID="chat-stop"
             disabled={networkDisabled || stopping}
             onPress={() => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) void stopTurn(profileGeneration, sessionId) }}
-            style={({ pressed }) => [styles.stop, !compactToolbar && styles.stopWide, { backgroundColor: compactToolbar ? 'transparent' : colors.red, opacity: networkDisabled || stopping ? 0.35 : pressed ? 0.65 : 1 }]}
-          >{compactToolbar ? <View style={[styles.compactStopFace, { backgroundColor: `${colors.red}18`, borderColor: `${colors.red}55` }]}>{stopping ? <ActivityIndicator size="small" color={colors.red} /> : <Square size={14} color={colors.red} fill={colors.red} strokeWidth={2} />}</View> : <>{stopping ? <ActivityIndicator size="small" color="white" /> : <Square size={17} color="white" fill="white" strokeWidth={2.2} />}<Text style={styles.stopLabel} localize>{stopping ? 'Stopping' : 'Stop'}</Text></>}</Pressable> : null}
+            style={({ pressed }) => [styles.stop, !compactToolbar && styles.stopWide, { opacity: networkDisabled || stopping ? 0.35 : pressed ? 0.65 : 1 }]}
+          >
+            <View style={[!compactToolbar && styles.wideStopFace, { backgroundColor: compactToolbar ? 'transparent' : colors.red }]}>
+              {compactToolbar ? <View style={[styles.compactStopFace, { backgroundColor: `${colors.red}18`, borderColor: `${colors.red}55` }]}>
+                {stopping ? <ActivityIndicator size="small" color={colors.red} /> : <Square size={14} color={colors.red} fill={colors.red} strokeWidth={2} />}
+              </View> : <>
+                {stopping ? <ActivityIndicator size="small" color="white" /> : <Square size={17} color="white" fill="white" strokeWidth={2.2} />}
+                <Text style={styles.stopLabel} localize>{stopping ? 'Stopping' : 'Stop'}</Text>
+              </>}
+            </View>
+          </Pressable> : null}
           {active && hasReadyContent && !mcpCommand ? <Pressable
             accessibilityRole="button"
             accessibilityLabel="Steer current turn"
@@ -1701,8 +1713,8 @@ const styles = StyleSheet.create({
   sendActionsCompact: { gap: COMPOSER_COMPACT_TOOLBAR_GAP },
   sendActionsDense: { gap: COMPOSER_DENSE_TOOLBAR_GAP },
   quickMessagesMenu: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, quickMessages: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  runtimeMenu: { minWidth: 0, flexShrink: 1 }, runtimeMenuCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, runtimeMenuDense: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' }, runtime: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }, runtimeCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, justifyContent: 'center', gap: 0 }, runtimeDense: { width: COMPOSER_DENSE_BACKEND_SLOT_WIDTH }, backend: { fontSize: 12, fontWeight: '700' }, toolbarSpacer: { flex: 1, minWidth: 0 },
-  stop: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, stopWide: { width: 76 }, compactStopFace: { width: COMPOSER_STOP_FACE_SIZE, height: COMPOSER_STOP_FACE_SIZE, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, stopLabel: { color: 'white', fontSize: 11, fontWeight: '800' }, send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' }, steer: { minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }, steerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, paddingHorizontal: 0 },
+  runtimeMenu: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, justifyContent: 'center', flexShrink: 1 }, runtimeMenuCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, runtimeMenuDense: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' }, runtime: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }, runtimeCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, justifyContent: 'center', gap: 0 }, runtimeDense: { width: COMPOSER_DENSE_BACKEND_SLOT_WIDTH }, backend: { minWidth: 0, flexShrink: 1, fontSize: 12, fontWeight: '700' }, toolbarSpacer: { flex: 1, minWidth: 0 },
+  stop: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, stopWide: { width: 76 }, wideStopFace: { width: '100%', height: COMPOSER_SEND_FACE_SIZE, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, compactStopFace: { width: COMPOSER_STOP_FACE_SIZE, height: COMPOSER_STOP_FACE_SIZE, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, stopLabel: { color: 'white', fontSize: 11, fontWeight: '800' }, send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' }, steer: { minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }, steerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, paddingHorizontal: 0 },
   uploadRail: { flexGrow: 0, minHeight: 64, maxHeight: 64 }, uploads: { flexDirection: 'row', gap: 7, paddingRight: 2 }, upload: { width: 216, height: 64, flexShrink: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingLeft: 7, flexDirection: 'row', alignItems: 'center' }, uploadIdentity: { minWidth: 0, flex: 1, height: 62, flexDirection: 'row', alignItems: 'center', gap: 8 }, fileIconWell: { width: 48, height: 48, minWidth: 48, flexShrink: 0, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }, uploadText: { minWidth: 0, flex: 1, gap: 2 }, uploadName: { fontSize: 12, fontWeight: '700' }, uploadMeta: { fontSize: 10.5 }, uploadActionSpacer: { width: 44, height: 44, flexShrink: 0 }, uploadBusy: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, uploadError: { position: 'absolute', right: 3, bottom: 3, width: 19, height: 19, borderRadius: radius.round, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
   previewModal: { flex: 1 }, previewHeader: { minHeight: FULLSCREEN_HEADER_MIN_HEIGHT, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: FULLSCREEN_HEADER_GUTTER, flexDirection: 'row', alignItems: 'center', gap: 8 }, previewTitle: { minWidth: 0, flex: 1, fontSize: 14, fontWeight: '700' }, previewImage: { flex: 1, margin: 12 },
   targetPickerSafe: { flex: 1 },

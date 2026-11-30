@@ -8,7 +8,7 @@ import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimel
 import { mergeHistoryWithLiveSnapshot } from '../lib/timeline-memory'
 import { reuseStableTimelineRows } from '../lib/timeline-row-reuse'
 import { useAppStore } from '../store/useAppStore'
-import { radius, usePalette } from '../theme'
+import { radius, spacing, usePalette } from '../theme'
 import { Text } from './AppText'
 import { Loading } from './ui'
 import { TimelineRowView } from './TimelineRows'
@@ -465,7 +465,7 @@ function timelineRowType(row: TimelineRow): string {
 function Separator() { return <View style={{ height: 10 }} /> }
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  older: { minHeight: 44, marginHorizontal: 14, marginBottom: 10, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  older: { minHeight: 44, marginHorizontal: spacing.lg, marginBottom: 10, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   empty: { minHeight: 220, paddingHorizontal: 28, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { fontSize: 15, fontWeight: '800', marginBottom: 7 },
   emptyDetail: { fontSize: 12, lineHeight: 17, textAlign: 'center', maxWidth: 360 },
