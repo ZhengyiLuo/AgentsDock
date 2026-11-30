@@ -7,6 +7,8 @@ context=f.hosted_context(os.environ); assert os.environ['GITHUB_REF']=='refs/hea
 private=f.private_root(os.environ,context['target']);assert not private.exists()
 try:
  result=f.start_fixture(context,os.environ); assert result['ready'] is True; print('Authenticated and wrong/missing-token health probes passed')
+except Exception:
+ print('The isolated bootstrap failed. See the safe phase and source line output.'); sys.exit(1)
 finally:
  if (private/'fixture-receipt.json').is_file():
   receipt=f.read_json(private/'fixture-receipt.json'); assert all(receipt.get(k)==v for k,v in context.items());
