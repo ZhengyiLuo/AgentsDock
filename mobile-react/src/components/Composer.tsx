@@ -83,7 +83,7 @@ import {
 import { isBackendLocked } from '../lib/runtime-catalog'
 import { chatBackendChoice, chatBackendLabel, chatBackendSelection, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
 import { radius, spacing, typography, usePalette } from '../theme'
-import type { AgentCrossChatRoute, AgentFile, Backend, ChatReference, ChatReferenceAction, FailedUpload, QueuedTurn, Session, TeamReference, UploadRef } from '../types'
+import type { AgentCrossChatRoute, AgentFile, Backend, ChatReference, ChatReferenceAction, FailedUpload, QueuedRunStatus, QueuedTurn, Session, TeamReference, UploadRef } from '../types'
 import { appendWelcomeExchange, isWelcomeSession } from '../lib/welcome-session'
 import { Text, TextInput } from './AppText'
 import { BackendMark } from './BackendMark'
@@ -1494,7 +1494,9 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   }, [])
   const [action, setAction] = useState<{ id: string; run?: QueuedTurn } | null>(null)
   const busyTurn = action?.id
-  const lastRunTap = useRef<{ id: string; at: number } | null>(null)
+  const lastRunTap = useRef<{ turn: QueuedTurn; at: number } | null>(null)
+  const noticeLayout = useRef<{ status: QueuedRunStatus; height: number } | null>(null)
+  const [retryNotice, setRetryNotice] = useState<{ status: QueuedRunStatus; height: number }>()
   const actionInFlight = useRef<symbol | null>(null)
   const actionScopeKey = useAppStore(state => composerActionScopeKey(state, sessionId))
   useEffect(() => {
@@ -1502,6 +1504,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     setAction(null)
     setFolded(false)
     lastRunTap.current = null
+    setRetryNotice(undefined)
     return () => { actionInFlight.current = null }
   }, [actionScopeKey])
   useEffect(() => {
@@ -1713,11 +1716,33 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     }
   }
   const queueBusy = Boolean(busyTurn) || Boolean(editing) || turns.some(value => pendingQueuedRunIds.has(value.queued_id) || skippingDeliveryIds.has(`${sessionId}:${value.queued_id}`))
-  const warn = runStatus?.tone === 'error' || runStatus?.delivery_uncertain === true
   const first = turns[0]
   const promotionPending = allTurns.some(isQueuedTurnStarting)
+  const confirming = (turn: QueuedTurn) => action?.run?.queued_id === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id)
+  const retrying = retryNotice && turns.some(turn => turn.queued_id === retryNotice.status.queued_id && (confirming(turn) || isQueuedTurnStarting(turn)))
+  const feedback = runStatus ?? (retrying ? retryNotice?.status : undefined)
+  const owner = feedback && turns.find(turn => turn.queued_id === feedback.queued_id)
+  // A stopped row already explains the hold. Keep other producer messages,
+  // including a goal follow-up refusal reported by the same pause event.
+  const originalRow = lastRunTap.current?.turn
+  const wasStopped = owner && originalRow?.queued_id === owner.queued_id && originalRow.pause_reason === 'stopped'
+  const routineStop = feedback?.reason === 'stopped' && (owner?.pause_reason === 'stopped' || wasStopped)
+  const acknowledged = !runStatus && owner && isQueuedTurnStarting(owner)
+  const warn = !acknowledged && (feedback?.tone === 'error' || feedback?.delivery_uncertain === true)
+  const notice = feedback && !routineStop ? <View testID="queued-run-status" accessibilityRole={warn ? 'alert' : undefined}
+    accessibilityLiveRegion="polite"
+    onLayout={event => { noticeLayout.current = { status: feedback, height: event.nativeEvent.layout.height } }}
+    style={[styles.queueStatus, retrying && !runStatus && retryNotice && { minHeight: Math.max(44, retryNotice.height) }, { backgroundColor: warn ? `${colors.red}14` : colors.raised, borderColor: warn ? colors.red : colors.controlBorder }]}>
+    {warn ? <AlertCircle size={14} color={colors.red} /> : null}
+    <Text style={[styles.queueStatusText, { color: colors.text }]}>{acknowledged ? translate('Handed to the provider.', locale) : feedback.message}</Text>
+    <IconButton icon={X} size={13} onPress={() => {
+      if (!composerScopeIsCurrent(profileId, profileGeneration, sessionId)) return
+      setRetryNotice(undefined)
+      clearRunStatus(sessionId, profileGeneration)
+    }} label="Dismiss queue status" />
+  </View> : null
   const runButton = (turn: QueuedTurn) => {
-    const pending = action?.run?.queued_id === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id)
+    const pending = confirming(turn)
     const starting = isQueuedTurnStarting(turn)
     const barrier = queuedTurnHasEarlierDeliveryBarrier(allTurns, turn.queued_id)
     const disabled = networkDisabled || queueBusy || barrier || promotionPending
@@ -1730,9 +1755,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       // A quick second tap can land on the next row after the preceding receipt removes its button.
       const now = performance.now()
       const previous = lastRunTap.current
-      if (previous && previous.id !== turn.queued_id && now - previous.at < 350
-        && !snapshot.some(candidate => candidate.queued_id === previous.id)) return
-      lastRunTap.current = { id: turn.queued_id, at: now }
+      if (previous && previous.turn.queued_id !== turn.queued_id && now - previous.at < 350
+        && !snapshot.some(candidate => candidate.queued_id === previous.turn.queued_id)) return
+      lastRunTap.current = { turn, at: now }
+      const measured = noticeLayout.current
+      setRetryNotice(runStatus?.queued_id === turn.queued_id ? { status: runStatus, height: measured?.status === runStatus ? measured.height : 44 } : undefined)
       void act(turn.queued_id, () => runNow(sessionId, turn.queued_id, profileGeneration), { run: turn })
     }
     // Disabled Pressables decline the tap. Claim just this busy control's hit
@@ -1767,16 +1794,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         onPress={() => setFolded(value => !value)} style={({ pressed }) => [styles.queueDisclosure, { opacity: pressed ? 0.68 : 1 }]}>
         <ChevronDown size={15} color={colors.muted} style={{ transform: [{ rotate: folded ? '-90deg' : '0deg' }] }} />
         <View style={styles.queueSummary}>
-          <Text style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}</Text>
+          <Text numberOfLines={1} style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}{folded && first.paused && first.pause_reason === 'stopped' && !confirming(first) ? ` · ${translate('Paused after Stop', locale)}` : ''}</Text>
           {folded ? <Text testID="queued-folded-preview" numberOfLines={1} style={[styles.queueText, { color: colors.text }]}>{first.display_prompt || first.prompt}</Text> : null}
         </View>
       </Pressable>
       {folded && isUserQueuedTurn(first) ? runButton(first) : null}
-    </View> : null}
-    {runStatus ? <View testID="queued-run-status" accessibilityRole={warn ? 'alert' : undefined} accessibilityLiveRegion="polite" style={[styles.queueStatus, { backgroundColor: warn ? `${colors.red}14` : colors.raised, borderColor: warn ? colors.red : colors.controlBorder }]}>
-      {warn ? <AlertCircle size={14} color={colors.red} /> : null}
-      <Text style={[styles.queueStatusText, { color: colors.text }]}>{runStatus.message}</Text>
-      <IconButton icon={X} size={13} onPress={() => { if (composerScopeIsCurrent(profileId, profileGeneration, sessionId)) clearRunStatus(sessionId, profileGeneration) }} label="Dismiss queue status" />
     </View> : null}
     {!folded && turns.length ? <View style={styles.queueList}>
       {turns.map((turn, index) => {
@@ -1785,11 +1807,17 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         const agentMessage = isAsyncQueuedChatMessage(turn)
         const sender = turn.source_title?.trim() || sourceTitles[turn.source_session_id ?? ''] || 'Unknown agent'
         const canSkip = Boolean(queuedDeliverySkipIdentity(turn, health))
-        const confirming = action?.run?.queued_id === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id)
-        const statusTurn = confirming ? (action?.run?.queued_id === turn.queued_id ? action.run : undefined) : turn
-        const pausedLabel = !statusTurn?.paused ? null
-          : statusTurn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed — review before retrying'
-          : statusTurn.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused'
+        const starting = isQueuedTurnStarting(turn)
+        const inProgress = confirming(turn) || starting
+        // Retain the original caption line through receipt and promotion, but
+        // let the primary button own progress for rows that never had a pause.
+        const wasPaused = originalRow?.queued_id === turn.queued_id && originalRow.paused
+        let pausedLabel: string | null = null
+        if (inProgress && wasPaused) pausedLabel = starting ? 'Handed to the provider.' : 'Waiting for provider confirmation…'
+        if (!inProgress && turn.paused) {
+          pausedLabel = turn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed — review before retrying'
+            : turn.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused'
+        }
         const turnText = turn.display_prompt || turn.prompt
         const storedReferences = parseStoredChatReferences(turn.chat_references, turnText, sessionId)
         const rowReferences = editing === turn.queued_id ? editReferences : storedReferences
@@ -1841,7 +1869,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
               onSelect={target => chooseQueuedTarget(turn.queued_id, target)}
               onClose={() => setEditMention(null)} onDidDismiss={() => {}}
             /> : null}
-          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy }} disabled={crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<MentionText value={turnText} chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences} teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES} sourceSessionId={sessionId} style={[styles.queueText, { color: colors.text }]} numberOfLines={3} />{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text localize accessibilityElementsHidden={confirming} importantForAccessibility={confirming ? 'no-hide-descendants' : 'auto'} style={{ color: colors.orange, opacity: confirming ? 0 : 1, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
+          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy }} disabled={crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<MentionText value={turnText} chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences} teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES} sourceSessionId={sessionId} style={[styles.queueText, { color: colors.text }]} numberOfLines={3} />{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text localize numberOfLines={1} style={{ color: inProgress ? colors.muted : colors.orange, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
           {!crossChatDelivery && fallbackReferences.length ? <ChatReferenceShelf
             references={fallbackReferences}
             referenceSupported={referenceSupported}
@@ -1871,9 +1899,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
             <IconButton icon={ArrowDown} size={13} disabled={isQueuedTurnStarting(turn) || networkDisabled || index === turns.length - 1 || queueBusy || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'down')} onPress={() => void act(turn.queued_id, () => move(sessionId, turn.queued_id, 'down', profileGeneration))} label="Move down" />
             <IconButton icon={Trash2} size={13} disabled={isQueuedTurnStarting(turn) || networkDisabled || queueBusy} onPress={() => void act(turn.queued_id, () => remove(sessionId, turn.queued_id, profileGeneration))} label="Remove from queue" />
           </View>}
+          {owner?.queued_id === turn.queued_id ? notice : null}
         </View>
       })}
     </View> : null}
+    {folded || !owner ? notice : null}
   </View>
 }
 

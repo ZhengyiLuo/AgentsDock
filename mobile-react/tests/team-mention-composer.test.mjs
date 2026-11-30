@@ -1164,3 +1164,62 @@ test('the busy queue target owns repeat touches before the composer scroll can d
     assert.equal(fixture.keyboardDismisses, 0)
   } finally { await act(async () => renderer.unmount()) }
 })
+
+test('routine Stop is explained by one stable row caption through retry and provider promotion', async () => {
+  const stopped = queueItem('a', 'Paused message', 0, { paused: true, pause_reason: 'stopped' })
+  let release
+  resetRoutes({ snapshots: { chat: { queuedTurns: [stopped] } },
+    queuedRunStatus: { chat: { queued_id: 'a', reason: 'stopped', tone: 'info', message: 'Routine stop instructions' } },
+    runQueuedNow: async () => {
+      store.setState({ pendingQueuedRunIds: new Set(['a']), queuedRunStatus: {} })
+      await new Promise(resolve => { release = resolve })
+      return true
+    } })
+  const { renderer } = await renderQueue()
+  try {
+    const caption = text => renderer.root.findAllByType('Text').filter(node => node.children.includes(text) && node.props.numberOfLines === 1)
+    assert.equal(byID(renderer, 'queued-run-status').length, 0)
+    assert.equal(caption('Paused after Stop').length, 1)
+    await act(async () => byID(renderer, 'queued-send-now-a')[0].props.onPress())
+    assert.equal(byID(renderer, 'queued-run-status').length, 0)
+    assert.equal(caption('Waiting for provider confirmation…').length, 1)
+    await act(async () => {
+      store.setState({ pendingQueuedRunIds: new Set(), snapshots: { chat: { queuedTurns: [{ ...stopped, promoted: true, paused: false, pause_reason: null }] } } })
+      release()
+    })
+    assert.equal(caption('Handed to the provider.').length, 1)
+    assert.equal(byID(renderer, 'queued-run-status').length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('owner notices follow their action, retain rejected-attempt feedback on retry and preserve a meaningful pause refusal', async () => {
+  const item = queueItem('a', 'Needs retry', 0, { paused: true, pause_reason: 'stopped' })
+  const error = { queued_id: 'a', tone: 'error', message: 'Admission rejected' }
+  let resolve
+  resetRoutes({ snapshots: { chat: { queuedTurns: [item] } }, queuedRunStatus: { chat: error },
+    runQueuedNow: async () => {
+      store.setState({ queuedRunStatus: {}, pendingQueuedRunIds: new Set(['a']) })
+      return new Promise(done => { resolve = done })
+    } })
+  const { renderer } = await renderQueue()
+  try {
+    const row = byID(renderer, 'queued-row-a')[0]
+    const identifiers = row.findAll(node => typeof node.type === 'string' && node.props.testID).map(node => node.props.testID)
+    assert.ok(identifiers.indexOf('queued-run-status') > identifiers.indexOf('queued-send-now-a'))
+    byID(renderer, 'queued-run-status')[0].props.onLayout({ nativeEvent: { layout: { height: 76 } } })
+    await act(async () => byID(renderer, 'queued-send-now-a')[0].props.onPress())
+    assert.match(texts(renderer), /Admission rejected/)
+    assert.ok(byID(renderer, 'queued-run-status')[0].props.style.flat().some(style => style?.minHeight === 76), 'a multi-line prior failure retains its actual height during the retry')
+    assert.equal(byID(renderer, 'queued-run-status').length, 1)
+    await act(async () => {
+      store.setState({ pendingQueuedRunIds: new Set(), queuedRunStatus: { chat: { queued_id: 'a', tone: 'info', message: 'Follow-up needs a goal update' } } })
+      resolve(false)
+    })
+    assert.doesNotMatch(texts(renderer), /Admission rejected/)
+    assert.match(texts(renderer), /Follow-up needs a goal update/)
+    await act(async () => byID(renderer, 'queued-shelf-toggle')[0].props.onPress())
+    assert.equal(byID(renderer, 'queued-row-a').length, 0)
+    assert.match(texts(renderer), /Follow-up needs a goal update/)
+    assert.equal(byID(renderer, 'queued-run-status').length, 1)
+  } finally { await act(async () => renderer.unmount()) }
+})
