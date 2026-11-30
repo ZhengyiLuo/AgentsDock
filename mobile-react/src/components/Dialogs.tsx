@@ -239,17 +239,16 @@ function SettingsSwitch({ testID, title, help, value, disabled, onChange }: {
   testID: string; title: string; help: string; value: boolean; disabled: boolean; onChange: (value: boolean) => void
 }) {
   const colors = usePalette()
-  return <Pressable testID={testID} accessibilityRole="switch" accessibilityLabel={t(title)} accessibilityHint={t(help)}
-    accessibilityState={{ checked: value, disabled }} disabled={disabled} onPress={() => onChange(!value)}
-    style={({ pressed }) => [styles.settingsRow, { borderColor: colors.border, backgroundColor: pressed ? colors.raised : 'transparent', opacity: disabled ? 0.55 : 1 }]}>
-    <View style={styles.settingsNetworkCopy}>
+  return <View style={[styles.settingsRow, styles.settingsSwitchRow, { borderColor: colors.border, opacity: disabled ? 0.55 : 1 }]}>
+    <Pressable testID={`${testID}-label`} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      disabled={disabled} onPress={() => onChange(!value)}
+      style={({ pressed }) => [styles.settingsSwitchLabel, { backgroundColor: pressed ? colors.raised : 'transparent' }]}>
       <Text style={[typography.body, { color: colors.text }]}>{t(title)}</Text>
       <Text style={[typography.caption, { color: colors.muted }]}>{t(help)}</Text>
-    </View>
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Switch accessible={false} value={value} disabled={disabled} onValueChange={onChange} />
-    </View>
-  </Pressable>
+    </Pressable>
+    <Switch testID={testID} accessibilityRole="switch" accessibilityLabel={t(title)} accessibilityHint={t(help)}
+      accessibilityState={{ checked: value, disabled }} value={value} disabled={disabled} onValueChange={onChange} />
+  </View>
 }
 
 function SettingsRow({ icon: Icon, title, value, onPress, testID, external = false }: { icon: LucideIcon; title: string; value?: string; onPress: () => void; testID: string; external?: boolean }) {
@@ -1065,6 +1064,8 @@ const styles = StyleSheet.create({
   settingsCategories: { gap: spacing.xl, paddingTop: spacing.sm }, settingsHeading: { ...typography.label, fontWeight: '600', paddingBottom: spacing.sm },
   settingsRow: { minHeight: 56, paddingVertical: spacing.md, gap: spacing.md, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth }, settingsRowTitle: { ...typography.body, flex: 1 }, settingsRowValue: { ...typography.label, maxWidth: '35%' },
   themeOptions: { flexDirection: 'row', gap: spacing.xs, padding: spacing.xs, borderRadius: radius.md, marginBottom: spacing.lg }, themeOption: { flex: 1, minHeight: 76, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', gap: spacing.sm }, themeOptionText: { fontWeight: '600', textAlign: 'center' },
+  settingsSwitchRow: { paddingVertical: 0, gap: 0 },
+  settingsSwitchLabel: { flex: 1, alignSelf: 'stretch', minHeight: 56, justifyContent: 'center', gap: spacing.xs, paddingVertical: spacing.md, paddingRight: spacing.md },
   settingsNetworkCopy: { flex: 1, gap: spacing.xs },
   setupIntro: { paddingTop: 4, flexDirection: 'row', alignItems: 'center', gap: 12 }, setupIcon: { width: 48, height: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, setupCopy: { flex: 1, gap: 4 }, setupTitle: { fontSize: 18, fontWeight: '800' }, setupBody: { fontSize: 13, lineHeight: 18 },
   setupSteps: { paddingVertical: 8, gap: 4 }, setupStep: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 5 }, setupStepText: { flex: 1, fontSize: 13, lineHeight: 18 }, setupGuide: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, setupGuideText: { fontSize: 13, fontWeight: '700' },
