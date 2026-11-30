@@ -692,11 +692,11 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     if (attachmentDisabled || preparingImagesRef.current > 0 || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
     imagePreparationChanged(true)
     try {
-      const { files, failures } = await readClipboardImages()
+      const { files, failures, cancelled } = await readClipboardImages(translate('Paste image', locale))
       if (activePasteOwner.current !== pasteOwner || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
       if (files.length) attachPastedImages(files)
       if (failures) Alert.alert(translate('Could not paste image', locale))
-      else if (!files.length) Alert.alert(translate('No image on the clipboard', locale))
+      else if (!files.length && !cancelled) Alert.alert(translate('No image on the clipboard', locale))
     } catch (error) {
       if (activePasteOwner.current === pasteOwner && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), pickerError(error))
     } finally {

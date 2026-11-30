@@ -4,6 +4,7 @@ import type { UploadRef } from '../types'
 export interface ClipboardImageBatch {
   files: UploadRef[]
   failures: number
+  cancelled?: boolean
 }
 
 export interface ComposerImagePasteProps {
@@ -18,7 +19,7 @@ export function ComposerImagePaste({ children }: ComposerImagePasteProps) {
   return <>{children}</>
 }
 
-export async function readClipboardImages(): Promise<ClipboardImageBatch> {
+export async function readClipboardImages(_title: string): Promise<ClipboardImageBatch> {
   const Clipboard = await import('expo-clipboard')
   const FileSystem = await import('expo-file-system/legacy')
   const image = await Clipboard.getImageAsync({ format: 'png' })

@@ -16,6 +16,6 @@ export function ComposerImagePaste({ children, enabled, onPreparing, onImagePast
   }}>{children}</Receiver>
 }
 
-export function readClipboardImages(): Promise<ClipboardImageBatch> {
-  return requireNativeModule<{ readImages: () => Promise<ClipboardImageBatch> }>('AgentsDockImagePaste').readImages()
+export function readClipboardImages(title: string): Promise<ClipboardImageBatch> {
+  return requireNativeModule<{ readImages: (title: string) => Promise<ClipboardImageBatch> }>('AgentsDockImagePaste').readImages(title)
 }
