@@ -26,8 +26,9 @@ fixture.appearance = create(set => ({ preference: 'system', error: null, setPref
 fixture.language = create(set => ({ preference: 'system', locale: 'en', error: null, setPreference: preference => set({ preference, locale: preference === 'zh-CN' ? 'zh-CN' : 'en' }) }))
 const icons = ['ArrowLeft', 'Calendar', 'Check', 'ChevronDown', 'ChevronRight', 'ChevronUp', 'Clock', 'Copy', 'Download', 'ExternalLink', 'KeyRound', 'Languages', 'MessageSquare', 'Minus', 'Monitor', 'Moon', 'Network', 'Plus', 'RefreshCw', 'Search', 'Server', 'Settings2', 'ShieldCheck', 'SquareTerminal', 'Sun', 'SunMoon']
 const mocks = {
-  'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Linking={openURL:async url=>{const f=globalThis.__settingsFixture;f.links.push(url);if(f.rejectedLinks.has(url))throw new Error('Unavailable')}}; export const Platform={get OS(){return globalThis.__settingsFixture.platform}}; export const StyleSheet={create:x=>x,hairlineWidth:1}; export const useWindowDimensions=()=>({width:402,height:874}); export const useColorScheme=()=> 'light';`,
-  'react-native-safe-area-context': `export const SafeAreaView='SafeArea';`,
+  'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Linking={openURL:async url=>{const f=globalThis.__settingsFixture;f.links.push(url);if(f.rejectedLinks.has(url))throw new Error('Unavailable')}}; export const Platform={get OS(){return globalThis.__settingsFixture.platform}}; export const StyleSheet={create:x=>x,hairlineWidth:1}; export const useWindowDimensions=()=>globalThis.__settingsFixture.screen??({width:402,height:874}); export const useColorScheme=()=> 'light';`,
+  'react-native-safe-area-context': `export const SafeAreaView='SafeArea', SafeAreaProvider='SafeProvider'; export const useSafeAreaInsets=()=>globalThis.__settingsFixture.insets??{top:0,left:0,right:0,bottom:34};`,
+  '../../modules/agentsdock-layout-geometry/src': `export const LayoutGeometryObserver='Geometry';`,
   '@expo/ui/community/datetime-picker': `export const DateTimePicker='DateTimePicker';`,
   'expo-clipboard': `export const setStringAsync=async()=>{};`,
   'lucide-react-native': icons.map(name => `export const ${name}='${name}';`).join(''),
@@ -186,6 +187,34 @@ test('back stays in the sheet, close dismisses it, and reopening returns to cate
     await act(async () => tree.update(React.createElement(SettingsDialog, props)))
     assert.ok(byId(tree, 'settings-categories'))
   } finally { await act(async () => tree.unmount()) }
+})
+
+test('folded Settings keeps header and switches inside the physical viewport and an unfolded centered sheet uses its full width', async () => {
+  fixture.platform = 'ios'
+  fixture.insets = { top: 0, left: 0, right: 84, bottom: 34 }
+  fixture.screen = { width: 466, height: 678 }
+  let tree
+  try {
+    const render = () => React.createElement(SettingsDialog, { visible: true, onClose() {} })
+    await act(async () => { tree = TestRenderer.create(render()) })
+    await press(tree, 'settings-open-preferences')
+    const layout = (width, height) => act(async () => byId(tree,'settings-sheet-viewport').props.onLayout({nativeEvent:{layout:{width,height}}}))
+    const safe = () => byId(tree,'settings-sheet-safe-content')
+    await layout(450,670)
+    assert.deepEqual(safe().props.style.at(-1), { paddingLeft:0, paddingRight:76 })
+    for (const id of ['settings-back','sheet-close-preferences','settings-group-unread-chats','settings-group-running-chats']) {
+      assert.ok(safe().findAllByProps({testID:id}).length)
+    }
+    await act(async () => byId(tree,'settings-sheet-geometry').props.onGeometryChange({
+      available:true,bounds:{x:0,y:0,width:450,height:670},divisions:[],occlusions:[{x:366,y:0,width:84,height:174}]
+    }))
+    assert.equal(safe().props.style.at(-1).paddingRight,84)
+    fixture.screen = { width:951, height:669 }
+    await act(async () => tree.update(render()))
+    await layout(653,502)
+    assert.deepEqual(safe().props.style.at(-1), { paddingLeft:0, paddingRight:0 })
+    assert.equal(safe().props.edges.right,'maximum')
+  } finally { delete fixture.screen; delete fixture.insets; if(tree) await act(async()=>tree.unmount()) }
 })
 
 test('Preferences exposes independent switches and reflects saved values when reopened', async () => {
