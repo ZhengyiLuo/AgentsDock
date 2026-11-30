@@ -174,3 +174,132 @@ await test('a rejection or pre-response failure never claims turn acceptance', (
   globalThis.fetch = async () => { throw nativeCancellation() }
   await assert.rejects(client.sendTurn('chat', 'Hello', []), { name: 'AgentServerRequestInterruptedError' })
 }))
+
+await test('navigation cancels ordinary reads but finishes one submitted turn and its own queue continuation at the original server', async () => {
+  const client = new AgentServerClient('https://origin.example', 'original-token', { requireValidation: true })
+  const requests: string[] = []
+  let acknowledge!: (response: Response) => void
+  try {
+    assert.throws(() => client.retainTurnDelivery('chat'), { name: 'AgentServerClientUnvalidatedError' })
+    client.markValidated()
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      assert.equal(url.origin, 'https://origin.example')
+      requests.push(url.pathname)
+      if (url.pathname === '/api/health') return untilAbort(init!.signal!, nativeCancellation)
+      assert.equal(new Headers(init!.headers).get('X-ZenithDock-Token'), 'original-token')
+      assert.equal(init?.redirect, 'error')
+      if (url.pathname.endsWith('/turns')) return new Promise(resolve => { acknowledge = resolve })
+      assert.equal(url.pathname, '/api/sessions/chat/queue/new/run-now')
+      return Response.json({ queued_id: 'new', accepted: true })
+    }
+    const pendingRead = client.health()
+    const delivery = client.retainTurnDelivery('chat')
+    const unused = client.retainTurnDelivery('other')
+    const pendingSend = delivery.sendTurn('Follow up', [])
+    client.disposeForNavigation()
+    assert.equal(client.isDisposed, true)
+    await assert.rejects(pendingRead, AgentServerClientDisposedError)
+    await assert.rejects(client.health(), AgentServerClientDisposedError)
+    await assert.rejects(client.sendTurn('other', 'No', []), AgentServerClientDisposedError)
+    await assert.rejects(unused.sendTurn('No', []), AgentServerClientDisposedError)
+    acknowledge(Response.json({ session: { id: 'chat' }, queued_id: 'new', queued: true }))
+    assert.equal((await pendingSend).queued_id, 'new')
+    await assert.rejects(delivery.runQueuedNow('unrelated'), /outside the submitted turn/)
+    await assert.rejects(delivery.queue(), /no pending queue lookup/)
+    await delivery.runQueuedNow('new')
+    await assert.rejects(delivery.runQueuedNow('new'), /outside the submitted turn/)
+    delivery.release()
+    unused.release()
+    await assert.rejects(delivery.runQueuedNow('new'), AgentServerClientDisposedError)
+    assert.deepEqual(requests, ['/api/health', '/api/sessions/chat/turns', '/api/sessions/chat/queue/new/run-now'])
+  } finally { client.dispose(); globalThis.fetch = originalFetch }
+})
+
+await test('an explicitly admitted Send now survives navigation only for its selected queue ID', () => withClient(async client => {
+  const delivery = client.retainTurnDelivery('chat', { queuedId: 'chosen' })
+  const calls: string[][] = []
+  client.runQueuedNow = async (sessionId, queuedId) => {
+    calls.push([sessionId, queuedId])
+    return { accepted: true } as Awaited<ReturnType<typeof client.runQueuedNow>>
+  }
+  await assert.rejects(delivery.sendTurn('unrelated', []), /cannot submit/)
+  client.disposeForNavigation()
+  await assert.rejects(delivery.runQueuedNow('different'), /outside the submitted turn/)
+  await delivery.runQueuedNow('chosen')
+  await assert.rejects(delivery.runQueuedNow('chosen'), /outside the submitted turn/)
+  assert.deepEqual(calls, [['chat', 'chosen']])
+  delivery.release()
+}))
+
+await test('a legacy receipt can steer only a unique newly queued matching user turn', () => withClient(async client => {
+  const actions: string[] = []
+  let ambiguous = false
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname
+    actions.push(path)
+    if (path.endsWith('/turns')) return Response.json({ session: { id: 'chat' }, queued: true })
+    if (path.endsWith('/run-now')) return Response.json({ accepted: true })
+    assert.equal(init?.redirect, 'error')
+    const existing = { prompt: 'Echo', queued_id: 'old' }
+    return Response.json({ session: { id: 'chat' }, queued_turns: [
+      existing, { ...existing, queued_id: 'foreign', session_id: 'other' },
+      { ...existing, queued_id: 'agent', purpose: 'cross_chat_handoff_delivery' },
+      { ...existing, queued_id: 'different', prompt: 'Different' }, { ...existing, queued_id: 'mine' },
+      ...(ambiguous ? [{ ...existing, queued_id: 'also-matching' }] : []),
+    ] })
+  }
+  for (const duplicate of [false, true]) {
+    ambiguous = duplicate
+    const delivery = client.retainTurnDelivery('chat', { previousQueuedIds: new Set(['old']) })
+    await delivery.sendTurn(' Echo ', [])
+    if (duplicate) client.disposeForNavigation()
+    await delivery.queue()
+    await assert.rejects(delivery.queue(), /no pending queue lookup/)
+    for (const id of ['old', 'agent', 'different', 'foreign']) {
+      await assert.rejects(delivery.runQueuedNow(id), /outside the submitted turn/)
+    }
+    if (duplicate) await assert.rejects(delivery.runQueuedNow('mine'), /outside the submitted turn/)
+    else await delivery.runQueuedNow('mine')
+    delivery.release()
+  }
+  assert.equal(actions.filter(path => path.endsWith('/run-now')).length, 1)
+}))
+
+for (const action of ['release', 'dispose', 'configure', 'revoke'] as const) {
+  await test(action + ' cancels an outstanding retained turn after navigation', () => withClient(async client => {
+    let signal!: AbortSignal
+    globalThis.fetch = async (_, init) => { signal = init!.signal!; return untilAbort(signal, nativeCancellation) }
+    const delivery = client.retainTurnDelivery('chat')
+    const sent = delivery.sendTurn('draft', [])
+    client.disposeForNavigation()
+    assert.equal(signal.aborted, false)
+    if (action === 'release') delivery.release()
+    if (action === 'dispose') client.dispose()
+    if (action === 'configure') assert.throws(() => client.configure('https://other.example', 'other'), AgentServerClientDisposedError)
+    if (action === 'revoke') client.revokeValidation()
+    await assert.rejects(sent, AgentServerClientDisposedError)
+    assert.equal(signal.aborted, true)
+    await assert.rejects(delivery.queue(), AgentServerClientDisposedError)
+  }))
+}
+
+await test('a 401 from a retained request revokes every old delivery without reporting into the next profile', async () => {
+  let reports = 0
+  const client = new AgentServerClient('https://origin.example', '', {
+    onAuthorizationFailure: () => { reports++ }, onServerError: () => { reports++ },
+  })
+  try {
+    let rejectCredentials!: (response: Response) => void
+    globalThis.fetch = async (input, init) => String(input).includes('/unauthorized/')
+      ? new Promise(resolve => { rejectCredentials = resolve })
+      : untilAbort(init!.signal!, nativeCancellation)
+    const pending = client.retainTurnDelivery('other').sendTurn('other', [])
+    const unauthorized = client.retainTurnDelivery('unauthorized').sendTurn('test', [])
+    client.disposeForNavigation()
+    rejectCredentials(Response.json({ detail: 'expired' }, { status: 401 }))
+    await assert.rejects(unauthorized, error => error instanceof ServerError && error.status === 401)
+    await assert.rejects(pending, AgentServerClientDisposedError)
+    assert.equal(reports, 0)
+  } finally { client.dispose(); globalThis.fetch = originalFetch }
+})

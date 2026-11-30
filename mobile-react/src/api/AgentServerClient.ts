@@ -66,6 +66,7 @@ import type {
   WorkspaceSearchPage,
 } from '../types'
 import { normalizeServerURL } from '../lib/format'
+import { isUserQueuedTurn } from '../lib/queue'
 import { createUploadFormData } from '../lib/upload-form'
 import { teamNetworkRequestPath } from '../lib/team-network'
 import { isSideChatIdentifier, parseSyncedSideChat, parseSyncedSideChats, validateSideQuestionInput, SIDE_CHAT_MAX_RESPONSE_BYTES, type SideQuestionInput, type SyncedSideChat } from '../lib/side-chat'
@@ -186,6 +187,24 @@ interface ClientScope {
   readonly signal: AbortSignal
 }
 
+type TurnResponse = { session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }
+type TurnArguments = [
+  prompt: string, fileIds: string[], model?: string | null, effort?: string | null,
+  clientCapabilities?: readonly string[], chatReferences?: readonly ChatReference[], teamReferences?: readonly TeamReference[],
+]
+
+export interface RetainedTurnDelivery {
+  sendTurn(...args: TurnArguments): Promise<TurnResponse>
+  runQueuedNow(queuedId: string): Promise<QueuedRunNowResponse>
+  queue(): Promise<QueuedTurn[]>
+  release(): void
+}
+
+interface TurnDeliveryScope extends ClientScope {
+  sessionId: string
+  controller: AbortController
+}
+
 export interface AgentServerClientOptions {
   /** Restrict this instance to health checks until markValidated() is called. */
   requireValidation?: boolean
@@ -206,6 +225,9 @@ export class AgentServerClient {
   private validated: boolean
   private validationRevisionValue = 0
   private disposed = false
+  private navigationDisposed = false
+  private readonly deliveries = new Map<symbol, TurnDeliveryScope>()
+  private deliveryExpiry?: ReturnType<typeof setTimeout>
 
   constructor(baseURL: string, token = '', options: AgentServerClientOptions = {}) {
     this.configuration = createConfiguration(baseURL, token)
@@ -217,6 +239,7 @@ export class AgentServerClient {
 
   /** @deprecated Create and dispose client instances instead of reconfiguring one instance. */
   configure(baseURL: string, token: string): void {
+    this.revokeDeliveries()
     this.assertActive()
     const next = createConfiguration(baseURL, token)
     if (next.baseURL === this.configuration.baseURL && next.token === this.configuration.token) return
@@ -242,17 +265,106 @@ export class AgentServerClient {
 
   /** Return a validation-required client to health-only mode and stop authenticated work. */
   revokeValidation(): void {
+    this.revokeDeliveries()
+    if (this.navigationDisposed) return
     this.assertActive()
     if (!this.validationRequired || !this.validated) return
     this.invalidateValidation()
   }
 
   dispose(): void {
+    this.navigationDisposed = false
+    this.revokeDeliveries()
+    this.retire()
+  }
+
+  /** Navigation ends normal reads and streams immediately. A submitted turn can
+   * still return its receipt and steer its own queue entry at the original server. */
+  disposeForNavigation(): void {
+    if (this.disposed) return
+    this.navigationDisposed = true
+    this.retire()
+    if (this.deliveries.size) this.deliveryExpiry = setTimeout(() => this.revokeDeliveries(), 120_000)
+  }
+
+  private retire(): void {
     if (this.disposed) return
     this.disposed = true
     this.validationRevisionValue += 1
     this.stopCurrentScope()
     this.sideChatListeners.clear()
+  }
+
+  retainTurnDelivery(
+    sessionId: string,
+    options: { queuedId?: string; previousQueuedIds?: ReadonlySet<string> } = {},
+  ): RetainedTurnDelivery {
+    this.assertValidated()
+    const key = Symbol()
+    const controller = new AbortController()
+    this.deliveries.set(key, { sessionId, configuration: this.configuration, signal: controller.signal, controller })
+    const selectedId = options.queuedId
+    const previousIds = new Set(options.previousQueuedIds)
+    let submittedPrompt: string | undefined
+    let needsQueueLookup = false
+    let allowedId = selectedId
+    let steered = false
+
+    return {
+      sendTurn: async (prompt, files, model, effort, capabilities, chats, teams) => {
+        this.assertValidated()
+        this.turnScope(sessionId, key)
+        if (selectedId !== undefined || submittedPrompt !== undefined) throw new Error('This delivery cannot submit another turn.')
+        submittedPrompt = prompt.trim()
+        const result = await this.sendTurn(sessionId, prompt, files, model, effort, capabilities, chats, teams, key)
+        allowedId = result.queued_id || result.event?.queued_id || undefined
+        needsQueueLookup = !allowedId && Boolean(result.queued || result.event?.type === 'turn_queued')
+        return result
+      },
+      queue: async () => {
+        this.turnScope(sessionId, key)
+        if (!needsQueueLookup) throw new Error('This turn has no pending queue lookup.')
+        needsQueueLookup = false
+        const rows = await this.queue(sessionId, key)
+        // Legacy receipts can omit the queue ID. Only a unique, newly queued
+        // user prompt in this session can authorize the follow-up mutation.
+        const matches = rows.filter(row => isUserQueuedTurn(row) && !previousIds.has(row.queued_id)
+          && (!row.session_id || row.session_id === sessionId)
+          && (row.display_prompt || row.prompt)?.trim() === submittedPrompt)
+        if (matches.length === 1) allowedId = matches[0].queued_id
+        return matches
+      },
+      runQueuedNow: async queuedId => {
+        this.turnScope(sessionId, key)
+        if (steered || !queuedId || allowedId !== queuedId) {
+          throw new Error('This queue entry is outside the submitted turn.')
+        }
+        steered = true
+        return this.runQueuedNow(sessionId, queuedId, key)
+      },
+      release: () => this.releaseDelivery(key),
+    }
+  }
+
+  private turnScope(sessionId: string, key: symbol): TurnDeliveryScope {
+    const scope = this.deliveries.get(key)
+    if (!scope || scope.sessionId !== sessionId) throw new AgentServerClientDisposedError()
+    return scope
+  }
+
+  private releaseDelivery(key: symbol): void {
+    const scope = this.deliveries.get(key)
+    if (!scope) return
+    this.deliveries.delete(key)
+    scope.controller.abort(new AgentServerClientDisposedError())
+    if (!this.deliveries.size && this.deliveryExpiry !== undefined) {
+      clearTimeout(this.deliveryExpiry)
+      this.deliveryExpiry = undefined
+    }
+  }
+
+  private revokeDeliveries(): void {
+    for (const key of this.deliveries.keys()) this.releaseDelivery(key)
   }
 
   url(path: string): string {
@@ -567,7 +679,8 @@ export class AgentServerClient {
     clientCapabilities: readonly string[] = [],
     chatReferences: readonly ChatReference[] = [],
     teamReferences: readonly TeamReference[] = [],
-  ): Promise<{ session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }> {
+    delivery?: symbol,
+  ): Promise<TurnResponse> {
     const body: Record<string, unknown> = {
       prompt,
       file_ids: fileIds,
@@ -581,10 +694,11 @@ export class AgentServerClient {
     if (teamReferences.length) body.team_references = teamReferences.map(reference => ({ ...reference }))
     let accepted = false
     try {
-      const response = await this.request<{ session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }>(
+      const response = await this.request<TurnResponse>(
         `/api/sessions/${encodeURIComponent(sessionId)}/turns`,
         { method: 'POST', body: JSON.stringify(body) },
-        30_000, false, 'standard', () => { accepted = true },
+        30_000, false, 'standard', () => { accepted = true }, undefined,
+        delivery === undefined ? undefined : this.turnScope(sessionId, delivery),
       )
       if (!response?.session || response.session.id !== sessionId) throw new Error('Invalid turn response')
       return response
@@ -721,8 +835,14 @@ export class AgentServerClient {
       input,
     )).cleaned
   }
-  async queue(sessionId: string): Promise<QueuedTurn[]> {
-    return (await this.sessionPage(sessionId, { limit: 1, tail: true, visible: false })).queued_turns
+  async queue(sessionId: string, delivery?: symbol): Promise<QueuedTurn[]> {
+    if (delivery === undefined) return (await this.sessionPage(sessionId, { limit: 1, tail: true, visible: false })).queued_turns
+    const page = await this.request<SessionResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}?limit=1&tail=true&visible=false`, {}, TIMELINE_REQUEST_TIMEOUT_MS,
+      false, 'standard', undefined, undefined, this.turnScope(sessionId, delivery),
+    )
+    if (page.session?.id !== sessionId) throw new Error('Invalid turn queue response')
+    return page.queued_turns ?? []
   }
   async updateQueued(
     sessionId: string,
@@ -796,10 +916,10 @@ export class AgentServerClient {
   async moveQueued(sessionId: string, queuedId: string, direction: 'up' | 'down'): Promise<void> {
     await this.post(`/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queuedId)}/move`, { direction })
   }
-  runQueuedNow(sessionId: string, queuedId: string): Promise<QueuedRunNowResponse> {
-    return this.post(`/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queuedId)}/run-now`, {
-      accept_deferred_queue_response: true,
-    })
+  async runQueuedNow(sessionId: string, queuedId: string, delivery?: symbol): Promise<QueuedRunNowResponse> {
+    return this.request(`/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queuedId)}/run-now`, {
+      method: 'POST', body: JSON.stringify({ accept_deferred_queue_response: true }),
+    }, 30_000, false, 'standard', undefined, undefined, delivery === undefined ? undefined : this.turnScope(sessionId, delivery))
   }
 
   async createJob(input: CreateJobInput): Promise<Job> { return (await this.post<{ job: Job }>('/api/jobs', input)).job }
@@ -1128,15 +1248,18 @@ export class AgentServerClient {
     authentication: 'standard' | 'team-network' | 'native-control' = 'standard',
     onAccepted?: () => void,
     responseContract?: { status: number; maxBytes: number },
+    deliveryScope?: TurnDeliveryScope,
   ): Promise<T> {
-    const scope = this.captureScope(allowUnvalidated)
+    const scope = deliveryScope ?? this.captureScope(allowUnvalidated)
     const headers = new Headers(init.headers)
     const credentials = authentication !== 'standard'
       ? teamNetworkAuthHeaders(scope.configuration.token)
       : authHeaders(scope.configuration.token)
     for (const [key, value] of Object.entries(credentials)) headers.set(key, value)
     if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
-    return this.fetchWithTimeout(buildURL(scope.configuration.baseURL, path), { ...init, headers }, timeoutMs, scope.signal, async (response, signal) => {
+    const requestInit = { ...init, headers }
+    if (deliveryScope) requestInit.redirect = 'error'
+    return this.fetchWithTimeout(buildURL(scope.configuration.baseURL, path), requestInit, timeoutMs, scope.signal, async (response, signal) => {
       // consume runs only while this request is live; late canceled responses
       // must not change its outcome.
       if (response.ok) onAccepted?.()
@@ -1217,7 +1340,7 @@ export class AgentServerClient {
       if (error instanceof ServerError) {
         // Revoke only after the request race settles, preserving the actual
         // HTTP error for this call while canceling other requests in its scope.
-        this.reportServerError(error)
+        if (!this.disposed) this.reportServerError(error)
         this.revokeForAuthorizationFailure(error)
         throw error
       }
@@ -1271,11 +1394,12 @@ export class AgentServerClient {
     // read-only) and must not tear down the validated client or discard UI state.
     if (error.status !== 401) return
     this.invalidateValidation(true)
-    this.reportAuthorizationFailure(error)
+    if (!this.disposed) this.reportAuthorizationFailure(error)
   }
 
   private invalidateValidation(alwaysAdvance = false): void {
-    if (!this.validationRequired || (!this.validated && !alwaysAdvance)) return
+    this.revokeDeliveries()
+    if (this.disposed || !this.validationRequired || (!this.validated && !alwaysAdvance)) return
     this.validated = false
     this.validationRevisionValue += 1
     this.stopCurrentScope(new AgentServerClientUnvalidatedError())
