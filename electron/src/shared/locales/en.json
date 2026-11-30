@@ -189,6 +189,7 @@
   "sideChat.footnote": "Only in this side chat · not sent to the main agent",
   "sideChat.hide": "Hide panel",
   "sideChat.actions": "Side chat actions",
+  "composer.sending": "Sending…",
   "composer.waitingProviderConfirmation": "Waiting for provider confirmation…",
   "composer.waitingClaudeConfirmation": "Waiting for Claude’s confirmation…",
   "sideChat.resize": "Resize side chat (drag or use arrow keys)",

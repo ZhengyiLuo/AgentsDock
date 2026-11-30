@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-11-29 — Compact Force Send progress
+
+- Codex and Claude now show one neutral spinner and “Sending…” beside the exact queued message while its delivery is pending. The duplicate footer confirmation label and warning-colored queue subtitle are removed. Stop stays available, and genuine delivery uncertainty remains visible after failure.
+- Validation: all 282 Composer tests passed, including goal steering, duplicate-send prevention, keyboard Stop access and delivery failure. TypeScript and production compilation passed. Two repeated sends passed through the production Electron UI/preload/IPC and authenticated isolated AgentsServer queue routes; the native offscreen app was visually checked in dark/wide and light/narrow layouts. Provider acknowledgements were synthetic; this validates presentation and queue integration, not live-provider latency or native-client parity.
+- Availability: committed source and local compiled app only; no installed app replacement, server change or public release in this pass.
+
 ## 2026-11-29 — Accepted beta.10 desktop/server packages
 
 - Artifact source `de14c2f91a5cb4f00dcbeb0e5f5b0d432d0d7092`, version `1.0.12-beta.10`, native build 1283. No product changes after that source was committed.

@@ -1729,8 +1729,8 @@ button.tool-event-toggle:hover { background: #242424; }
 .send-button:disabled { color: #717171; background: #343434; }
 .stop-button { height: 30px; padding: 0 9px; color: #f3aeaa; background: #392322; border: 1px solid #57302e; font-size: var(--text-size-label); }
 .activity-ring { width: 8px; height: 8px; border: 2px solid #ff716c; border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
-.steering-pending { height: 30px; display: inline-flex; align-items: center; gap: 6px; color: #d7bc73; font-size: var(--text-size-meta); white-space: nowrap; }
-.steering-pending .activity-ring { width: 9px; height: 9px; border-color: #d7bc73; border-top-color: transparent; }
+.steering-pending { height: 30px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
+.steering-pending .activity-ring { width: 9px; height: 9px; border-color: currentColor; border-top-color: transparent; }
 .attachment-shelf { display: flex; gap: 7px; padding: 2px 4px 7px; overflow-x: auto; }
 .attachment-chip { width: 190px; height: 48px; position: relative; display: flex; align-items: center; gap: 8px; overflow: hidden; padding: 5px 7px; background: #2c2c2c; border: 1px solid #393939; border-radius: 7px; }
 .attachment-chip.pending { background: color-mix(in srgb, var(--accent) 5%, #292929); border-color: color-mix(in srgb, var(--accent) 28%, #393939); }
@@ -3617,3 +3617,7 @@ button.tool-event-toggle:hover { background: #242424; }
 .update-install-progress ul { margin: 6px 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .update-install-progress li { display: grid; gap: 2px; min-width: 0; }
 .update-install-progress small { color: var(--muted); }
+
+/* Delivery progress belongs to the message, without warning styling. */
+.queue-sending { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .queue-sending .spin { animation: none; } }
