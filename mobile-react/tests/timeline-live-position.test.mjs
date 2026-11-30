@@ -53,9 +53,19 @@ test('the Codex status sheet and server updates preserve the current reading pos
   }
   addEvent('assistant_text', { text: 'A message to read', run_id: 'one' })
   const render = () => React.createElement(Timeline, props)
-  await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? {
-    scrollToEnd: options => calls.push(options), getLayout: () => undefined,
-  } : null }) })
+  let measured = false
+  let nativeOffset = 0
+  const corrections = []
+  const host = {
+    get props() { return tree.root.findByType('List').props },
+    scrollToEnd: options => calls.push(options),
+    scrollToOffset: options => { corrections.push(options); nativeOffset = options.offset },
+    getAbsoluteLastScrollOffset: () => nativeOffset,
+    computeVisibleIndices: () => ({ startIndex: Math.floor(nativeOffset / 100), endIndex: Math.floor(nativeOffset / 100) + 4 }),
+    getFirstItemOffset: () => 0,
+    getLayout: index => measured ? { y: index * 100, height: 100 } : undefined,
+  }
+  await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
   const update = () => act(async () => tree.update(render()))
   const drain = async () => {
     while (frames.size) {
@@ -65,6 +75,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
     }
   }
   const scroll = async distance => {
+    nativeOffset = 600 - distance
     await act(async () => tree.root.findByType('List').props.onScroll({ nativeEvent: {
       contentOffset: { y: 600 - distance }, contentSize: { height: 1000 }, layoutMeasurement: { height: 400, width: 500 },
     } }))
@@ -110,4 +121,14 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await update()
   await drain()
   assert.deepEqual(calls, [{ animated: false }], 'visible output follows again after Latest')
+
+  measured = true
+  await scroll(415)
+  props.holdPosition.current = true
+  await scroll(600) // Native list reported the first message while the sheet was presented.
+  assert.deepEqual(corrections.splice(0), [{ offset: 185, animated: false }])
+  await act(async () => tree.root.findByType('List').props.onCommitLayoutEffect())
+  assert.deepEqual(corrections, [], 'a correctly positioned viewport needs no correction')
+  await scroll(600)
+  assert.deepEqual(corrections, [{ offset: 185, animated: false }], 'a second native reset restores the same message and Y')
 })
