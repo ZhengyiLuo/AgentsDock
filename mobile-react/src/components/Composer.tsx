@@ -114,7 +114,7 @@ type AttachmentImageSource = { uri: string; headers?: Record<string, string> }
 type ComposerSelection = { start: number; end: number }
 type ComposerMentionTrigger = ChatMentionTrigger | TeamMentionTrigger
 
-export function Composer({ sessionId, keyboardVisible, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat }: { sessionId: string; keyboardVisible: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void }) {
+export function Composer({ sessionId, keyboardVisible, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat, onInspectGoal, onSendStart }: { sessionId: string; keyboardVisible: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void; onInspectGoal?: () => void; onSendStart?: () => void }) {
   const welcome = isWelcomeSession(sessionId)
   const colors = usePalette()
   const locale = useLanguageStore(state => state.locale)
@@ -608,49 +608,27 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     }
     const admissionToken = useAppStore.getState().beginTurnAdmission(sessionId)
     if (!admissionToken) return
+    onSendStart?.()
     const admittedDraft = consumeComposer ? currentDraft : undefined
     const admittedFiles = consumeComposer ? currentUploads : undefined
-    const admissionIsCurrent = () => {
-      const state = useAppStore.getState()
-      return state.activeProfileId === activeProfileId && state.profileGeneration === profileGeneration
-        && state.turnAdmissionTokens[sessionId] === admissionToken && !state.switchingProfileId && !state.workspaceAdopting
-        && state.connected && !state.connecting && client.isValidated && state.sessions.some(chat => chat.id === sessionId)
-    }
     try {
-      if (backend === 'codex' && activeProfileId) {
-        try {
+      try {
+        if (backend === 'codex' && activeProfileId) {
           await awaitCodexPermissionUpdates({ profileId: activeProfileId, profileGeneration, sessionId })
-        } catch (error) {
-          if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-            useAppStore.setState({ error: error instanceof Error ? error.message : String(error) })
-          }
-          return
-        }
-        if (!admissionIsCurrent()) return
-      }
-      if (backend === 'claude' && activeProfileId) {
-        try {
+        } else if (backend === 'claude' && activeProfileId) {
           await awaitClaudePermissionUpdates({ profileId: activeProfileId, profileGeneration, sessionId })
-        } catch (error) {
-          if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-            useAppStore.setState({ error: error instanceof Error ? error.message : String(error) })
-          }
-          return
-        }
-        if (!admissionIsCurrent()) return
-      }
-      if ((backend === 'cursor' || backend === 'opencode' || backend === 'gemini') && activeProfileId) {
-        try {
+        } else if ((backend === 'cursor' || backend === 'opencode' || backend === 'gemini') && activeProfileId) {
           const wait = backend === 'cursor' ? awaitCursorPermissionUpdates : awaitOptionalPermissionUpdates
           await wait({ profileId: activeProfileId, profileGeneration, sessionId })
-        } catch (error) {
-          if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-            useAppStore.setState({ error: error instanceof Error ? error.message : String(error) })
-          }
-          return
         }
-        if (!admissionIsCurrent()) return
+      } catch (error) {
+        useAppStore.getState().reportTurnAdmissionError(sessionId, admissionToken, error instanceof Error ? error.message : String(error))
+        return
       }
+      const state = useAppStore.getState()
+      if (state.activeProfileId !== activeProfileId || state.profileGeneration !== profileGeneration
+        || state.turnAdmissionTokens[sessionId] !== admissionToken || state.switchingProfileId || state.workspaceAdopting
+        || !state.connected || state.connecting || !client.isValidated || !state.sessions.some(chat => chat.id === sessionId)) return
       let nativeAdmissionObserved = false
       const beforeConsumption = useAppStore.getState()
       const clearConsumedInput = (state: ReturnType<typeof useAppStore.getState>, previous: ReturnType<typeof useAppStore.getState>) => {
@@ -882,7 +860,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
-        {hasCodexGoal ? <CodexGoalBar keyboardVisible={keyboardVisible} /> : null}
+        {hasCodexGoal ? <CodexGoalBar keyboardVisible={keyboardVisible} onInspect={onInspectGoal} /> : null}
         {mailCommandSuggested ? <Pressable
           testID="chat-mail-command-suggestion"
           accessibilityRole="button"

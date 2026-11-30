@@ -366,7 +366,7 @@ export function ServerProfilesManager({
     setFeedback(null)
     try {
       const switched = await onSwitchProfile(profileId)
-      if (switched === false) throw new Error('The requested server was not activated.')
+      if (switched === false) return
       if (mounted.current) onSelected?.()
     } catch (error) {
       setFeedback({ tone: 'error', message: errorMessage(error) })

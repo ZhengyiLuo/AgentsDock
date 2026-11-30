@@ -106,6 +106,20 @@ try {
     })
   }
 
+  await test('a permission failure after switching chats belongs to the admitted draft', async () => {
+    reset()
+    const token = useAppStore.getState().beginTurnAdmission(session.id)!
+    await useAppStore.getState().selectSession('other', 0)
+    useAppStore.getState().reportTurnAdmissionError(session.id, token, 'Permission update failed')
+    assert.equal(useAppStore.getState().error, null)
+    assert.equal(useAppStore.getState().sendErrorsBySession[session.id], 'Permission update failed')
+    assert.equal(useAppStore.getState().drafts[session.id], 'Submitted message')
+    useAppStore.getState().endTurnAdmission(session.id, token)
+    useAppStore.getState().reportTurnAdmissionError(session.id, token, 'Stale error')
+    assert.equal(useAppStore.getState().sendErrorsBySession[session.id], 'Permission update failed')
+    assert.equal(requests.length, 0)
+  })
+
   for (const accepted of [true, false]) {
     await test(`switching chat during a delayed ${accepted ? 'success' : 'failure'} keeps delivery in its origin`, async () => {
       reset()

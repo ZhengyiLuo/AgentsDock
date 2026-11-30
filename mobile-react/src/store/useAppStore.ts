@@ -163,6 +163,7 @@ const notifiedEvents = new Set<string>()
 let foregroundRepairInFlight: Promise<void> | null = null
 let activeSessionRevision = 0
 let profileSwitchIntent = 0
+let requestedProfileSelection = 0
 let initializePromise: Promise<void> | null = null
 let profileMutationQueue: Promise<void> = Promise.resolve()
 let activeConnectionMutationDepth = 0
@@ -545,6 +546,7 @@ interface AppState {
   refreshAgentRoutes(sessionId: string, expectedGeneration?: number): Promise<AgentCrossChatRoutesSnapshot | null>
   revokeAgentRoute(sessionId: string, routeId: string, expectedRevision: string, expectedGeneration?: number): Promise<boolean>
   beginTurnAdmission(sessionId: string): string | null
+  reportTurnAdmissionError(sessionId: string, token: string, message: string): void
   endTurnAdmission(sessionId: string, token: string): void
   sendPrompt(steer?: boolean, expectedGeneration?: number, expectedSessionId?: string, options?: SendPromptOptions): Promise<boolean>
   stopTurn(expectedGeneration?: number, expectedSessionId?: string): Promise<void>
@@ -2160,6 +2162,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     return admitted ? token : null
   },
 
+  reportTurnAdmissionError(sessionId, token, message) {
+    set(state => state.turnAdmissionTokens[sessionId] === token ? sendErrorPatch(state, sessionId, message) : state)
+  },
+
   endTurnAdmission(sessionId, token) {
     set(state => {
       if (state.turnAdmissionTokens[sessionId] !== token) return state
@@ -3621,14 +3627,16 @@ async function activateServerProfile(
   set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
   get: () => AppState,
 ): Promise<boolean> {
+  const selection = ++requestedProfileSelection
   if (!force && profileId === get().activeProfileId && !get().switchingProfileId) return true
   let activation: { intent: number; scope: ConnectionScope } | null = null
   try {
     activation = await withProfileMutation(async () => {
-      while (hasPendingSend(get())) await nextSendSettlement()
+      while (selection === requestedProfileSelection && hasPendingSend(get())) await nextSendSettlement()
+      if (selection !== requestedProfileSelection) return null
       return withActiveConnectionMutation(set, get, () => prepareServerProfileActivation(profileId, force, set, get))
     })
-    if (!activation) return true
+    if (!activation) return selection === requestedProfileSelection
     return completeServerProfileActivation(activation, set, get)
   } catch (error) {
     if (!activation || activation.intent === profileSwitchIntent) {

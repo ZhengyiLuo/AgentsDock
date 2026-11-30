@@ -93,6 +93,7 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
   const visibleTail = rows.at(-1)
   const lastObservedTail = useRef(visibleTail)
   const consumedSendRequest = useRef(0)
+  const liveFollowFrame = useRef<number | null>(null)
   const lastSession = useRef(sessionId)
   const lastKeyboardVisible = useRef(keyboardVisible)
   const keyboardBottomAnchor = useRef(false)
@@ -150,6 +151,10 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
     }
   }, [cancelSeekAlignment, latestLiveSeq, sessionId])
   useEffect(() => cancelSeekAlignment, [cancelSeekAlignment])
+  useEffect(() => () => {
+    if (liveFollowFrame.current != null) cancelAnimationFrame(liveFollowFrame.current)
+    liveFollowFrame.current = null
+  }, [timelineScope, loadingOlder, scrollRequest])
   useEffect(() => {
     // FlashList preserves the viewport while rows above it resize, which is
     // essential for older-page loading. At the live edge we want the inverse:
@@ -170,18 +175,24 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
       || !nearBottomRef.current
       || userScrolling.current
     ) return
-    const frame = requestAnimationFrame(() => {
+    // A status-only packet can arrive before the scheduled frame. Keep the
+    // one visible update, cancelling it only for navigation, paging or a drag.
+    if (liveFollowFrame.current != null) return
+    const host = list.current
+    const interaction = scrollInteractionToken.current
+    liveFollowFrame.current = requestAnimationFrame(() => {
+      liveFollowFrame.current = null
       if (
-        !holdPosition.current
+        host === list.current && interaction === scrollInteractionToken.current
+        && !holdPosition.current
         && !loadingOlder
         && !olderRequestInFlight.current
         && nearBottomRef.current
         && !userScrolling.current
       ) {
-        list.current?.scrollToEnd({ animated: false })
+        host?.scrollToEnd({ animated: false })
       }
     })
-    return () => cancelAnimationFrame(frame)
   }, [activeHistoryWindow, holdPosition, latestLiveSeq, loadingOlder, scrollRequest, visibleTail])
   useEffect(() => {
     if (matchingHistoryWindow && !loadingOlder && !projectedHistoryRows) exitHistory()
@@ -192,7 +203,7 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
   useEffect(() => {
     if (!hasRows || consumedSendRequest.current === scrollRequest) return
     consumedSendRequest.current = scrollRequest
-    holdPosition.current = false
+    if (holdPosition.current || userScrolling.current) return
     const interaction = scrollInteractionToken.current
     const host = list.current
     const frame = requestAnimationFrame(() => {
@@ -247,12 +258,14 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
       const timer = setTimeout(() => {
         if (
           token !== seekAlignmentToken.current
+          || holdPosition.current
           || userScrolling.current
           || activeHistoryWindow?.anchorRevision !== revision
         ) return
         requestAnimationFrame(() => {
           if (
             token === seekAlignmentToken.current
+            && !holdPosition.current
             && !userScrolling.current
             && activeHistoryWindow?.anchorRevision === revision
           ) list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 })
@@ -264,13 +277,14 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
       if (token === seekAlignmentToken.current) setSearchTargetAlignmentLocked(false)
     }, 900)
     seekAlignmentTimers.current.push(releaseTimer)
-  }, [activeHistoryWindow?.anchorRevision, cancelSeekAlignment, timelineScope])
+  }, [activeHistoryWindow?.anchorRevision, cancelSeekAlignment, holdPosition, timelineScope])
   useEffect(() => {
     const revision = activeHistoryWindow?.detached ? activeHistoryWindow.anchorRevision : null
     if (revision == null || revision === consumedSeekRevision.current || seekTargetIndex < 0) return
     consumedSeekRevision.current = revision
+    holdPosition.current = false
     alignSeekTarget(revision, seekTargetIndex)
-  }, [activeHistoryWindow?.anchorRevision, activeHistoryWindow?.detached, alignSeekTarget, seekTargetIndex])
+  }, [activeHistoryWindow?.anchorRevision, activeHistoryWindow?.detached, alignSeekTarget, holdPosition, seekTargetIndex])
 
   const requestOlder = useCallback(async (force = false) => {
     if (!canLoadOlder || loadingOlder || olderRequestInFlight.current || (!force && !topLoadArmed.current)) return

@@ -95,6 +95,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
   props.keyboardSettleRequest++
   await update()
   await drain()
+  props.scrollRequest++ // A send that started before the sheet opened finishes now.
   addEvent('assistant_text', { run_id: 'four', text: 'New output while inspecting the thread' })
   await update()
   await drain()
@@ -104,6 +105,8 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await act(async () => latest.props.onPress())
   assert.deepEqual(calls.splice(0), [{ animated: true }], 'Latest remains an explicit navigation action')
   addEvent('assistant_text', { run_id: 'five', text: 'Answer at the live edge' })
+  await update()
+  addEvent('codex_thread_status', { status: { type: 'idle' } })
   await update()
   await drain()
   assert.deepEqual(calls, [{ animated: false }], 'visible output follows again after Latest')

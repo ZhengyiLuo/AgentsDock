@@ -125,7 +125,7 @@ test('permission writes finish before Codex sends or server-profile switching', 
     send.indexOf('await awaitCodexPermissionUpdates') < send.indexOf('const request = sendPrompt('),
     'the next turn must not start before its permission writes finish',
   )
-  assert.match(send, /catch \(error\)[\s\S]*?useAppStore\.setState\(\{ error:[\s\S]*?return/)
+  assert.match(send, /catch \(error\)[\s\S]*?reportTurnAdmissionError\(sessionId, admissionToken,[\s\S]*?return/)
   assert.match(send, /if \(!remoteComposerScopeIsCurrent\(activeProfileId, profileGeneration, sessionId\)\) return/)
   assert.match(legacySave, /queueCodexPermissionUpdate\(\{[\s\S]*?profileId: activeProfileId,[\s\S]*?profileGeneration,[\s\S]*?sessionId: session\.id/)
   assert.match(legacySave, /codexPermissionPatchMatches\(updated, patch\)/)
@@ -341,7 +341,7 @@ test('time-budget exhaustion is visible before a blocked goal turn', () => {
 })
 
 test('mobile persistent goal controls collapse to one row with touch-accessible actions', () => {
-  assert.match(composer, /<CodexGoalBar keyboardVisible=\{keyboardVisible\} \/>/)
+  assert.match(composer, /<CodexGoalBar keyboardVisible=\{keyboardVisible\} onInspect=\{onInspectGoal\} \/>/)
   assert.match(controls, /<CodexGoalEditor key=\{scopeKey\} \/>/)
   assert.match(controls, /useEffect\(\(\) => \{ if \(visible\) void refresh\(\)/)
   assert.match(goalBar, /accessibilityLabel="Persistent Codex goal"/)

@@ -241,6 +241,8 @@ try {
 // A profile switch can be requested during admission/POST. The old client
 // remains validated until the last acknowledgement is reconciled.
 useAppStore.setState({ reconnect: async () => {}, error: null, sendingSessionIds: new Set(['a', 'b']) })
+const superseded = useAppStore.getState().switchServerProfile('profile-b')
+assert.equal(await useAppStore.getState().switchServerProfile('uninitialized'), true)
 const switching = useAppStore.getState().switchServerProfile('profile-b')
 await new Promise(resolve => setTimeout(resolve, 0))
 assert.equal(useAppStore.getState().error, null)
@@ -250,6 +252,7 @@ useAppStore.setState({ sendingSessionIds: new Set(['b']) })
 await Promise.resolve()
 assert.equal(client, originalClient)
 useAppStore.setState({ sendingSessionIds: new Set() })
+assert.equal(await superseded, false)
 assert.equal(await switching, true)
 assert.equal(useAppStore.getState().activeProfileId, 'profile-b')
 const retryFile = { id: 'file-b', filename: 'notes.txt' }

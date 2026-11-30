@@ -32,6 +32,7 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
   const [scrollRequest, setScrollRequest] = useState(0)
   const holdTimelinePosition = useRef(false)
   const inspectCodexControls = useCallback(() => { holdTimelinePosition.current = true }, [])
+  const beginSend = useCallback(() => { holdTimelinePosition.current = false }, [])
   const [nonIOSKeyboardVisible, setNonIOSKeyboardVisible] = useState(() => Platform.OS !== 'ios' && KeyboardController.isVisible())
   const [iosKeyboard, dispatchIOSKeyboard] = useReducer(reduceIOSKeyboardLifecycle, AppState.currentState === 'active', initialIOSKeyboardLifecycle)
   const keyboardVisible = Platform.OS === 'ios' ? iosKeyboard.visible : nonIOSKeyboardVisible
@@ -185,7 +186,7 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
               scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
               keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
             >
-              <Composer sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
+              <Composer onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
             </ScrollView>
             </View>
       </KeyboardAvoidingView>
