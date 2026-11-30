@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AppState, Keyboard, type KeyboardEvent, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { AppState, Keyboard, type KeyboardEvent, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MessageSquareText } from 'lucide-react-native'
 import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
@@ -7,11 +7,11 @@ import { t } from '../i18n'
 import { sideChatSupported } from '../lib/side-chat'
 import { isWelcomeSession } from '../lib/welcome-session'
 import type { LayoutRect } from '../lib/layout-geometry'
-import { workspaceSideRailFrame } from '../lib/workspace-side-rail'
+import { workspaceSideRailLayout } from '../lib/workspace-side-rail'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { Text } from './AppText'
-import { WorkspaceRailCoveredContext, WorkspaceRailSpaceContext, WorkspaceSideChatRailContext } from './WorkspaceSideChatRail'
+import { createWorkspaceRailRegistry, WorkspaceChatActionsContext, workspaceRailSlots, WorkspaceRailCoveredContext, WorkspaceRailSpaceContext, WorkspaceSideChatRailContext } from './WorkspaceSideChatRail'
 
 export function WorkspaceSideChatRailHost({ children }: { children: ReactNode }) {
   const colors = usePalette()
@@ -30,7 +30,7 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   const eligibility = useRef({ scope, supported, visibleChat, covered })
   eligibility.current = { scope, supported, visibleChat, covered }
   const frame = Platform.OS === 'ios' && !Platform.isPad
-    ? workspaceSideRailFrame(width, height, insets, geometry) : null
+    ? workspaceSideRailLayout(width, height, insets, geometry) : null
   const hasRail = Boolean(frame)
   const [keyboard, setKeyboard] = useState<LayoutRect>()
   useEffect(() => {
@@ -46,7 +46,10 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
     return () => { change.remove(); show.remove(); hide.remove(); app.remove() }
   }, [hasRail, width, height])
   // Keep the open pane and both drafts mounted even if the keyboard covers the entire rail.
-  const button = frame && keyboard ? workspaceSideRailFrame(width, height, insets, geometry, keyboard) : frame
+  const usable = frame && keyboard ? workspaceSideRailLayout(width, height, insets, geometry, keyboard) : frame
+  const button = usable?.button
+  const actions = visibleChat ? usable?.actions : null
+  const registry = useMemo(createWorkspaceRailRegistry, [scope])
   const open = Boolean(scope && openScope === scope)
   const available = Boolean(frame && visibleChat && (supported || open))
   useEffect(() => { setOpenScope(current => current === scope ? current : null) }, [scope])
@@ -66,8 +69,9 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
     <WorkspaceRailSpaceContext.Provider value={Boolean(frame)}>
       <WorkspaceSideChatRailContext.Provider value={value}>
         <View style={styles.root}>
-          {children}
+          <WorkspaceChatActionsContext.Provider value={actions ? registry : null}>{children}</WorkspaceChatActionsContext.Provider>
           {Platform.OS === 'ios' && !Platform.isPad ? <LayoutGeometryObserver testID="workspace-rail-geometry" onGeometryChange={setGeometry} /> : null}
+          {actions && !covered ? <RailActions registry={registry} frame={actions} /> : null}
           {available && !covered && button ? <Pressable
             testID="workspace-side-chat-rail-button" accessibilityRole="button" accessibilityLabel={t('Side chat')}
             accessibilityState={{ expanded: open }} onPress={toggle}
@@ -83,8 +87,18 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   </WorkspaceRailCoveredContext.Provider>
 }
 
+function RailActions({ registry, frame }: { registry: ReturnType<typeof createWorkspaceRailRegistry>; frame: LayoutRect }) {
+  const items = useSyncExternalStore(registry.subscribe, registry.snapshot)
+  return <ScrollView
+    testID="workspace-chat-actions-rail" accessibilityLabel={t('Chat actions')} keyboardShouldPersistTaps="always" keyboardDismissMode="none"
+    showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={styles.railContent}
+    style={{ position: 'absolute', left: frame.x, top: frame.y, width: frame.width, maxHeight: frame.height }}
+  >{workspaceRailSlots.map(slot => <Fragment key={slot}>{items[slot]}</Fragment>)}</ScrollView>
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  railContent: { alignItems: 'stretch', gap: 4 },
   button: { position: 'absolute', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sheet, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 3 },
   label: { fontSize: 11, fontWeight: '600' },
 })

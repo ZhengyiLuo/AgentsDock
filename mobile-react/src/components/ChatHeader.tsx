@@ -10,9 +10,11 @@ import { Text } from './AppText'
 import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
+import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSideChatRail'
 
 export function ChatHeader({ sessionId, compact, contentWidth, sidebarVisible = true, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer, onInspectCodexControls }: { onInspectCodexControls: () => void; sessionId: string; compact: boolean; contentWidth?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
+  const inRail = Boolean(useWorkspaceChatActions())
   const dense = compact || (contentWidth != null && contentWidth < 600)
   const session = useAppStore(state => state.sessions.find(value => value.id === sessionId))
   const connected = useAppStore(state => state.connected)
@@ -57,25 +59,47 @@ export function ChatHeader({ sessionId, compact, contentWidth, sidebarVisible = 
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
     {!compact && onToggleSidebar ? <IconButton icon={PanelLeft} onPress={onToggleSidebar} label={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'} selected={sidebarVisible} testID="chat-toggle-sidebar" /> : null}
     <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>
-    {!dense ? <IconButton icon={RefreshCw} onPress={() => void retryConnection()} label="Refresh" /> : null}
-    <IconButton icon={Search} onPress={onSearch} label="Find in chat" />
-    <IconButton icon={FolderOpen} onPress={onFiles} label="Browse workspace files" testID="chat-workspace-files" />
+    <WorkspaceChatActionSlot slot="tools">
+      {inRail ? <>
+        <RailTool icon={RefreshCw} label="Refresh" accessibilityLabel="Refresh" testID="chat-refresh" onPress={() => void retryConnection()} />
+        <RailTool icon={Search} label="Find" accessibilityLabel="Find in chat" testID="chat-search" onPress={onSearch} />
+        <RailTool icon={FolderOpen} label="Files" accessibilityLabel="Browse workspace files" testID="chat-workspace-files" onPress={onFiles} />
+      </> : <>
+        {!dense ? <IconButton icon={RefreshCw} onPress={() => void retryConnection()} label="Refresh" testID="chat-refresh" /> : null}
+        <IconButton icon={Search} onPress={onSearch} label="Find in chat" testID="chat-search" />
+        <IconButton icon={FolderOpen} onPress={onFiles} label="Browse workspace files" testID="chat-workspace-files" />
+      </>}
+    </WorkspaceChatActionSlot>
     {inlineInspectorAvailable ? <IconButton icon={PanelRight} onPress={onToggleInspector} label="Toggle details" /> : null}
     <CodexContextIndicator onInspect={onInspectCodexControls} />
     <ClaudeContextIndicator />
     <CodexStatusButton compact={dense} onInspect={onInspectCodexControls} />
-    <Pressable testID="chat-details" accessibilityRole="button" accessibilityLabel={`${visibleStatusLabel}. ${syncError ? `${syncError}. ` : ''}${t(status === 'live' ? 'Open chat details' : 'Retry chat sync')}`} onPress={handleStatusPress} style={[styles.online, dense && styles.onlineCompact, { backgroundColor: colors.raised }]}>
+    <WorkspaceChatActionSlot slot="sync"><Pressable testID="chat-details" accessibilityRole="button" accessibilityLabel={`${visibleStatusLabel}. ${syncError ? `${syncError}. ` : ''}${t(status === 'live' ? 'Open chat details' : 'Retry chat sync')}`} onPress={handleStatusPress} style={[styles.online, dense && !inRail && styles.onlineCompact, inRail && styles.onlineRail, { backgroundColor: colors.raised }]}>
       {isSpinning ? <ActivityIndicator size="small" color={statusColor} style={styles.spinner} /> : <View style={[styles.dot, { backgroundColor: statusColor }]} />}
       <Text style={[styles.statusLabel, { color: colors.text }]} numberOfLines={1}>{visibleStatusLabel}</Text>
-      {!dense ? <Ellipsis size={14} color={colors.muted} /> : null}
-    </Pressable>
+      {!dense && !inRail ? <Ellipsis size={14} color={colors.muted} /> : null}
+    </Pressable></WorkspaceChatActionSlot>
   </View>
+}
+
+function RailTool({ icon: Icon, label, accessibilityLabel, testID, onPress }: {
+  icon: typeof Search; label: string; accessibilityLabel: string; testID: string; onPress: () => void
+}) {
+  const colors = usePalette()
+  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={t(accessibilityLabel)} onPress={onPress}
+    style={({ pressed }) => [styles.railTool, { backgroundColor: pressed ? colors.raised : 'transparent' }]}>
+    <Icon size={19} color={colors.text} />
+    <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.railLabel, { color: colors.muted }]} localize>{label}</Text>
+  </Pressable>
 }
 
 const styles = StyleSheet.create({
   root: { minHeight: 68, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   titleWrap: { flex: 1, minWidth: 0, paddingLeft: spacing.xs }, title: { ...typography.title, fontWeight: '600' }, subtitle: { ...typography.caption, marginTop: spacing.xs },
   online: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, flexShrink: 0 },
+  railTool: { minHeight: 48, minWidth: 44, width: '100%', alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, gap: 2 },
+  railLabel: { fontWeight: '600', fontSize: 10, lineHeight: 13 },
+  onlineRail: { flexDirection: 'column', alignSelf: 'stretch', paddingHorizontal: 2, paddingVertical: 4, gap: 3 },
   onlineCompact: { minWidth: 78, paddingHorizontal: spacing.sm },
   statusLabel: { ...typography.caption, fontWeight: '600', flexShrink: 0 },
   dot: { width: 9, height: 9, borderRadius: radius.round, flexShrink: 0 },

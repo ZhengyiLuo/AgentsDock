@@ -13,9 +13,11 @@ import { radius, usePalette } from '../theme'
 import { Text } from './AppText'
 import { useClaudeRuntime } from './ClaudeRuntimeContext'
 import { IconButton, SheetCloseButton } from './ui'
+import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSideChatRail'
 
 export function ClaudeContextIndicator() {
   const colors = usePalette()
+  const inRail = Boolean(useWorkspaceChatActions())
   const {
     supported,
     runtime,
@@ -65,7 +67,7 @@ export function ClaudeContextIndicator() {
   }
 
   return <>
-    <Pressable
+    <WorkspaceChatActionSlot slot="claude-context"><Pressable
       accessibilityRole="button"
       accessibilityLabel={`Claude context usage: ${percent == null ? 'Unavailable' : formattedPercent}. Open details`}
       accessibilityValue={percent == null
@@ -73,7 +75,7 @@ export function ClaudeContextIndicator() {
         : { min: 0, max: 100, now: Math.round(percent), text: `${formattedPercent} context used` }}
       testID="claude-context-usage"
       onPress={openDetails}
-      style={({ pressed }) => [styles.indicator, { opacity: pressed ? 0.62 : 1 }]}
+      style={({ pressed }) => [styles.indicator, inRail && styles.railIndicator, { opacity: pressed ? 0.62 : 1 }]}
     >
       {refreshing && !runtime ? <ActivityIndicator size="small" color={colors.muted} /> : <Svg width={22} height={22} viewBox="0 0 22 22">
         <Circle cx={11} cy={11} r={8} fill="none" stroke={colors.border} strokeWidth={2.5} strokeDasharray={percent == null ? [2, 3] : undefined} />
@@ -91,7 +93,8 @@ export function ClaudeContextIndicator() {
           origin="11, 11"
         />}
       </Svg>}
-    </Pressable>
+      {inRail ? <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 13, fontWeight: '600' }} numberOfLines={1} localize>Context</Text> : null}
+    </Pressable></WorkspaceChatActionSlot>
     {open ? <Modal visible animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={close}>
       <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
@@ -140,6 +143,7 @@ function contextStateLabel(state: 'available' | 'cleared' | 'unavailable'): stri
 }
 
 const styles = StyleSheet.create({
+  railIndicator: { width: '100%', height: 48, gap: 2 },
   indicator: { width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   sheet: { flex: 1 },
   header: { minHeight: 70, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },

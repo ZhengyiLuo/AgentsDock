@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { clampPaneWidth, sidebarWidthLimits, workspaceSideRailFrame } from './workspace-side-rail'
+import { clampPaneWidth, sidebarWidthLimits, workspaceSideRailFrame, workspaceSideRailLayout } from './workspace-side-rail'
 import type { LayoutRect } from './layout-geometry'
 
 const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height })
@@ -42,3 +42,16 @@ assert.equal(sidebarWidthLimits(720, 0, true), null)
 assert.equal(clampPaneWidth(380, 220, 307), 307)
 assert.equal(clampPaneWidth(140, 220, 307), 220)
 console.log('Workspace rail exclusions and sidebar limits passed')
+
+const openRail = workspaceSideRailLayout(951, 669, safe, flat)!
+assert.deepEqual(openRail.button, button)
+assert.ok(openRail.actions && openRail.actions.width >= 44 && openRail.actions.height >= 6 * 48)
+assert.ok(openRail.actions.y > 124 && openRail.actions.y + openRail.actions.height < button.y)
+const keyboardRail = workspaceSideRailLayout(951, 669, safe, flat, docked)!
+assert.ok(keyboardRail.actions && keyboardRail.actions.height >= 44 && keyboardRail.actions.height < 6 * 48)
+assert.ok(keyboardRail.actions.y + keyboardRail.actions.height < keyboardRail.button.y)
+const floating = workspaceSideRailLayout(951, 669, safe, flat, rect(867, 439, 84, 93))!
+assert.ok(floating.actions && floating.actions.y + floating.actions.height < 439)
+assert.ok(floating.button.y > 532)
+const cramped = workspaceSideRailLayout(951, 669, safe, flat, rect(0, 207, 951, 462))!
+assert.ok(cramped.button && !cramped.actions, 'keep Side chat reachable and restore chat actions to the header')
