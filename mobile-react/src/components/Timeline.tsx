@@ -71,6 +71,11 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
   const reading = useRef<{ scope: string; position: TimelineReadingPosition } | null>(null)
   const pendingResize = useRef<{ scope: string; width: number; position: TimelineReadingPosition } | null>(null)
   const restoringList = useRef<FlashListRef<TimelineRow> | null>(null)
+  // FlashList can receive a native offset of zero when iOS changes the
+  // presenting window underneath a page sheet. Keep the real first row and
+  // its viewport Y independently of the live edge and width-resize anchors.
+  const inspectionAnchor = useRef<{ scope: string; key: string; viewportY: number } | null>(null)
+  const nativeScrollRange = useRef<number | null>(null)
   useLayoutEffect(() => {
     pendingResize.current = null
   }, [timelineScope])
@@ -403,11 +408,35 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
     const interactionToken = momentumInteractionToken.current
     if (interactionToken != null) finishScrollInteraction(interactionToken)
   }, [finishScrollInteraction])
+  const keepInspectedPosition = useCallback((offset?: number) => {
+    const host = list.current
+    if (!host || !host.getLayout(0)) return
+    const rows = host.props.data ?? []
+    const current = offset ?? host.getAbsoluteLastScrollOffset()
+    if (!holdPosition.current) {
+      const index = host.computeVisibleIndices().startIndex
+      const row = rows[index]
+      const layout = row && host.getLayout(index)
+      if (layout) inspectionAnchor.current = { scope: timelineScope, key: row.key,
+        viewportY: host.getFirstItemOffset() + layout.y - current }
+      return
+    }
+    const anchor = inspectionAnchor.current
+    if (anchor?.scope !== timelineScope || userScrolling.current) return
+    const index = rows.findIndex(row => row.key === anchor.key)
+    const layout = index >= 0 && host.getLayout(index)
+    if (!layout) return
+    const target = Math.max(0, Math.min(nativeScrollRange.current ?? Infinity,
+      host.getFirstItemOffset() + layout.y - anchor.viewportY))
+    if (Math.abs(current - target) > 2) host.scrollToOffset({ offset: target, animated: false })
+  }, [holdPosition, timelineScope])
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = Math.max(0, event.nativeEvent.contentOffset.y)
     if (userScrolling.current && offset <= TOP_LOAD_TRIGGER && topLoadArmed.current && canLoadOlder && !loadingOlder) {
       pendingAutomaticOlder.current = true
     }
+    nativeScrollRange.current = Math.max(0, event.nativeEvent.contentSize.height - event.nativeEvent.layoutMeasurement.height)
+    keepInspectedPosition(offset)
     const next = distanceFromBottom(event) <= 2
     const viewport = event.nativeEvent.layoutMeasurement
     const host = list.current
@@ -423,7 +452,7 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
       nearBottomRef.current = next
       setNearBottom(next)
     }
-  }, [activeHistoryWindow?.detached, canLoadOlder, loadingOlder, searchTargetAlignmentLocked, timelineScope])
+  }, [activeHistoryWindow?.detached, canLoadOlder, keepInspectedPosition, loadingOlder, searchTargetAlignmentLocked, timelineScope])
   const restoreReadingPosition = useCallback(function restore() {
     const pending = pendingResize.current
     const host = list.current
@@ -491,7 +520,10 @@ export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisib
         getItemType={timelineRowType}
         renderItem={renderRow}
         extraData={`${fontScale}:${viewportWidth}`}
-        onCommitLayoutEffect={restoreReadingPosition}
+        onCommitLayoutEffect={() => {
+          restoreReadingPosition()
+          if (holdPosition.current || inspectionAnchor.current?.scope !== timelineScope) keepInspectedPosition()
+        }}
         ItemSeparatorComponent={Separator}
         contentContainerStyle={contentContainerStyle}
         keyboardDismissMode="interactive"
