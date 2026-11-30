@@ -27,7 +27,7 @@ on:
         description: Explicit installed-app suite; authenticated fixture runs separately from layout
         required: false
         type: choice
-        options: [layout, offline-chat, server-setup, devicehub-discovery, duo-postures]
+        options: [layout, offline-chat, server-setup, devicehub-discovery, duo-postures, devicehub-host-access]
         default: layout
   # Register this workflow only. A push must never prepare an app.
   push:
@@ -52,7 +52,7 @@ concurrency:
 
 jobs:
   simulator:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && inputs.artifact_run_id == '' && inputs.artifact_source_sha == ''
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && inputs.artifact_run_id == '' && inputs.artifact_source_sha == '' && inputs.artifact_suite != 'devicehub-host-access'
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -519,3 +519,19 @@ jobs:
             ${{ runner.temp }}/agentsdock-ios-ui-preflight/
           if-no-files-found: error
           retention-days: 7
+
+  host-access:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && startsWith(github.ref, 'refs/heads/release/') && inputs.artifact_suite == 'devicehub-host-access' && inputs.artifact_run_id == '' && inputs.artifact_source_sha == '' && inputs.source_sha == github.sha
+    runs-on: xcode-27
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Read Device Hub accessibility for its verified process
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: xcrun swift mobile-react/tests/devicehub-qa/host_access.swift
