@@ -130,3 +130,13 @@ const legacyPackets = [legacyLeg(2, 'sent', false), ordinaryTurn, legacyLeg(4, '
 const legRows = projectTimeline(legacyPackets, [])
 assert.deepEqual(legRows.map(value => value.kind === 'system' ? value.crossChatLegId : value.kind), ['sent', 'message', 'reply'])
 assert.equal(timelineTargetRowIndex(legRows, { eventId: legacyPackets[2].id, seq: 4 }), 2)
+const newReceipt = (seq: number, sender = 'sender') => mailbox(seq, 'received', {
+  message_id: `in-${seq}`, handoff_id: `in-${seq}`, cross_chat_envelope_id: `in-${seq}`, source_session_id: sender,
+})
+const burst = [arrival, newReceipt(3), { ...ordinaryTurn, seq: 4 }, newReceipt(5), newReceipt(6, 'other-peer')]
+const groups = projectTimeline(burst, [])
+assert.deepEqual(groups.map(value => value.kind === 'system' ? value.mailboxMessages?.length : value.kind), [2, 'message', 1, 1])
+assert.equal(timelineTargetRowIndex(groups, { eventId: burst[1].id, seq: 3 }), 0)
+assert.equal(timelineTargetRowIndex(groups, { eventId: 'history-alias', seq: 3 }), 0)
+assert.equal(reuseStableTimelineRows(groups, projectTimeline(burst, [])), groups)
+assert.notEqual(reuseStableTimelineRows(groups, projectTimeline(burst.map(value => value.seq === 3 ? { ...value, handoff_preview: 'New preview' } : value), []))[0], groups[0])

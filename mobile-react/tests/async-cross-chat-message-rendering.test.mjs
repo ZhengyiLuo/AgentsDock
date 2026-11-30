@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, unlink } from 'node:fs/promises'
 import { createRequire, isBuiltin } from 'node:module'
 import path from 'node:path'
@@ -87,8 +88,11 @@ function reset() {
     sessions: [{ id: 'sender', title: 'Renamed agent' }, { id: 'recipient', title: 'Renamed mobile' }],
     switchingProfileId: null, workspaceAdopting: false, pins: [], snapshots: {},
     selectSession: async (id, generation) => { calls.push(['open', id, generation]) },
+    turnAdmissionTokens: {}, sendingSessionIds: new Set(), drafts: {},
+    setSessionDraft: (id, value) => publish({ drafts: { ...fixture.state.drafts, [id]: value } }),
   }
   client.crossChatHandoff = async id => { calls.push(['handoff', id]); return handoff() }
+  client.chatInbox = async () => ({ messages: [] })
   client.crossChatExchange = async () => { throw new Error('Async messages must not load exchanges') }
   client.cancelCrossChatHandoff = async () => { throw new Error('Async messages must not cancel from timeline') }
 }
@@ -468,8 +472,8 @@ for (const wrong of [true, false]) test(`mailbox cancel checks the exact envelop
 for (const matching of [false, true]) test(`edited recipient preview and expansion use the same target revision (matching=${matching})`, async () => {
   reset()
   client.crossChatHandoff = async () => handoff({ body: 'ORIGINAL', message_edited_by_user: true, message_revision: matching ? 2 : 1, target_body: 'Edited target body' })
-  const original = mailbox({ handoff_preview: 'ORIGINAL' })
-  const revision = mailbox({ id: 'edited', seq: 2, message_edited_by_user: true, message_revision: 2, handoff_preview: 'Updated preview…', handoff_body_truncated: true })
+  const original = event({ handoff_preview: 'ORIGINAL' })
+  const revision = event({ id: 'edited', seq: 2, message_edited_by_user: true, message_revision: 2, handoff_preview: 'Updated preview…', handoff_body_truncated: true })
   const renderer = await render([original, revision])
   try {
     assert.equal(content(renderer), 'Updated preview…')
@@ -483,7 +487,7 @@ test('stale or archived peer identity never navigates by a saved title', async (
   reset(); publish({ sessions: [{ id: 'sender', title: 'Research agent', archived: true }, { id: 'another', title: 'Research agent' }] })
   const renderer = await render(mailbox())
   try {
-    assert.equal(byID(renderer, 'cross-chat-async-message-message-a-peer').length, 0)
+    assert.equal(byID(renderer, 'cross-chat-inbox-message-a-peer').length, 0)
     assert.match(visible(renderer), /Research agent/)
   } finally { await act(async () => renderer.unmount()) }
 })
@@ -502,5 +506,98 @@ for (const incoming of [false, true]) test(`legacy request and reply render as t
     assert.equal(surface.backgroundColor, '#332444')
     assert.equal(content(renderer), 'Legacy visible payload')
     assert.doesNotMatch(visible(renderer), /Agent conversation/)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+const bEntry = (patch = {}) => mailbox({
+  id: 'receipt-b', seq: 2, handoff_id: 'message-b', cross_chat_envelope_id: 'message-b', message_id: 'message-b',
+  handoff_preview: 'Most recent receipt preview', reply_to_message_id: 'a-previous-sender-message', ...patch,
+})
+const inboxScope = () => publish({ selectedSessionId: 'recipient', health: { ...fixture.state.health,
+  capabilities: { cross_chat_handoffs_v1: { available: true, features: { chat_mailbox_v1: true } } } } })
+const hash = text => createHash('sha256').update(text).digest('hex')
+
+test('adjacent incoming receipts render one collapsed purple inbox, with scoped sender navigation and independent expanded entries', async () => {
+  reset(); inboxScope()
+  client.chatInbox = async (...args) => { calls.push(['inbox', ...args]); return { messages: [] } }
+  const old = mailbox({ handoff_preview: 'First receipt' })
+  const next = bEntry()
+  const renderer = await render([old, next])
+  try {
+    assert.deepEqual(calls, [])
+    const surface = flatten(byID(renderer, 'cross-chat-inbox-message-a-surface')[0].props.style)
+    assert.equal(surface.alignSelf, 'flex-end')
+    assert.equal(surface.backgroundColor, '#332444')
+    assert.match(visible(renderer), /2 unread/)
+    assert.match(visible(renderer), /Most recent receipt preview/)
+    assert.doesNotMatch(visible(renderer), /First receipt|Agent conversation/)
+    await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
+    assert.match(visible(renderer), /Reply to nder-message/)
+    assert.match(visible(renderer), /First receipt/)
+    assert.equal(byID(renderer, 'cross-chat-inbox-entry-message-b').length, 1)
+    assert.deepEqual(calls, [['inbox', 'recipient', null, 25]])
+    await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
+    await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
+    assert.equal(calls.length, 1, 'opening a group must not read provider mail or repeatedly list it')
+    await pressID(renderer, 'cross-chat-inbox-message-a-peer')
+    assert.deepEqual(calls.at(-1), ['open', 'sender', 1])
+  } finally { await act(async () => renderer.unmount()) }
+})
+for (const mismatch of ['none', 'body', 'revision', 'peer']) test(`edit-and-send revalidates the exact recipient body and appends to the latest composer draft (${mismatch})`, async () => {
+  reset(); inboxScope()
+  const body = 'A revised 🦊 question.'
+  const data = mailbox({ message_edited_by_user: true, message_revision: 2, handoff_body_sha256: hash(body),
+    handoff_body_chars: Array.from(body).length, handoff_body_truncated: true, handoff_preview: 'A revised…' })
+  const pending = deferred()
+  client.crossChatHandoff = async id => { calls.push(['handoff', id]); return pending.promise }
+  const renderer = await render(data)
+  try {
+    await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
+    await pressID(renderer, 'cross-chat-inbox-edit-message-a')
+    await act(async () => publish({ drafts: { recipient: 'Typing while the full message loads' } }))
+    await act(async () => pending.resolve(handoff({ message_revision: mismatch === 'revision' ? 1 : 2,
+      source_session_id: mismatch === 'peer' ? 'wrong' : 'sender', message_edited_by_user: true, delivery_mode: 'mailbox',
+      inbox_state: 'read', target_body: mismatch === 'body' ? 'Other content' : body })))
+    assert.equal(fixture.state.drafts.recipient, 'Typing while the full message loads' + (mismatch === 'none' ? '\n\n' + body : ''))
+    assert.match(visible(renderer), mismatch === 'none' ? /Added to your draft/ : /Could not load inbox messages/)
+    assert.deepEqual(calls, [['handoff', 'message-a']])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+for (const changed of ['profile', 'selection', 'newer edit', 'deleted']) test(`an in-flight inbox draft cannot write after ${changed}`, async () => {
+  reset(); inboxScope()
+  const pending = deferred(), body = 'Original content'
+  client.crossChatHandoff = async () => pending.promise
+  const original = mailbox({ message_revision: 0, handoff_body_sha256: hash(body), handoff_body_chars: body.length })
+  const renderer = await render(original)
+  try {
+    await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
+    await pressID(renderer, 'cross-chat-inbox-edit-message-a')
+    await act(async () => {
+      if (changed === 'profile') publish({ profileGeneration: 2 })
+      else if (changed === 'selection') publish({ selectedSessionId: 'other' })
+      else if (changed === 'deleted') renderer.unmount()
+      else renderer.update(React.createElement(TimelineRowView, props(row([original, { ...original, id: 'edit', seq: 2, message_revision: 1, handoff_body_sha256: hash('new text') }]))))
+    })
+    await act(async () => pending.resolve(handoff({ message_revision: 0, delivery_mode: 'mailbox', inbox_state: 'read', body })))
+    assert.deepEqual(fixture.state.drafts, {})
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('inbox deletion waits for a matching server receipt and leaves other local messages intact', async () => {
+  reset(); inboxScope()
+  let confirm = false
+  client.deleteChatInboxMessage = async (session, id) => ({ ok: true, state: 'deleted', message_id: id, session_id: confirm ? session : 'other' })
+  const renderer = await render([mailbox(), bEntry()])
+  try {
+    await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
+    await pressID(renderer, 'cross-chat-inbox-delete-message-b')
+    assert.equal(byID(renderer, 'cross-chat-inbox-entry-message-b').length, 1)
+    assert.match(visible(renderer), /Could not delete/)
+    confirm = true
+    await pressID(renderer, 'cross-chat-inbox-delete-message-b')
+    assert.equal(byID(renderer, 'cross-chat-inbox-entry-message-b').length, 0)
+    assert.equal(byID(renderer, 'cross-chat-inbox-entry-message-a').length, 1)
+    assert.match(visible(renderer), /1 unread/)
   } finally { await act(async () => renderer.unmount()) }
 })
