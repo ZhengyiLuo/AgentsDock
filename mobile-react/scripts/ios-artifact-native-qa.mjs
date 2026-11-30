@@ -470,6 +470,8 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
   captureAX, hostDiagnostics, runServerSetup, discoverDeviceHub, runPoseDraft, verifyInstalledPayload, seedOfflineFixture, cleanupOfflineFixture, app, directory, products, xctestrun, configureScript, context }) {
   const duo = NATIVE_QA_TARGETS[context.target]?.family === 'duo'
   const pose = duo ? 'default-unverified' : 'not-applicable-standard-device'
+  const traceRotation = process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
+    context.suite === 'offline-chat' && context.target === 'phone'
   const report = { schemaVersion: 1, status: 'failed', ...context, pose,
     nativeAcceptance: 'pending', duoAcceptance: duo ? 'pending' : 'not-tested',
     foldAcceptance: duo ? 'pending' : 'not-applicable-standard-device', visualReview: 'pending',
@@ -519,11 +521,17 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       sdk: installVerification.manifest.sdk, source: installVerification.source,
     }
     report.installation = installVerifiedApp({ run, owned, context, app, verifyArtifact, verifyInstalledPayload, write })
-    report.initialLaunch = launchInstalledApp({ run, owned, context })
-    report.initialAppPID = report.initialLaunch.pid
-    await wait(5_000)
-    assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
-    await capture('before-tests')
+    if (traceRotation) {
+      // Seed a fresh stopped installation. The observer starts and verifies
+      // the exact candidate once, after its offline chat fixture is present.
+      report.initialLaunch = { status: 'deferred_to_verified_trace' }
+    } else {
+      report.initialLaunch = launchInstalledApp({ run, owned, context })
+      report.initialAppPID = report.initialLaunch.pid
+      await wait(5_000)
+      assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
+      await capture('before-tests')
+    }
     if (context.suite === 'duo-postures') {
       report.controlDiscovery = await discoverDeviceHub(owned)
       report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
@@ -596,8 +604,6 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
     write('offline-chat-fixture.json', report.offlineFixture)
     const chatConfiguration = path.join(products, `${context.target}-offline-chat.xctestrun`)
-    const traceRotation = process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
-      context.suite === 'offline-chat' && context.target === 'phone'
     run('python3', [configureScript, xctestrun, chatConfiguration, '--pose', pose,
       '--source', context.source, '--target', context.target, '--phase', 'offline-chat',
       ...(traceRotation ? ['--trace-keyboard'] : [])], 30_000)
