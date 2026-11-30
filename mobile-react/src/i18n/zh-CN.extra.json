@@ -446,5 +446,5 @@
   "Collapse queue": "收起队列",
   "Queued {count}": "排队消息 {count} 条",
   "Wait for the earlier delivery barrier to finish.": "请等待前面的投递完成。",
-  "Handed to the provider.": "已交给提供方处理。"
+  "Waiting to start…": "正在等待启动…"
 }

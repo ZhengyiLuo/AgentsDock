@@ -1734,7 +1734,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     onLayout={event => { noticeLayout.current = { status: feedback, height: event.nativeEvent.layout.height } }}
     style={[styles.queueStatus, retrying && !runStatus && retryNotice && { minHeight: Math.max(44, retryNotice.height) }, { backgroundColor: warn ? `${colors.red}14` : colors.raised, borderColor: warn ? colors.red : colors.controlBorder }]}>
     {warn ? <AlertCircle size={14} color={colors.red} /> : null}
-    <Text style={[styles.queueStatusText, { color: colors.text }]}>{acknowledged ? translate('Handed to the provider.', locale) : feedback.message}</Text>
+    <Text style={[styles.queueStatusText, { color: colors.text }]}>{acknowledged ? translate('Waiting to start…', locale) : feedback.message}</Text>
     <IconButton icon={X} size={13} onPress={() => {
       if (!composerScopeIsCurrent(profileId, profileGeneration, sessionId)) return
       setRetryNotice(undefined)
@@ -1813,7 +1813,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         // let the primary button own progress for rows that never had a pause.
         const wasPaused = originalRow?.queued_id === turn.queued_id && originalRow.paused
         let pausedLabel: string | null = null
-        if (inProgress && wasPaused) pausedLabel = starting ? 'Handed to the provider.' : 'Waiting for provider confirmation…'
+        if (inProgress && wasPaused) pausedLabel = starting ? 'Waiting to start…' : 'Waiting for provider confirmation…'
         if (!inProgress && turn.paused) {
           pausedLabel = turn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed — review before retrying'
             : turn.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused'

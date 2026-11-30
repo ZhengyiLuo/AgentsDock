@@ -1187,7 +1187,7 @@ test('routine Stop is explained by one stable row caption through retry and prov
       store.setState({ pendingQueuedRunIds: new Set(), snapshots: { chat: { queuedTurns: [{ ...stopped, promoted: true, paused: false, pause_reason: null }] } } })
       release()
     })
-    assert.equal(caption('Handed to the provider.').length, 1)
+    assert.equal(caption('Waiting to start…').length, 1)
     assert.equal(byID(renderer, 'queued-run-status').length, 0)
   } finally { await act(async () => renderer.unmount()) }
 })
