@@ -72,6 +72,20 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     checkLocation(tree.root, tree.root.findByType('Header'))
     await report(geometry)
     const rail = () => byId(tree.root, 'workspace-chat-actions-rail')[0]
+    function checkRailFrame() {
+      const outer = byId(tree.root, 'workspace-chat-actions-frame')[0]
+      assert.equal(outer.type, 'View')
+      assert.equal(outer.props.collapsable, false)
+      assert.equal(outer.props.pointerEvents, 'box-none')
+      const {left, top, width, height, overflow, position} = outer.props.style
+      assert.equal(position, 'absolute')
+      assert.equal(overflow, 'hidden')
+      assert.ok(left >= 867 && left + width <= 951 && top >= 124 && width >= 44 && height >= 44)
+      assert.equal(rail().parent, outer, 'the native scroll view lives inside the physical right strip')
+      assert.deepEqual(rail().props.style, {flex:1})
+      return {left, top, width, height}
+    }
+    const initialFrame = checkRailFrame()
     checkLocation(tree.root, rail())
     assert.equal(tree.root.findByType('Header').findAllByType('Text').some(text => text.props.children === 'Current chat'), true)
     for (const id of actions) await press(rail(), id)
@@ -87,7 +101,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     await keyboard({ screenX: 0, screenY: 400, width: 951, height: 269 })
     checkLocation(tree.root, rail())
     assert.equal(rail().props.keyboardShouldPersistTaps, 'always')
-    assert.ok(rail().props.style.maxHeight >= 44 && rail().props.style.maxHeight < 6 * 48)
+    assert.ok(checkRailFrame().height < 6 * 48)
     await keyboard({ screenX: 0, screenY: 100, width: 951, height: 569 })
     assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 0)
     checkLocation(tree.root, tree.root.findByType('Header'))
@@ -122,6 +136,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     await act(async () => status().cover(true))
     assert.equal(byId(tree.root, 'workspace-chat-actions-rail').length, 0)
     await act(async () => status().cover(false))
+    assert.deepEqual(checkRailFrame(), initialFrame)
     checkLocation(tree.root, rail())
   } finally {
     if (tree) await act(async () => tree.unmount())

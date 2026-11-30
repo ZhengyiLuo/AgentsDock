@@ -89,15 +89,19 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
 
 function RailActions({ registry, frame }: { registry: ReturnType<typeof createWorkspaceRailRegistry>; frame: LayoutRect }) {
   const items = useSyncExternalStore(registry.subscribe, registry.snapshot)
-  return <ScrollView
-    testID="workspace-chat-actions-rail" accessibilityLabel={t('Chat actions')} keyboardShouldPersistTaps="always" keyboardDismissMode="none"
-    showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={styles.railContent}
-    style={{ position: 'absolute', left: frame.x, top: frame.y, width: frame.width, maxHeight: frame.height }}
-  >{workspaceRailSlots.map(slot => <Fragment key={slot}>{items[slot]}</Fragment>)}</ScrollView>
+  return <View testID="workspace-chat-actions-frame" collapsable={false} pointerEvents="box-none"
+    style={{ position: 'absolute', overflow: 'hidden', left: frame.x, top: frame.y, width: frame.width, height: frame.height }}>
+    <ScrollView testID="workspace-chat-actions-rail" accessibilityLabel={t('Chat actions')}
+      keyboardShouldPersistTaps="always" keyboardDismissMode="none" contentInsetAdjustmentBehavior="never" scrollsToTop={false}
+      showsVerticalScrollIndicator={false} alwaysBounceVertical={false} style={styles.railScroll} contentContainerStyle={styles.railContent}>
+      {workspaceRailSlots.map(slot => <Fragment key={slot}>{items[slot]}</Fragment>)}
+    </ScrollView>
+  </View>
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  railScroll: { flex: 1 },
   railContent: { alignItems: 'stretch', gap: 4 },
   button: { position: 'absolute', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sheet, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 3 },
   label: { fontSize: 11, fontWeight: '600' },
