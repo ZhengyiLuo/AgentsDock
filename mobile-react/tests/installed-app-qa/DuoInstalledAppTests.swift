@@ -920,19 +920,26 @@ final class DuoInstalledAppTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-        let ids = ["server-management-close", "server-editor-back", "server-profile-scroll",
-                   "server-profile-name", "server-profile-url", "server-profile-token",
-                   "server-profile-add", "sidebar-setup-server", "sidebar", "workspace-chat", "workspace-sidebar",
-                   "chat-row-" + offlineCodexID, "chat-row-" + offlineClaudeID,
+        let chatPhase = ["offline-chat", "pose-prepare", "pose-verify"].contains(phase)
+        let ids: [String]
+        if chatPhase {
+            ids = ["workspace-chat", "workspace-sidebar", "chat-row-" + offlineCodexID, "chat-row-" + offlineClaudeID,
                    "chat-composer-input", "chat-composer-toolbar", "chat-send", "chat-toggle-sidebar",
-                   "chat-available-body", "chat-interaction-shelves", "chat-composer-dock",
-                   "server-profile-test-result", "server-profile-feedback"]
+                   "chat-available-body", "chat-interaction-shelves", "chat-composer-dock"]
+        } else {
+            let formIDs = ["server-management-close", "server-editor-back", "server-profile-scroll",
+                           "server-profile-name", "server-profile-url", "server-profile-token",
+                           "server-profile-add", "sidebar-setup-server"]
+            ids = phase == "real-server" ? formIDs + ["server-profile-test-result", "server-profile-feedback"] : formIDs
+        }
+        let keyboardFrames = visibleKeyboardFrames()
+        let fixtureText = chatPhase ? [offlineCanary, offlineReply] : []
         observations.append([
             "stage": label + "-snapshot", "appFrame": rect(app.frame),
             "windowFrames": app.windows.allElementsBoundByIndex.filter { $0.exists }.map { rect($0.frame) },
-            "keyboardFrames": visibleKeyboardFrames().map(rect),
-            "hittableAlphabeticKeyInsideKeyboard": visibleAlphabeticKey() != nil,
-            "syntheticTextFrames": [offlineCanary, offlineReply].map { text -> [String: Any] in
+            "keyboardFrames": keyboardFrames.map(rect),
+            "hittableAlphabeticKeyInsideKeyboard": visibleAlphabeticKey(in: keyboardFrames) != nil,
+            "syntheticTextFrames": fixtureText.map { text -> [String: Any] in
                 let element = syntheticText(text)
                 return ["fixtureText": text, "accessible": element != nil,
                         "frame": element.map { rect($0.frame) } ?? [:],
@@ -940,9 +947,9 @@ final class DuoInstalledAppTests: XCTestCase {
             },
             "controls": ids.map { id -> [String: Any] in
                 let element = item(id)
-                return ["id": id, "exists": element.exists,
-                        "hittable": element.exists && element.isHittable,
-                        "frame": element.exists ? rect(element.frame) : [:]]
+                let exists = element.exists
+                return ["id": id, "exists": exists, "hittable": exists && element.isHittable,
+                        "frame": exists ? rect(element.frame) : [:]]
             },
             "screenshotSuppressedForTypedCredential": !allowScreenshot,
             "screenshotPixels": shot.map { ["width": $0.image.size.width * $0.image.scale,
