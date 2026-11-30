@@ -180,6 +180,8 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   const stopping = useAppStore(state => state.stoppingSessionIds.has(sessionId))
   const [preparingImages, setPreparingImages] = useState(0)
   const preparingImagesRef = useRef(0)
+  const [pasteRecovery, setPasteRecovery] = useState<'retry' | 'partial' | null>(null)
+  const nativePasteBatch = useRef({ pending: 0, failed: false, attached: false })
   const pasteOwner = useMemo(() => Symbol('composer'), [activeProfileId, profileGeneration, sessionId])
   const activePasteOwner = useRef<symbol | null>(pasteOwner)
   useEffect(() => {
@@ -305,6 +307,8 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   useEffect(() => {
     preparingImagesRef.current = 0
     setPreparingImages(0)
+    nativePasteBatch.current = { pending: 0, failed: false, attached: false }
+    setPasteRecovery(null)
     setPickingAttachment(false)
     attachmentSendGuardedRef.current = false
     setAttachmentSendGuarded(false)
@@ -608,6 +612,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           || state.turnAdmissionTokens[sessionId] !== admissionToken
           || (state.drafts[sessionId] ?? '').length) return
         inputRef.current?.clear()
+        setPasteRecovery(null)
       }
       const unsubscribeConsumption = consumeComposer ? useAppStore.subscribe(clearConsumedInput) : () => {}
       try {
@@ -688,8 +693,29 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     if (activePasteOwner.current !== pasteOwner || welcome || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
     if (images.length) void attachFiles(images, profileGeneration, sessionId)
   }
+  const nativeImagePreparationChanged = (started: boolean) => {
+    if (activePasteOwner.current !== pasteOwner) return
+    const batch = nativePasteBatch.current
+    if (started) {
+      if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+      if (!batch.pending) {
+        batch.failed = false
+        batch.attached = false
+        setPasteRecovery(null)
+      }
+      batch.pending += 1
+    } else {
+      if (!batch.pending) return
+      batch.pending -= 1
+      if (!batch.pending && batch.failed && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
+        setPasteRecovery(batch.attached ? 'partial' : 'retry')
+      }
+    }
+    imagePreparationChanged(started)
+  }
   const pasteImage = async () => {
-    if (attachmentDisabled || preparingImagesRef.current > 0 || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    if (activePasteOwner.current !== pasteOwner || attachmentDisabled || preparingImagesRef.current > 0 || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    setPasteRecovery(null)
     imagePreparationChanged(true)
     try {
       const { files, failures, cancelled } = await readClipboardImages(translate('Paste image', locale))
@@ -844,6 +870,18 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
       {preparingImages > 0 ? <View testID="composer-image-preparing" style={styles.preparingImage} accessibilityLiveRegion="polite">
         <ActivityIndicator size="small" color={colors.muted} /><Text style={{ color: colors.muted }} localize>Preparing image…</Text>
       </View> : null}
+      {pasteRecovery ? <View testID="composer-image-paste-recovery" style={styles.pasteRecovery}>
+        <Text accessibilityLiveRegion="polite" style={[styles.pasteRecoveryText, { color: colors.muted }]} localize>
+          {pasteRecovery === 'partial' ? 'Some images could not be pasted. Copy those images separately to retry.' : 'Could not paste image'}
+        </Text>
+        {pasteRecovery === 'retry' ? <Pressable testID="composer-image-paste-retry" accessibilityRole="button"
+          accessibilityLabel={translate('Paste image', locale)} accessibilityState={{ disabled: attachmentDisabled }}
+          disabled={attachmentDisabled} onPress={() => void pasteImage()}
+          style={styles.pasteRecoveryAction}>
+          <Text style={[typography.label, { color: attachmentDisabled ? colors.muted : colors.blue }]} localize>Paste image</Text>
+        </Pressable> : null}
+        <IconButton testID="composer-image-paste-dismiss" icon={X} label={translate('Dismiss', locale)} onPress={() => setPasteRecovery(null)} />
+      </View> : null}
       {!pickerTrigger && (hasAuxiliaryContent || hasCodexGoal) ? <ScrollView
         testID="composer-auxiliary-scroll"
         style={[styles.auxiliaryScroll, { maxHeight: viewportLimits.auxiliaryMaxHeight }, viewportLimits.auxiliaryMaxHeight === 0 && { display: 'none' }]}
@@ -930,9 +968,13 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
         />
         <ComposerImagePaste key={JSON.stringify([activeProfileId, profileGeneration, sessionId])}
           enabled={!welcome && !networkDisabled && !admissionPreflight}
-          onPreparing={imagePreparationChanged}
-          onImagePaste={file => attachPastedImages([file])}
-          onError={message => { if (activePasteOwner.current === pasteOwner && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), message) }}
+          onPreparing={nativeImagePreparationChanged}
+          onImagePaste={file => {
+            if (activePasteOwner.current !== pasteOwner) return
+            nativePasteBatch.current.attached = true
+            attachPastedImages([file])
+          }}
+          onError={() => { if (activePasteOwner.current === pasteOwner) nativePasteBatch.current.failed = true }}
         >
           <MentionTextInput
             ref={inputRef}
@@ -1809,6 +1851,9 @@ const styles = StyleSheet.create({
   referenceWarning: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4 },
   referenceWarningText: { minWidth: 0, flex: 1, fontSize: 10.5, lineHeight: 14, fontWeight: '600' },
   composer: { maxHeight: COMPOSER_CARD_MAX_HEIGHT, minHeight: COMPOSER_EMPTY_CARD_MIN_HEIGHT, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  pasteRecovery: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  pasteRecoveryText: { flex: 1, ...typography.caption },
+  pasteRecoveryAction: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   preparingImage: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
   attachmentMenuTrigger: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   input: { ...typography.body, minHeight: COMPOSER_INPUT_MIN_HEIGHT, maxHeight: COMPOSER_INPUT_MAX_HEIGHT, paddingHorizontal: spacing.lg, paddingTop: spacing.md },

@@ -549,6 +549,97 @@ test('native image paste stages once for this chat, preserves its text, and prev
   }finally{await act(async()=>renderer.unmount())}
 })
 
+test('a failed hardware image paste offers one explicit retry and preserves the active draft', async () => {
+  const uploads = []
+  const draft = 'Keep this selection'
+  reset({drafts:{chat:draft}, attachFiles:(...args)=>uploads.push(args)})
+  const renderer = await render()
+  let reads = 0
+  const image = {uri:'file:///private/tmp/retry.png',name:'pasted-image.png',type:'image/png'}
+  fixture.readClipboard = async () => { reads++; return {files:[image],failures:0} }
+  const receiver = renderer.root.findByType('ComposerImagePaste')
+  const failBatch = () => act(async () => {
+    receiver.props.onPreparing(true)
+    receiver.props.onPreparing(true)
+    receiver.props.onError('Could not coerce item')
+    receiver.props.onPreparing(false)
+    receiver.props.onError('Paste permission')
+    receiver.props.onPreparing(false)
+  })
+  try {
+    const input = byID(renderer,'chat-composer-input')[0]
+    await act(async()=>input.props.onSelectionChange({nativeEvent:{selection:{start:5,end:9}}}))
+    await failBatch()
+    assert.equal(byID(renderer,'composer-image-paste-recovery').length,1)
+    assert.equal(byID(renderer,'composer-image-paste-retry').length,1)
+    assert.equal(byID(renderer,'composer-image-preparing').length,0)
+    assert.deepEqual(fixture.alerts,[])
+    await click(renderer,'composer-image-paste-dismiss')
+    assert.equal(byID(renderer,'composer-image-paste-recovery').length,0)
+    assert.equal(reads,0)
+    await failBatch()
+    await click(renderer,'composer-image-paste-retry')
+    assert.equal(reads,1)
+    assert.deepEqual(uploads,[[[image],1,'chat']])
+    assert.equal(byID(renderer,'composer-image-paste-recovery').length,0)
+    assert.equal(byID(renderer,'chat-composer-input')[0],input)
+    assert.equal(store.getState().drafts.chat,draft)
+    assert.equal(fixture.nativeClears,0)
+    assert.equal(fixture.nativeBlurs,0)
+    assert.deepEqual(fixture.sends,[])
+  } finally { delete fixture.readClipboard; await act(async()=>renderer.unmount()) }
+})
+
+test('a partly successful hardware paste never retries images already attached', async () => {
+  const uploads = []
+  reset({attachFiles:(...args)=>uploads.push(args)})
+  const renderer = await render()
+  const receiver = renderer.root.findByType('ComposerImagePaste')
+  const image = {uri:'file:///partial.jpg',name:'pasted-image.jpeg',type:'image/jpeg'}
+  try {
+    await act(async () => {
+      receiver.props.onPreparing(true)
+      receiver.props.onPreparing(true)
+      receiver.props.onError('Unreadable')
+      receiver.props.onPreparing(false)
+    })
+    assert.equal(byID(renderer,'composer-image-paste-recovery').length,0)
+    await act(async () => {
+      receiver.props.onImagePaste(image)
+      receiver.props.onPreparing(false)
+    })
+    assert.deepEqual(uploads,[[[image],1,'chat']])
+    assert.equal(byID(renderer,'composer-image-paste-retry').length,0)
+    assert.match(texts(renderer),/Some images could not be pasted/)
+    await click(renderer,'composer-image-paste-dismiss')
+    assert.equal(byID(renderer,'composer-image-paste-recovery').length,0)
+    assert.deepEqual(fixture.alerts,[])
+  } finally { await act(async()=>renderer.unmount()) }
+})
+
+test('a captured hardware-paste retry cannot open the clipboard in a replacement composer', async () => {
+  reset()
+  const first = await render()
+  const receiver = first.root.findByType('ComposerImagePaste')
+  let reads = 0
+  fixture.readClipboard = async () => { reads++; return {files:[],failures:0,cancelled:true} }
+  let next
+  try {
+    await act(async () => {
+      receiver.props.onPreparing(true)
+      receiver.props.onError('Unreadable')
+      receiver.props.onPreparing(false)
+    })
+    const retry = byID(first,'composer-image-paste-retry')[0].props.onPress
+    await act(async()=>first.unmount())
+    next = await render()
+    await act(async()=>retry())
+    assert.equal(reads,0)
+    assert.equal(byID(next,'composer-image-paste-recovery').length,0)
+    assert.deepEqual(fixture.alerts,[])
+  } finally { delete fixture.readClipboard; if(next) await act(async()=>next.unmount()); else await act(async()=>first.unmount()) }
+})
+
 test('Paste image from Add uses the same attachment path and ignores a stale clipboard read',async()=>{
   const uploads=[]
   reset({attachFiles:(...args)=>uploads.push(args)})
