@@ -186,6 +186,21 @@ class RealServerFixtureTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(row["blocked"] for row in map(json.loads, audit.read_text().splitlines()[1:])))
 
+    def test_native_health_identity_is_compared_without_logging_response(self):
+        audit = self.root / "audit.jsonl"
+        (self.root / "fixture-receipt.json").write_text('{"serverIdentity":"test-identity"}')
+        async def app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b'{"extra":"private-data",', "more_body": True})
+            await send({"type": "http.response.body", "body": b'"server_identity":"test-identity"}'})
+        async def send(_):
+            pass
+        audited = fixture.audited_application(app, audit, "nonce")
+        asyncio.run(audited(self.scope(), None, send))
+        self.assertTrue(json.loads(audit.read_text())["responseIdentityMatches"])
+        self.assertNotIn("test-identity", audit.read_text())
+        self.assertNotIn("private-data", audit.read_text())
+
     def audit_fixture(self):
         private = self.root / "private"
         (private / "state/admin").mkdir(parents=True)

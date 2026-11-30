@@ -405,7 +405,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try testOwnedServer(expectedIdentity: identity)
         try require(app.buttons["Add"].isEnabled, "Successful connection test did not enable Add")
         profileSavesInvoked += 1
-        try tap(app.buttons["Add"])
+        try tapServerFormAction(app.buttons["Add"])
         try wait("Add did not finish and dismiss the editor", timeout: 30) {
             self.handleOwnedNotificationPromptIfPresent()
             return !self.item("server-profile-editor").exists && !self.item("server-management-close").exists
@@ -426,11 +426,9 @@ final class DuoInstalledAppTests: XCTestCase {
         try expectSecureFieldLength(item("server-profile-token"), equals: rejectedToken.count)
         try tapKeyboardAction("Done")
         serverTestsInvoked += 1
-        try tap(item("server-profile-test"))
+        try tapServerFormAction(item("server-profile-test"))
         try wait("Rejected token did not show an authentication error", timeout: 30) {
-            let feedback = self.item("server-profile-feedback")
-            return feedback.exists && (feedback.label.lowercased().contains("unauthorized") ||
-                feedback.staticTexts.matching(NSPredicate(format: "label CONTAINS[cd] %@", "unauthorized")).firstMatch.exists)
+            self.serverNotice("server-profile-feedback", containing: "unauthorized") != nil
         }
         try require(!item("server-profile-test-result").exists && !app.buttons["Save"].isEnabled,
                     "Failed authentication retained success or left Save enabled")
@@ -449,7 +447,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try require(item("server-profile-name").value as? String == renamed, "Failed test discarded the edited name")
         try require(app.buttons["Save"].isEnabled, "Stored-token retry did not enable Save")
         profileSavesInvoked += 1
-        try tap(app.buttons["Save"])
+        try tapServerFormAction(app.buttons["Save"])
         try wait("Save did not return to server list") { self.item("server-profile-list").exists && !self.item("server-profile-editor").exists }
         try tap(item("server-management-close"))
         try openServerManager()
@@ -525,16 +523,58 @@ final class DuoInstalledAppTests: XCTestCase {
         try require(field.value as? String == value, "Native field replacement did not preserve the requested QA name")
     }
 
+    private func tapServerFormAction(_ action: XCUIElement) throws {
+        let scroll = item("server-profile-scroll")
+        for _ in 0..<3 {
+            if action.isHittable { break }
+            if !scroll.exists || !scroll.isHittable { break }
+            scroll.swipeUp()
+            if action.exists { try waitForStableFrame(action) }
+        }
+        try tap(action)
+    }
+
+    private func serverNotice(_ id: String, containing text: String) -> XCUIElement? {
+        let filter = NSPredicate(format: "label CONTAINS[cd] %@", text)
+        let alert = item(id)
+        if alert.exists {
+            if alert.label.localizedCaseInsensitiveContains(text) { return alert }
+            if alert.descendants(matching: .any).matching(filter).firstMatch.exists { return alert }
+        }
+        // UIKit can flatten the React Native alert and publish its visible text
+        // under the editor or sheet. Only the exact expected connection notice qualifies.
+        for scope in [item("server-profile-editor"), item("server-profile-scroll")] where scope.exists {
+            for type in [XCUIElement.ElementType.staticText, .other] {
+                let matching = scope.descendants(matching: type).matching(filter).firstMatch
+                if matching.exists && matching.frame.intersects(mainWindowFrame()) { return matching }
+            }
+        }
+        return nil
+    }
+
     private func testOwnedServer(expectedIdentity: String) throws {
         serverTestsInvoked += 1
-        try tap(item("server-profile-test"))
-        try wait("Real server test did not return the expected identity", timeout: 30) {
-            let result = self.item("server-profile-test-result")
-            return result.exists && (result.label.contains(expectedIdentity) ||
-                result.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", expectedIdentity)).firstMatch.exists)
+        try tapServerFormAction(item("server-profile-test"))
+        let connected = "Connected · " + expectedIdentity
+        var matched: XCUIElement?
+        do {
+            try wait("Real server test did not return the expected identity", timeout: 30) {
+                matched = self.serverNotice("server-profile-test-result", containing: connected)
+                return matched != nil
+            }
+        } catch {
+            let result = item("server-profile-test-result"), feedback = item("server-profile-feedback")
+            observations.append(["stage": stage, "responseCheck": [
+                "resultExists": result.exists, "feedbackExists": feedback.exists,
+                "expectedIdentityMatched": matched != nil,
+                "authenticationErrorMatched": serverNotice("server-profile-feedback", containing: "unauthorized") != nil,
+                "networkErrorMatched": serverNotice("server-profile-feedback", containing: "Network request failed") != nil,
+                "upgradeRequiredMatched": serverNotice("server-profile-feedback", containing: "Server upgrade required") != nil,
+                "serverTestHittable": item("server-profile-test").isHittable]])
+            throw error
         }
         try require(!item("server-profile-feedback").exists, "Connection result retained an error")
-        let result = item("server-profile-test-result")
+        guard let result = matched else { throw NSError(domain: "DuoInstalledAppQA", code: 6) }
         try waitForStableFrame(result)
         try require(mainWindowFrame().contains(result.frame), "Test result is clipped instead of revealed")
         observations.append(["stage": stage, "expectedServerIdentityVisible": true,

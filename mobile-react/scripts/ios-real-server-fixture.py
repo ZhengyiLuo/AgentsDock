@@ -158,7 +158,7 @@ def safe_request_record(scope, nonce):
     known = path in HTTP_READS or path in WS_READS
     # Never retain an arbitrary path: a malformed client might put a token there.
     return {"kind": scope["type"], "method": scope.get("method", "WEBSOCKET"),
-            "path": path if known else "[outside-fixture-scope]", "status": None,
+            "path": path if known else "[outside-fixture-scope]", "status": None, "responseIdentityMatches": None,
             "preflight": headers.get(b"x-fixture-preflight", b"") == nonce.encode(),
             "zenithDockTokenPresent": bool(headers.get(b"x-zenithdock-token")),
             "agentsDockTokenPresent": bool(headers.get(b"x-agentsdock-token")),
@@ -177,6 +177,8 @@ def audited_application(application, audit_file, nonce):
             return await application(scope, receive, send)
         record = safe_request_record(scope, nonce)
         written = False
+        health_body = bytearray()
+        native_health = record["path"] == "/api/health" and not record["preflight"]
 
         def flush():
             nonlocal written
@@ -188,7 +190,20 @@ def audited_application(application, audit_file, nonce):
         async def capture(message):
             if message["type"] == "http.response.start":
                 record["status"] = message["status"]
-                flush()
+                if not native_health or record["status"] != 200:
+                    flush()
+            elif message["type"] == "http.response.body" and native_health and record["status"] == 200:
+                # Compare locally. Never serialize any response payload or identity into the audit.
+                if len(health_body) <= 512 * 1024:
+                    health_body.extend(message.get("body", b"")[:512 * 1024 + 1 - len(health_body)])
+                if not message.get("more_body", False):
+                    try:
+                        expected = read_json(audit_file.parent / "fixture-receipt.json").get("serverIdentity")
+                        actual = json.loads(health_body)["server_identity"]
+                        record["responseIdentityMatches"] = isinstance(expected, str) and actual == expected
+                    except (OSError, KeyError, ValueError, TypeError):
+                        record["responseIdentityMatches"] = False
+                    flush()
             elif message["type"] in ("websocket.accept", "websocket.close"):
                 record["status"] = 101 if message["type"] == "websocket.accept" else message.get("code", 1000)
                 flush()
