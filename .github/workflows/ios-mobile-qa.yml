@@ -46,6 +46,8 @@ concurrency:
          (inputs.artifact_suite == 'server-setup' && contains(fromJSON('["phone","ipad","phone-and-ipad"]'), inputs.artifact_device_target)) ||
          ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && contains(fromJSON('["duo","duo-27-1"]'), inputs.artifact_device_target))) &&
         ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && 'agentsdock-ios-devicehub-discovery' ||
+         (github.ref == 'refs/heads/release/ios-composer-keyboard-diagnostic-199' && inputs.artifact_suite == 'offline-chat' &&
+          inputs.artifact_device_target == 'phone') && 'agentsdock-ios-keyboard-trace-qa' ||
          format('agentsdock-ios-{0}-qa', inputs.artifact_suite)) ||
         'agentsdock-ios-mobile-qa' }}
   cancel-in-progress: false

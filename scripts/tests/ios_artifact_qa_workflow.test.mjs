@@ -146,6 +146,8 @@ test('complete artifact requests cannot replace a source build pending in its se
   assert.equal(source, 'agentsdock-ios-mobile-qa')
   assert.equal(group(), 'agentsdock-ios-layout-qa')
   assert.equal(group({ artifact_suite: 'offline-chat' }), 'agentsdock-ios-offline-chat-qa')
+  assert.equal(group({ artifact_suite: 'offline-chat', artifact_device_target: 'phone' },
+    { ref: 'refs/heads/release/ios-composer-keyboard-diagnostic-199' }), 'agentsdock-ios-keyboard-trace-qa')
   assert.equal(group({ artifact_suite: 'server-setup', artifact_device_target: 'phone-and-ipad' }), 'agentsdock-ios-server-setup-qa')
   assert.equal(group({ artifact_suite: 'devicehub-discovery', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
   assert.equal(group({ artifact_suite: 'duo-postures', artifact_device_target: 'duo-27-1' }), 'agentsdock-ios-devicehub-discovery')
