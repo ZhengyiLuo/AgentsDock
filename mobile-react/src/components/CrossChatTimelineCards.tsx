@@ -1590,7 +1590,7 @@ const styles = StyleSheet.create({
   asyncMessageSurface: { minWidth: 0, borderWidth: 1, borderRadius: radius.message },
   asyncMessageHeader: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 },
   mailboxCancel: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
-  asyncPeerLink: { flexShrink: 1, minWidth: 0, justifyContent: 'center' },
+  asyncPeerLink: { flexShrink: 1, minWidth: 44, minHeight: 44, justifyContent: 'center' },
   asyncMessageTitle: { flexShrink: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
   referenceList: { gap: 6, marginTop: 8 },
   referenceChip: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 },

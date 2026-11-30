@@ -161,3 +161,19 @@ test('long Markdown retains all 160 native paragraphs through 300 streaming and 
     assert.match(JSON.stringify(renderer.toJSON()), /word299/)
   } finally { await act(async () => renderer.unmount()) }
 })
+
+test('short conversation paragraphs measure their text while lists keep wrapping at the available width', async () => {
+  let renderer
+  const display = value => React.createElement(MarkdownContent, { value, compact: true, fitContent: true })
+  const styleOf = node => Object.assign({}, ...[node.props.style].flat(Infinity).filter(Boolean))
+  await act(async () => { renderer = TestRenderer.create(display('Short **message**.')) })
+  try {
+    assert.equal(styleOf(paragraphs(renderer)[0]).width, 'auto')
+    assert.ok(renderer.root.findAllByType('View').some(node => styleOf(node).width === 'auto' && styleOf(node).alignSelf === 'flex-start'))
+    await act(async () => renderer.update(display('- A list item\n- A second item')))
+    assert.ok(paragraphs(renderer).length >= 2)
+    assert.ok(paragraphs(renderer).every(node => styleOf(node).width === '100%'))
+    await act(async () => renderer.update(React.createElement(MarkdownContent, { value: 'Ordinary message.' })))
+    assert.equal(styleOf(paragraphs(renderer)[0]).width, '100%')
+  } finally { await act(async () => renderer.unmount()) }
+})

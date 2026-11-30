@@ -128,6 +128,7 @@ for (const theme of ['dark', 'light']) for (const width of [320, 834]) test(`${t
     assert.match(visible(renderer), /Research agent/)
     assert.doesNotMatch(visible(renderer), /Renamed agent|Agent conversation|Reply expected|End conversation|Source request|Provider authority/)
     assert.equal(renderer.root.findAllByType('Pressable').length, 1, 'Authenticated peer navigation is the only action on a short message')
+    assert.ok(flatten(renderer.root.findByType('Pressable').props.style).minHeight >= 44, 'Peer navigation needs a full-size native hit target')
     const surface = flatten(byID(renderer, 'cross-chat-async-message-message-a-surface')[0].props.style)
     assert.equal(surface.alignSelf, 'flex-end')
     assert.equal(surface.width, undefined, 'Short messages fit their contents')
