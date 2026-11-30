@@ -599,10 +599,17 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     run('python3', [configureScript, xctestrun, chatConfiguration, '--pose', pose,
       '--source', context.source, '--target', context.target, '--phase', 'offline-chat'], 30_000)
     report.chatResultBundle = path.join(directory, `${context.target}-offline-chat.xcresult`)
-    run('xcodebuild', ['test-without-building', '-xctestrun', chatConfiguration,
+    const chatArgs = ['test-without-building', '-xctestrun', chatConfiguration,
       '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing',
-      '-resultBundlePath', report.chatResultBundle], 600_000)
+      '-resultBundlePath', report.chatResultBundle]
+    if (process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
+        context.suite === 'offline-chat' && context.target === 'phone') {
+      const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ios-keyboard-trace.py')
+      run('python3', [script, directory, udid, report.installBoundaryVerification.executableSHA256, ...chatArgs], 720_000)
+    } else {
+      run('xcodebuild', chatArgs, 600_000)
+    }
     const chatSummary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.chatResultBundle], 30_000))
     write('offline-chat-test-summary.json', chatSummary)
     assert.equal(chatSummary.totalTestCount, 1)
