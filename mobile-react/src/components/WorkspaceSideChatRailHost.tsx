@@ -26,37 +26,42 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
     && !isWelcomeSession(state.selectedSessionId) && state.sessions.some(session => session.id === state.selectedSessionId))
   const supported = useAppStore(state => sideChatSupported(state.health,
     state.sessions.find(session => session.id === state.selectedSessionId)?.backend))
-  const currentScope = useRef(scope)
-  currentScope.current = scope
+  const eligibility = useRef({ scope, supported, visibleChat, covered })
+  eligibility.current = { scope, supported, visibleChat, covered }
   const frame = Platform.OS === 'ios' && !Platform.isPad
     ? workspaceSideRailFrame(width, height, insets, geometry) : null
   const open = Boolean(scope && openScope === scope)
   const available = Boolean(frame && visibleChat && (supported || open))
   useEffect(() => { setOpenScope(current => current === scope ? current : null) }, [scope])
   const toggle = useCallback(() => {
-    if (scope && scope === currentScope.current) setOpenScope(current => current === scope ? null : supported ? scope : current)
-  }, [scope, supported])
+    const current = eligibility.current
+    if (!scope || scope !== current.scope || !current.visibleChat || current.covered) return
+    setOpenScope(previous => {
+      if (previous === scope) return null
+      return current.supported ? scope : previous
+    })
+  }, [scope])
   const close = useCallback(() => { setOpenScope(current => current === scope ? null : current) }, [scope])
   const value = useMemo(() => ({ available, open, toggle, close, preferredWidth, setPreferredWidth }),
     [available, open, toggle, close, preferredWidth])
 
   return <WorkspaceRailCoveredContext.Provider value={setCovered}>
     <WorkspaceRailSpaceContext.Provider value={Boolean(frame)}>
-    <WorkspaceSideChatRailContext.Provider value={value}>
-      <View style={styles.root}>
-        {children}
-        {Platform.OS === 'ios' && !Platform.isPad ? <LayoutGeometryObserver testID="workspace-rail-geometry" onGeometryChange={setGeometry} /> : null}
-        {available && !covered && frame ? <Pressable
-          testID="workspace-side-chat-rail-button" accessibilityRole="button" accessibilityLabel={t('Side chat')}
-          accessibilityState={{ expanded: open }} onPress={toggle}
-          style={({ pressed }) => [styles.button, { left: frame.x, top: frame.y, width: frame.width, height: frame.height,
-            backgroundColor: open ? colors.blue : colors.raised, borderColor: open ? colors.blue : colors.border,
-            opacity: pressed ? 0.7 : 1 }]}>
-          <MessageSquareText size={20} color={open ? '#ffffff' : colors.text} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, { color: open ? '#ffffff' : colors.text }]} localize>Side chat</Text>
-        </Pressable> : null}
-      </View>
-    </WorkspaceSideChatRailContext.Provider>
+      <WorkspaceSideChatRailContext.Provider value={value}>
+        <View style={styles.root}>
+          {children}
+          {Platform.OS === 'ios' && !Platform.isPad ? <LayoutGeometryObserver testID="workspace-rail-geometry" onGeometryChange={setGeometry} /> : null}
+          {available && !covered && frame ? <Pressable
+            testID="workspace-side-chat-rail-button" accessibilityRole="button" accessibilityLabel={t('Side chat')}
+            accessibilityState={{ expanded: open }} onPress={toggle}
+            style={({ pressed }) => [styles.button, { left: frame.x, top: frame.y, width: frame.width, height: frame.height,
+              backgroundColor: open ? colors.blue : colors.raised, borderColor: open ? colors.blue : colors.border,
+              opacity: pressed ? 0.7 : 1 }]}>
+            <MessageSquareText size={20} color={open ? '#ffffff' : colors.text} />
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, { color: open ? '#ffffff' : colors.text }]} localize>Side chat</Text>
+          </Pressable> : null}
+        </View>
+      </WorkspaceSideChatRailContext.Provider>
     </WorkspaceRailSpaceContext.Provider>
   </WorkspaceRailCoveredContext.Provider>
 }
