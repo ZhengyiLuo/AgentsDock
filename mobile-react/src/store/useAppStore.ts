@@ -3448,6 +3448,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
             queued_id: queuedId,
             tone: 'info',
+            reason: 'stopped',
             message: 'Queued messages were kept after the parent turn stopped. Use Run now to continue.',
           }),
         }))
@@ -5069,10 +5070,16 @@ function queuedRunStatusForEvent(
   if (!queuedId) return reconciled
   if (reconciled[sessionId]?.tone === 'error') return reconciled
   if (event.type === 'turn_queue_delivery_fenced' && pendingQueuedRunIds.has(queuedId)) return reconciled
+  const message = event.message?.trim()
+  // Older servers identify ordinary Stop with its message alone. Other pause
+  // details, including a rejected goal follow-up, still need to be displayed.
+  const stopped = event.type === 'turn_queue_paused'
+    && (!message || message === 'Queued messages were kept after the parent turn stopped.')
   return queuedRunStatusMap(reconciled, sessionId, {
     queued_id: queuedId,
     tone: 'info',
-    message: event.message?.trim() || (event.type === 'turn_queue_delivery_fenced'
+    ...(stopped ? { reason: 'stopped' as const } : {}),
+    message: message || (event.type === 'turn_queue_delivery_fenced'
       ? 'Force Send delivery is paused. Use Run now when you are ready to retry it.'
       : 'Queued messages were kept after the parent turn stopped. Use Run now to continue.'),
   })

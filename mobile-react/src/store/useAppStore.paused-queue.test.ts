@@ -51,6 +51,10 @@ try {
   receive(packet('turn_queue_paused', { queued_ids: ['first', 'next'] }))
   await flush()
   assert.equal(queueReads, 0, 'a repeated pause with complete rows must not start polling')
+  assert.equal(useAppStore.getState().queuedRunStatus[session.id]?.reason, 'stopped')
+  receive(packet('turn_queue_paused', { queued_id: row.queued_id, message: 'The goal follow-up was not delivered and remains paused until explicitly retried.' }))
+  assert.equal(useAppStore.getState().queuedRunStatus[session.id]?.reason, undefined)
+  assert.match(useAppStore.getState().queuedRunStatus[session.id]?.message ?? '', /not delivered/)
 
   assert.equal(await useAppStore.getState().runQueuedNow(session.id, row.queued_id, 0), false)
   assert.equal(sends, 1)

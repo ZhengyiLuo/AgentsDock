@@ -869,6 +869,7 @@ export interface QueuedRunNowResponse {
 
 export interface QueuedRunStatus {
   queued_id: string
+  reason?: 'stopped'
   tone: 'info' | 'error'
   message: string
   delivery_uncertain?: boolean
