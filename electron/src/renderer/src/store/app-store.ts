@@ -18,6 +18,7 @@ import { agentFileBelongsToSession, isolateSessionEvent, isolateSessionSnapshot 
 import { isImportedClaudeControlCompanion, isImportedCodexRuntimeContext, isImportedHistoryRecord, isImportedProviderControlMetadata, isImportedProviderInterruption, mergeProviderInterruptionEvent } from '@shared/provider-origin'
 import { isReasoningSummaryStream } from '@shared/reasoning-stream'
 import { trackEvent } from '../lib/analytics'
+import { beginMessageObservation, observeFreshServerReady, observeReply, trackMilestone } from '../lib/analytics-funnel'
 import { isImportedAPIConnection, trackConfirmedSessionChange } from '../lib/session-analytics'
 import { secureRandomUUID } from '../lib/browser-crypto'
 import { nudgeChatFontSize, setChatFontFamily, setChatFontSize } from '../lib/chat-font'
@@ -254,6 +255,7 @@ interface AppState {
 
   initialize(): Promise<void>
   switchServer(profileId: string, force?: boolean, updatePatch?: UpdateServerProfilePatch): Promise<boolean>
+  removeServer(profileId: string): Promise<boolean>
   restartServer(
     expectedServerInstanceId: string,
     forceConfirmation?: ServerForceRestartConfirmation
@@ -639,6 +641,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().initialized || initializationInFlight) return
     pendingNamespaceAdoption = null
     if (!window.agentsDock) {
+      trackMilestone('app_initialized', false)
       set({ initialized: true, connected: false, syncStatus: 'offline', error: 'The secure Electron bridge did not load. See the AgentsDock startup log.' })
       return
     }
@@ -682,6 +685,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const error = incompatible ? `Server upgrade required: this app needs agent API v${MINIMUM_AGENT_API_CONTRACT}, but the server reports v${version}.` : payload.error ?? null
       const current = get()
       const connected = payload.connected && !incompatible
+      if (connected && payload.health?.ok === true && payload.health.chat_readiness?.ready !== false) trackMilestone('app_server_ready')
       const incomingHealth = payload.health ?? current.health
       // Preserve the prior reference when a reconnect heartbeat carries the
       // same contract. Several heavyweight surfaces intentionally subscribe
@@ -1141,6 +1145,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         forwardedPorts: [],
         forwardedPortsRevision: 0
       })
+      trackMilestone('app_initialized', true)
       bufferingBootstrapConnections = false
       const bootstrapConnection = bootstrapConnections.get(bootstrapConnectionKey({
         profileId: payload.activeProfileId ?? '',
@@ -1175,6 +1180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (error) {
       if (!profileScopeMatches(scope, get())) return
       void window.agentsDock.native.log('bootstrap', 'initialize failed', { error: errorMessage(error) })
+      trackMilestone('app_initialized', false)
       set({ initialized: true, connected: false, syncStatus: 'offline', syncError: errorMessage(error), error: errorMessage(error) })
     } finally {
       bufferingBootstrapConnections = false
@@ -1185,88 +1191,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async switchServer(profileId, force = false, updatePatch) {
-    const current = get()
-    if (!profileId) return false
-    if (pendingNamespaceAdoption) {
-      set({ error: 'AgentsDock is finishing server identity verification. Retry the switch in a moment.' })
-      return false
-    }
-    if (!force && current.activeProfileId === profileId && !current.switchingProfileId) return true
-    const workspaceTransition = beginWorkspaceTransition()
-    const intent = ++profileSwitchIntent
-    bufferedMailHints.clear()
-    void window.agentsDock.native?.log?.('server-switch', 'switch requested', {
-      fromProfileId: current.activeProfileId,
-      toProfileId: profileId,
-      force
-    })
-    pendingNamespaceAdoption = null
-    set(state => ({
-      switchingProfileId: profileId,
-      creatingChat: false,
-      turnAdmissionTokens: {},
-      pendingTurnSubmissions: {},
-      stoppingSessionIds: new Set(),
-      error: null,
-      modals: {
-        ...state.modals,
-        newChat: false,
-        resume: false,
-        folder: false,
-        digest: false,
-        job: false,
-        search: false,
-        review: false,
-        importChats: false
-      }
-    }))
-    try {
-      await flushActiveWorkspace()
-    } catch (error) {
-      if (intent !== profileSwitchIntent) return false
-      set({ switchingProfileId: null, mailHints: consumeBufferedMailHints({ ...get(), switchingProfileId: null }, get().mailHints), error: errorMessage(error) })
-      throw error
-    }
-    if (intent !== profileSwitchIntent) return false
+    return transitionServer(profileId, force, () => updatePatch
+      ? window.agentsDock.servers.updateAndSwitch(profileId, updatePatch)
+      : force ? window.agentsDock.servers.switch(profileId, true) : window.agentsDock.servers.switch(profileId), get, set)
+  },
 
-    const requestEpoch = ++profileSwitchEpoch
-    try {
-      const payload = updatePatch
-        ? await window.agentsDock.servers.updateAndSwitch(profileId, updatePatch)
-        : force
-          ? await window.agentsDock.servers.switch(profileId, true)
-          : await window.agentsDock.servers.switch(profileId)
-      if (intent !== profileSwitchIntent || requestEpoch !== profileSwitchEpoch) return false
-      const selected = selectedSessionFromBootstrap(payload)
-      const layout = await restoredChatPaneLayout(payload, selected)
-      if (intent !== profileSwitchIntent || requestEpoch !== profileSwitchEpoch) return false
-      clearProfileVolatileState()
-      set({
-        ...workspaceStateFromBootstrap(payload, selected, true, layout),
-        forwardedPorts: [],
-        forwardedPortsRevision: 0
-      })
-      updateBadge(payload.sessions)
-      workspaceTransition.follow(refreshProfileAfterBootstrap(payload.activeProfileId, payload.profileGeneration, get, set))
-      await hydrateVisibleChatPanes(get)
-      void window.agentsDock.native?.log?.('server-switch', 'switch completed', {
-        profileId: payload.activeProfileId,
-        profileGeneration: payload.profileGeneration
-      })
+  async removeServer(profileId) {
+    if (profileId !== get().activeProfileId) {
+      await window.agentsDock.servers.remove(profileId)
+      set({ profiles: await window.agentsDock.servers.list() })
       return true
-    } catch (error) {
-      if (intent === profileSwitchIntent && requestEpoch === profileSwitchEpoch) {
-        void window.agentsDock.native?.log?.('server-switch', 'switch failed', {
-          profileId,
-          error: errorMessage(error)
-        })
-        set({ switchingProfileId: null, mailHints: consumeBufferedMailHints({ ...get(), switchingProfileId: null }, get().mailHints), error: errorMessage(error) })
-        throw error
-      }
-      return false
-    } finally {
-      workspaceTransition.finish()
     }
+    return transitionServer(profileId, true, async () => {
+      await window.agentsDock.servers.remove(profileId)
+      const payload = await window.agentsDock.bootstrap()
+      if (!payload.activeProfileId || payload.profileGeneration === undefined || !payload.profiles) {
+        throw new Error('The connection was removed, but the remaining workspace could not be loaded. Reopen the app.')
+      }
+      return { ...payload, activeProfileId: payload.activeProfileId, profileGeneration: payload.profileGeneration, profiles: payload.profiles }
+    }, get, set)
   },
 
   async restartServer(expectedServerInstanceId, forceConfirmation) {
@@ -2181,6 +2124,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       error: null,
     }))
     if (!stagedSubmission) window.dispatchEvent(new CustomEvent('agentsdock:local-send', { detail: { sessionId } }))
+    const observation = beginMessageObservation({ profileId: scope.profileId, generation: scope.profileGeneration, sessionId }, session.backend)
     try {
       const response = await window.agentsDock.turns.send({
         sessionId,
@@ -2207,7 +2151,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           queued_id: accepted.type === 'turn_queued' ? accepted.queued_id : undefined
         }
       })
+      observation.accepted(response.event, response.queued_id ?? undefined)
       if (!profileScopeMatches(scope, get())) return false
+      // A stream reply can beat its HTTP acceptance receipt; inspect only this
+      // exact runtime's already-loaded events, never infer from another chat.
+      for (const event of (get().snapshots[sessionId]?.events ?? []).slice(-256)) observeReply({ profileId: scope.profileId, generation: scope.profileGeneration, sessionId }, event)
       if (response.event && eventAffectsQueuedTurns(response.event)) {
         invalidateQueuedTurnsRequests(sessionId)
       }
@@ -2278,6 +2226,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return true
     } catch (error) {
+      observation.failed(error)
       if (!profileScopeMatches(scope, get())) return false
       get().rollbackPendingTurnSubmission(sessionId, admissionToken)
       set({ error: turnSendErrorMessage(error) })
@@ -2422,7 +2371,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async requestNewChat(target) {
     const initial = get()
     if (initial.switchingProfileId || initial.creatingChat) return
-    const destination = target ? { ...target,
+    const destination = target && initial.chatWorkspaceBarVisible ? { ...target,
       sessionId: currentChatWorkspaceState(initial).workspaces.find(workspace => workspace.id === target.workspaceId)?.panes[target.pane] ?? null
     } : null
     const preferenceScope = captureWorkspaceScope(initial)
@@ -2482,8 +2431,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         markNewChatPlaceholder(preferenceScope, session)
       ]).catch(() => undefined)
       if (!workspaceScopeMatches(preferenceScope, get()) || !profileScopeMatches(profileScope, get())) return
-      await get().refreshSessions()
-      if (!workspaceScopeMatches(preferenceScope, get()) || !profileScopeMatches(profileScope, get())) return
+      // Creation already returns the chat. Do not wait for a full sidebar
+      // refresh, which also reloads every other pane's potentially long history.
+      // A live session event may have arrived first; preserve that newer record.
+      set(state => state.sessions.some(candidate => candidate.id === session.id)
+        ? state : { sessions: [session, ...state.sessions] })
       if (!destination) {
         await get().selectSession(session.id)
       } else {
@@ -3538,6 +3490,7 @@ async function runProfileRefresh(
   if (typeof refresh !== 'function' && !pendingNamespaceAdoptionMatches(profileId, profileGeneration, requestedScope)) return
   try {
     if (typeof refresh !== 'function') throw new Error('Server profile refresh is unavailable')
+    const refreshRequestedAt = Date.now()
     const payload = await withDeadline(
       Promise.resolve().then(() => refresh(profileId, profileGeneration)),
       PROFILE_REFRESH_TIMEOUT_MS,
@@ -3552,6 +3505,9 @@ async function runProfileRefresh(
     if (adoptionPending) {
       const expectedIdentity = pendingNamespaceAdoption?.canonicalProfiles.find(profile => profile.id === profileId)?.serverIdentity ?? null
       if (!expectedIdentity || targetIdentity !== expectedIdentity) throw new Error('Canonical server identity was not present in the refreshed workspace')
+    }
+    if (payload.activeProfileId === profileId && payload.profileGeneration === profileGeneration) {
+      observeFreshServerReady(payload, refreshRequestedAt, MINIMUM_AGENT_API_CONTRACT)
     }
     if (startingIdentity !== targetIdentity) {
       const fallbackSessionId = selectedSessionFromBootstrap(payload)
@@ -4942,6 +4898,7 @@ function refreshCrossChatQueue(sessionId: string, scope: RendererProfileScope): 
 
 function enqueueLiveEvent(event: Event, activeHint?: LiveActivityHint): void {
   const scope = captureProfileScope()
+  observeReply({ profileId: scope.profileId, generation: scope.profileGeneration, sessionId: event.session_id }, event)
   let pending = pendingLiveEvents.get(event.session_id)
   if (pending && !profileScopesEqual(pending.scope, scope)) {
     pendingLiveEventCount -= pending.events.length
@@ -5529,7 +5486,10 @@ export function handleMenuCommand(command: string, get: () => AppState, set: (va
   if (command === 'check-update') {
     window.dispatchEvent(new CustomEvent('agentsdock:app-settings-section', { detail: 'updates' }))
     get().setModal('appSettings', true)
-    void window.agentsDock.updates.check()
+    void window.agentsDock.updates.check().then(
+      value => trackEvent('app_update_checked', { success: !['error', 'disabled'].includes(value.state) }),
+      () => trackEvent('app_update_checked', { success: false })
+    )
   }
   else if (command === 'settings') get().setModal('appSettings', true)
   else if (command === 'chat-font-increase') nudgeChatFontSize(1)
@@ -5616,3 +5576,88 @@ export function handleMenuCommand(command: string, get: () => AppState, set: (va
 
 export function sessionUnread(session: Session): boolean { return isUnread(session) }
 export function sessionRunning(sessionId: string): boolean { return useAppStore.getState().activeSessionIds.has(sessionId) }
+
+async function transitionServer(
+  profileId: string, force: boolean,
+  operation: () => Promise<ProfileBootstrapPayload>,
+  get: () => AppState, set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void
+): Promise<boolean> {
+  const current = get()
+  if (!profileId) return false
+  if (pendingNamespaceAdoption) {
+    set({ error: 'AgentsDock is finishing server identity verification. Retry the switch in a moment.' })
+    return false
+  }
+  if (!force && current.activeProfileId === profileId && !current.switchingProfileId) return true
+  const workspaceTransition = beginWorkspaceTransition()
+  const intent = ++profileSwitchIntent
+  bufferedMailHints.clear()
+  void window.agentsDock.native?.log?.('server-switch', 'switch requested', {
+    fromProfileId: current.activeProfileId,
+    toProfileId: profileId,
+    force
+  })
+  pendingNamespaceAdoption = null
+  set(state => ({
+    switchingProfileId: profileId,
+    creatingChat: false,
+    turnAdmissionTokens: {},
+    pendingTurnSubmissions: {},
+    stoppingSessionIds: new Set(),
+    error: null,
+    modals: {
+      ...state.modals,
+      newChat: false,
+      resume: false,
+      folder: false,
+      digest: false,
+      job: false,
+      search: false,
+      review: false,
+      importChats: false
+    }
+  }))
+  try {
+    await flushActiveWorkspace()
+  } catch (error) {
+    if (intent !== profileSwitchIntent) return false
+    set({ switchingProfileId: null, mailHints: consumeBufferedMailHints({ ...get(), switchingProfileId: null }, get().mailHints), error: errorMessage(error) })
+    throw error
+  }
+  if (intent !== profileSwitchIntent) return false
+
+  const requestEpoch = ++profileSwitchEpoch
+  try {
+    const payload = await operation()
+    if (intent !== profileSwitchIntent || requestEpoch !== profileSwitchEpoch) return false
+    const selected = selectedSessionFromBootstrap(payload)
+    const layout = await restoredChatPaneLayout(payload, selected)
+    if (intent !== profileSwitchIntent || requestEpoch !== profileSwitchEpoch) return false
+    clearProfileVolatileState()
+    set({
+      ...workspaceStateFromBootstrap(payload, selected, true, layout),
+      forwardedPorts: [],
+      forwardedPortsRevision: 0
+    })
+    updateBadge(payload.sessions)
+    workspaceTransition.follow(refreshProfileAfterBootstrap(payload.activeProfileId, payload.profileGeneration, get, set))
+    await hydrateVisibleChatPanes(get)
+    void window.agentsDock.native?.log?.('server-switch', 'switch completed', {
+      profileId: payload.activeProfileId,
+      profileGeneration: payload.profileGeneration
+    })
+    return true
+  } catch (error) {
+    if (intent === profileSwitchIntent && requestEpoch === profileSwitchEpoch) {
+      void window.agentsDock.native?.log?.('server-switch', 'switch failed', {
+        profileId,
+        error: errorMessage(error)
+      })
+      set({ switchingProfileId: null, mailHints: consumeBufferedMailHints({ ...get(), switchingProfileId: null }, get().mailHints), error: errorMessage(error) })
+      throw error
+    }
+    return false
+  } finally {
+    workspaceTransition.finish()
+  }
+}

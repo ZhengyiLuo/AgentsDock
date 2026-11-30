@@ -22,6 +22,536 @@
   included. Live external OAuth/provider acceptance and release deployment are
   separate checks; no desktop/mobile build or public version change is included.
 
+## 2026-11-28 — Keep workspace tab dragging within the tab strip
+
+- Constrain workspace reordering to the horizontal tab strip. Keep its height
+  fixed and remove the visible scrollbar while retaining horizontal overflow
+  navigation. Dragging no longer scrolls the conversation or creates vertical
+  overflow in the tab row.
+- Cancel drops outside the strip and restore the original scroll position so
+  the selected workspace does not disappear after an aborted drag. Preserve
+  keyboard reordering, active selection and server-scoped persistence.
+- Verification: reproduced vertical overflow in the previous packaged beta.
+  The corrected compiled Electron app passed actual pointer drags downward and
+  beyond both horizontal edges, cancelled drops, horizontal reordering, and
+  narrow light/dark presentation in an isolated profile. Authenticated server
+  connection and preference persistence used production transports; no provider
+  turn was invoked. All 35 focused tests, TypeScript and production compilation
+  passed. No production server or installed app was changed.
+- Availability: source fix; not included in the previously prepared beta.8.
+
+## 2026-11-27 — Accessible chat/file splits and compact goal details
+
+- Keep a labelled Chat beside file / File only toggle in the file-tab strip.
+  Opening code no longer requires finding an icon in the editor toolbar to
+  restore the adjacent chat. Preserve drafts, file edits, split resizing and
+  left/right placement.
+- Place blocked-goal details behind the status button inside the goal bar.
+  Remove the separate disclosure row, give the objective its own line, and
+  distinguish message activity from goal state. Keep the common Codex/Claude
+  summary layout and scope blocked-report requests to their original goal.
+- Verification: 253 editor, goal-control and locale tests, TypeScript and
+  production compilation passed. Built offscreen Electron exercised the
+  authenticated workspace file palette, repeated split/full-file toggles,
+  left/right placement and a narrow viewport; a synthetic native goal snapshot
+  exercised the compact status popover. These checks do not establish live
+  provider behaviour. No installation or production restart.
+- Updated the isolated goal-admission fixture to assert durable Send now
+  acceptance during Stop cleanup while retaining goal/owner state; all 35
+  isolated admission cases passed.
+
+
+## 2026-11-27 — Send now during Stop cleanup
+
+- Accept a selected queued message while explicit Stop cleanup is finishing for
+  either Codex or Claude. Persist its next-send position and release only that
+  message's Stop hold. The existing Stop completion callback starts it without
+  another click; normal waiting no longer returns a retry-required error.
+- Preserve other queued messages and their Stop holds. Keep the existing
+  uncertain-delivery check, and leave queue order unchanged if persistence
+  fails. No additional interrupt, polling loop, or automatic retransmission.
+- Verification: 216 queue/Claude runner tests passed, including both providers,
+  durability failure, and prior pending-Stop behavior. Native offscreen Electron
+  exercised two successive Send now actions through authenticated server routes
+  during controlled Stop cleanup; the production Stop finalizer delivered each
+  successor exactly once without a retry toast. Provider Stop/admission were
+  synthetic, so live-provider interruption remains unverified.
+- Availability: source only; no live-server change or restart.
+
+
+## 2026-11-27 — Distinguish pending input from unconfirmed delivery
+
+- During Send now, show waiting for provider confirmation for the exact queued
+  message with an active request. Do not present its pre-delivery recovery
+  marker as a paused or failed message while acknowledgement is pending.
+- Keep genuine unconfirmed-delivery warnings after request failure or timeout,
+  and for other queued messages. Preserve per-server/chat request ownership,
+  duplicate-send prevention, and the provider's running work.
+- Verification: 336 Composer, queue-action and locale tests passed, along with
+  TypeScript and production compilation/output validation. Built Electron was
+  exercised offscreen through its production IPC/HTTP transport and an isolated
+  authenticated server: two delayed acknowledgements showed waiting, then
+  cleared correctly without duplicate submissions. The Claude acknowledgement
+  boundary was synthetic; this does not establish live Claude latency or parity.
+- Availability: source/development build only. Not published or deployed. The
+  reported live Send now delay still needs the affected chat's timing evidence;
+  this status correction is not a performance fix.
+
+
+
+## 2026-11-26 — Offline connection actions and resizable Side chat
+
+- Remove a saved connection while it is active or reconnecting. The app selects
+  another saved connection locally, or returns to setup with a fresh unconfigured
+  profile when the last connection is removed. Removal clears that connection's
+  local credentials/cache; it does not delete server chats or restart the server.
+  The existing workspace transition flushes drafts and fences late old-profile
+  replies before loading the replacement workspace.
+- Connection tests are optional when adding a server. Save an offline connection
+  and reconnect later. Pending tests no longer disable editor Cancel/Close,
+  editing another connection, or removing a connection; late test results cannot
+  reopen the editor or overwrite a newer draft.
+- Resize Side chat from its upper-left corner, or focus the handle and use arrow
+  keys (Shift for larger steps). Remember width/height locally, keep the composer
+  at the bottom, and constrain the popup to the available screen area. Existing
+  multiple-conversation tabs and per-tab drafts remain available for Codex and
+  Claude when the server advertises the multiple-side-chat contract.
+- Audit scope: saved-server editor/removal, profile switching, update/restart
+  controls, Codex/Claude goals, composer queue actions, custom endpoint settings,
+  and Side chat controls. Removed the active-profile deletion ban, last-profile
+  deletion ban, mandatory successful connection test, and test-wide editor lock.
+  Goal controls already permit changes during a running turn. Force Restart
+  already follows the server's explicit force-recovery contract. Retained
+  checks for stale server/chat ownership, unsaved-work persistence failures,
+  uncertain message delivery, unsupported provider APIs, and in-flight writes;
+  dropping these would risk wrong-target operations, data loss, or duplicate
+  sends. This is a scoped audit, not a claim that every app restriction has been
+  eliminated.
+- Verification: 336 renderer/store/settings tests and 522 native service tests
+  passed; TypeScript and production compilation passed. Isolated offscreen
+  Electron exercised pointer resizing, multiple Side chat creation through real
+  authenticated server routes, per-tab draft retention, popup reopening, offline
+  connection saving, active removal, and last-connection setup. The server's
+  original chat remained readable afterward. Provider replies were not exercised
+  by these layout/profile journeys; this is not live-provider acceptance.
+- Availability: source and compiled development output only. No installation,
+  publication, server deployment, or restart. Frozen release assets are unchanged.
+
+## 2026-11-26 — Claude Send now follows native readiness
+
+- A Send now click releases the selected message's previous Stop hold and
+  persists its next-send position. Starting, finishing and Stop cleanup return
+  an inline automatic-send state instead of rejecting the click. Native
+  readiness delivers eligible input once through the retained Claude owner;
+  a later Stop, removal or replacement wins.
+- Selected local skills and explicit local chat references use the retained
+  native follow-up connection. Validate command selection and extend only the
+  accepted owner's existing routes. Keep child tasks and the original run;
+  other delivery types remain queued for their own turn without a destructive
+  fallback. Unconfirmed provider delivery is never automatically replayed.
+- Queue status no longer says Claude must stop. Queue actions wrap in narrow
+  workspace panes so Send now remains reachable.
+- Validation: 273 isolated server tests and 341 targeted app tests, including
+  the stopped-Claude regression, passed; TypeScript and production
+  compilation passed. Native offscreen UI/IPC/authenticated-server exercise
+  reproduced the old paused-row failure, then passed one-click readiness,
+  exactly-once delivery, second use and narrow-button checks. The native
+  exercise used a synthetic Claude connection and does not establish live
+  provider parity. Live Claude acceptance still requires a valid test login.
+- Source changes only; no signed candidate replacement, publication,
+  installation or server restart.
+
+## 2026-11-25 — Prepare matched stable 1.0.12
+
+- Merge the reviewed empty-pane picker fix from PR #187 into the prepared
+  release line. Preserve endpoint context preparation, deferred Force Send,
+  multiple side chats, duplicate reconciliation and beta.6 update fixes.
+- Reserve new matched app, server, legacy bridge and CLI version 1.0.12.
+  Prior beta packages and receipts remain unchanged; stable validation is
+  recorded separately. No publication, installation or restart is recorded.
+- Frozen source `d2342a5f`, native build 1277. Fresh source CI and all eight
+  server shards passed. Signing run `45733743883` produced matching signed
+  npm/legacy runtime files. Desktop preparation `45733971293`, attempt 1,
+  passed all four platforms; Mac passed 6,070 tests with six skips, signing,
+  notarization, Gatekeeper and isolated launch/termination. Windows is unsigned.
+- Verified all 16 desktop files against original platform artifacts. The exact
+  packaged app passed five isolated UI/IPC/server journeys: picker placement
+  and reload; real Codex deferred Force Send; real Codex independent side chats,
+  inherited tool context and parent-preserving cancellation; endpoint context
+  preparation; and imported duplicates. Endpoint and duplicate fixtures used
+  synthetic provider data and do not establish live-account parity.
+- Native CLI run `45734049149` passed on macOS and Linux. All 11 Mac jobs in
+  `45736174997` and both Linux rollback jobs in `45736178459` passed on the
+  unchanged candidate with test-only descendant `8de8b8a2`. Independently
+  verified 13 original report archives and 31 reports. Stable 1.0.11, beta.6,
+  and legacy app/server fixtures covered both 0755 and 0750 root permissions.
+- These scoped results retain eight blocked Mac checks: populated native
+  history migration, complete fresh-provider setup and actual busy-work drain
+  are not established. Live Claude side-chat parity, reboot, Windows updating
+  and Mac post-takeover rollback remain unverified. Normal-to-custom encrypted
+  checkpoint portability is not claimed fixed. Public channels are unchanged.
+- An additional local broad tooling run hit a synthetic launch-test timing
+  mismatch. All 11 unchanged focused smoke tests and hosted tooling passed;
+  no product or timeout was changed. Preparation is not full release acceptance.
+
+## Unreleased — Choose an open chat for an empty workspace pane
+
+- Keep already visible chats in the empty-pane picker with a "Move here"
+  action. Selecting one moves its existing view into that pane; ordinary
+  sidebar navigation still reveals its current pane. Preserve drafts, history,
+  other pane assignments and subscriptions without creating a duplicate chat.
+- Reproduced the missing search result in the signed beta.7 app, then exercised
+  the corrected production UI/preload/IPC against an isolated authenticated
+  server in native offscreen Electron: pointer selection, keyboard selection,
+  repeated moves, sidebar navigation and restored layout/drafts after reload.
+  Disposable synthetic completed chats were used; no live provider was invoked.
+  No stop, interrupt or fork request was sent. Isolated credentials were cleared
+  and owned test processes stopped.
+- Two regressions failed before the correction; all 90 focused workspace/grid
+  tests, TypeScript and production compilation/output verification now pass.
+  This is an app-only source change; no server update is required. It is not
+  included in the frozen beta.7 package and has not been installed or published.
+
+## 2026-11-24 — Matched 1.0.12-beta.7 candidate preparation
+
+- Combine custom-to-normal Codex context preparation, deferred Force Send,
+  independent side-chat conversations and imported user-message reconciliation
+  on current main. Retain the updater behavior shipped in beta.6.
+- Prepare matching desktop, npm server, legacy bridge and CLI versions.
+  Source package versions remain development placeholders; release staging
+  stamps the exact public version and allocated native build.
+- Component CI, integrated source checks, 321 focused server tests, 576 focused
+  Electron tests and TypeScript passed. Real Codex source-app checks verified
+  native side-chat context, independent followups, cancellation and unchanged
+  parent history. A real Force Send exercised the pending-stop path and exact
+  once delivery while preserving neighboring queued messages.
+- Accepted signed desktop package: `1.0.12-beta.7` (1276), frozen product
+  source `0b1b69ee`. The existing Developer ID and server signing identities
+  were retained. macOS signing, notarization, universal binaries, Gatekeeper
+  and isolated launch checks passed. All 16 desktop assets matched their
+  platform build artifacts. Windows remains unsigned. Signed npm and legacy
+  archives agree across all 137 runtime files.
+- Desktop preparation run `45526126863`, attempt 2, passed. The first macOS
+  attempt hit a 15-second workspace-test timeout; the unchanged focused test
+  and 159-test workspace suite then passed. The unchanged hosted rerun passed
+  6,068 Electron tests with six skips; no product or timeout change was made.
+- Exercised the signed package's actual ASAR UI/preload/IPC with its exact
+  signed server runtime in isolated state. Real native Codex verified deferred
+  Force Send, one automatic selected-message delivery, preserved neighboring
+  requests, two independent side chats, inherited tool context and cancellation
+  without interrupting the parent. Package bytes and shared authentication
+  remained unchanged; disposable credentials and owned processes were removed.
+- Retained the first packaged side-chat context-recall failure. Native thread
+  inspection proved the inherited tool result was present, and a followup on
+  that same fork retrieved it. The complete UI rerun passed with an explicit
+  instruction to inspect inherited tool output, without changing product code.
+  This is scoped behavioral evidence, not a guarantee of model recall.
+- Packaged endpoint preparation and duplicate reconciliation also passed using
+  local synthetic provider fixtures, preserving native thread/history bytes.
+  These fixtures do not establish live-provider parity. A separately authorized
+  existing-chat recovery restored normal Codex and observed subsequent native
+  work without restarting the server or changing its original history prefix.
+- Native CLI run `45526407909` passed on macOS ARM64 and Linux, including fresh
+  installation, service lifecycle, repeated installation, identity preservation
+  and cache independence. All 11 macOS candidate jobs in `45530061843` and both
+  Linux rollback jobs in `45530079348` passed with the unchanged signed package
+  and reviewed harness `40658ffe`. macOS exercised installed-app replacement,
+  reconnect, channel selection, multiple clients and transfer/staging recovery;
+  Linux exercised actual rollback and same-version retry. These scoped green
+  jobs do not imply full migration acceptance.
+- Live Claude side-chat acceptance remains blocked by an expired test
+  credential; shared login was not refreshed. Populated provider-history
+  migration, real busy-work drain, reboot and Windows-update boundaries are
+  not established by the isolated fixtures. Normal-to-custom encrypted-context
+  portability is not claimed fixed. No beta.7 publication or deployment is
+  recorded here; public channels remain stable 1.0.11 and beta.6.
+
+## Unreleased — Codex endpoint context and deferred Force Send
+
+- Before leaving a custom Codex endpoint with encrypted reasoning context,
+  prepare a native plaintext compaction checkpoint on the original endpoint.
+  Keep the native thread ID and original timeline, show preparation progress,
+  and retain the old connection when preparation fails. Plaintext chats and
+  same-endpoint credential changes do not incur a compaction request.
+- A Force Send whose interrupt is still finishing now keeps the selected
+  message first and sends automatically after the active turn releases.
+  Show waiting state on that queue row, without a red error toast or another
+  timeline card. Durable recovery and a later explicit Stop preserve intent.
+- Passed focused endpoint lifecycle and queue regressions, renderer queue and
+  timeline tests, TypeScript, and production Electron compilation. Isolated
+  native Electron acceptance exercised the production UI, authenticated server
+  and installed native Codex against local synthetic Responses endpoints:
+  switch, native compaction, then a successful next reply with unchanged thread
+  ID and original rollout bytes. Force Send acceptance verified queue priority,
+  navigation, and exactly one automatic send after simulated provider release.
+- Normal-to-custom portability of encrypted OpenAI checkpoints remains
+  unverified and is not claimed fixed. Live account/provider acceptance and
+  production deployment were not performed. No release was published.
+
+## Unreleased — Independent side chats
+
+- Added saved side-chat tabs for Codex and Claude. Creating another tab preserves
+  the existing conversation; drafts, scroll positions, live activity, model
+  selection, cancellation and followups stay with their selected side chat.
+  Clear affects only that tab, and existing singleton history remains in place.
+- TypeScript, production compilation and compile verification passed, along
+  with 399 relevant Electron tests and 100 server side-chat tests. Isolated
+  actual-app acceptance exercised production UI/IPC and an authenticated server:
+  new/select, concurrent requests, followup, cancel, clear, reopen, parent-chat
+  switching and reconnect. Parent event histories remained byte-identical.
+- Provider handles in that app acceptance were synthetic; live native-provider
+  parity was not exercised. No production deployment or release was performed.
+
+## Unreleased — Codex imported user duplicates
+
+- Reconcile user messages whose extra blank lines were compacted during
+  provider-history import, including already saved imported copies. Match the
+  original input bytes in checkpoint-verified provider history and preserve
+  genuine repeated requests, ambiguous source records, and indentation.
+- Reproduced the extra bubble and verified the correction in native offscreen
+  Electron through production IPC and an isolated authenticated AgentsServer.
+  Two genuine repeated requests remain visible after switching chats, reopening
+  history, and reconnecting; the durable event ledger remains unchanged.
+  Synthetic provider history was used; no live provider request was made.
+- Passed 119 focused Python 3.13 history, metadata, delivery, and deferral tests.
+  This is a source-only server correction requiring a server update for existing
+  installations. No production service was restarted or release published.
+
+## Unreleased — Workspace pane resize bounds
+
+- Keep workspace panes at a usable width and height when dragging dividers or
+  resizing with the keyboard. Fit two-, three-, and four-pane layouts to the
+  available window space, including saved layouts, without overwriting the
+  preferred sizes when the window shrinks.
+- Reproduced the collapsed panes and checked the correction in native offscreen
+  Electron with an isolated authenticated server and synthetic completed chats:
+  mouse extremes, keyboard Home/End, three-column layout, narrow windows, and
+  re-expansion. Personally exercised the divider controls in the built UI.
+  No live provider calls or production server changes were needed.
+- Targeted workspace tests, TypeScript, production compilation, and compiled
+  output verification passed.
+- Accepted local desktop build: development 0.2.0 (86), source `60314732`.
+  The signed package passed the same native checks with its actual ASAR loaded
+  by Electron; packaged bytes matched and its signature remained valid.
+  This was local UI acceptance, not a notarization or Gatekeeper test.
+
+## Unreleased — Pinned message navigation
+
+- Clicking an Inspector pin reveals its chat when a file is open, then lands
+  on the pinned message. Other split panes and unsaved drafts stay intact.
+- Cancel automatic scroll restoration when navigating explicitly. Reset
+  empty-range recovery when opening a different history window so the previous
+  position cannot replace the requested pin. Passive list measurements no
+  longer discard a historical window that includes the latest message.
+- Reproduced the failures and verified the correction in offscreen native
+  Electron through production IPC and an authenticated isolated AgentsServer,
+  using synthetic completed history and persisted pins. Exercised recent and
+  unloaded older pins, repeated jumps, file-to-chat navigation, split panes and
+  retained drafts. The implementer repeated six pointer-driven jumps in the
+  actual app. No live provider request or production service change was needed.
+- Focused timeline/editor regressions, TypeScript and production compilation
+  passed. This correction is app-side and requires no server update.
+
+## 2026-11-18 — Mobile download documentation
+
+- Update the repository README's Android download from 0.1.1-beta.8 to the
+  published 0.1.4-beta.1 ARM64 APK (build 12), with a link to its release notes.
+- Distinguish iOS 0.1.4 (build 196), available to internal TestFlight testers,
+  from the existing public App Store download. This build has not been
+  submitted to the App Store.
+- Verified the public Android release metadata, APK URL, beta update manifest,
+  and existing App Store URL. Desktop/server download targets are unchanged.
+
+## Unreleased - Android server connection form
+
+- Present Android server management in a standard native Modal with a stable
+  scrollable editor, avoiding the formSheet touch/keyboard path that left the
+  visible connection-test button unresponsive. Keep iOS native sheet detents.
+- Dismiss the keyboard when testing and show connection errors beside the
+  editor's test result and actions instead of above the offscreen form.
+  A successful authenticated test is still required before adding a server.
+- Verified on an isolated Android API 34 emulator with an independent Dev
+  package and a real isolated AgentsServer: three full keyboard/input/error/
+  correction/success/close/reopen cycles, plus Chinese dark-mode error and
+  success states. Added a server, handled the first-run notification permission
+  prompt, checked Back navigation, and confirmed the saved server after an app
+  restart. No provider messages or production server changes were involved.
+- Passed 44 profile/scanner tests, 16 request cancellation/deadline tests,
+  TypeScript and the native ARM64 Android Debug build. Added a repeatable
+  emulator flow. iOS presentation is covered by component regressions, not a
+  new iOS device run. Installed locally only; no production APK was published.
+
+## Unreleased - Android in-app update reliability
+
+- Do not report an installed build as current when advertised update metadata
+  cannot be downloaded or verified. Preserve discovery of a verified older
+  upgrade when another release is incomplete; never relax APK identity,
+  checksum, size, version or release-signature checks.
+- Keep checks from overwriting an active download or pending installation
+  permission flow. Surface native-state initialization failures as retryable
+  errors rather than unhandled rejections.
+- Added store-level regression coverage for metadata and download failures,
+  recovery, duplicate requests, permission denial/return, installer retry and
+  detection of the installed version. Native installation and downloads in
+  this suite are mocked boundaries, not device acceptance.
+- Updater/store/signing regressions, TypeScript and production Android
+  JavaScript export passed.
+- Source changes only. A complete app-initiated upgrade to the new candidate
+  still requires an APK signed with the established release key; no new build
+  has been published or claimed as install-tested.
+
+## Verification - Android update discovery regression
+
+- Reproduced build 10 reporting current when the public release API placed
+  build 11 on page two. The existing pagination correction is already included
+  in published beta.9/build 11; this change adds regression coverage, not a new
+  runtime fix. Cover a first page containing only an older Android release,
+  repeated discovery of a later-page update, and later-page network failure.
+- On an isolated Android emulator, upgraded the official signed build 10 APK
+  in place to build 11 without uninstalling. The 110% font preference survived.
+  Exercised update checks, reopening settings, offline failure with retry, and
+  recovery after reconnecting against the real public release service.
+- Focused updater regressions and TypeScript passed. The in-place install used
+  ADB, not the app's installer; existing build 10 cannot discover this release
+  reliably and needs a one-time manual APK upgrade. No new APK was published.
+
+## Unreleased - Android beta.10 preparation
+
+- Reserve Android versionCode 12 for the 0.1.1 beta line, preserving the package
+  identity and iOS release metadata. The previous public Android beta is build 11.
+- Include the existing bounded local-cache/full-database recovery, accepted-send
+  and queue reconciliation fixes, exact history search navigation, and scoped
+  model inventories with inline dropdowns from current main.
+- Preparation only: signed packaging, installed-version upgrade acceptance and
+  publication remain pending. Do not replace the established release signer.
+- Verified updater/signing contracts, update manifest selection, crash-safe
+  storage regressions, media permission composition, TypeScript, production
+  Android JavaScript export and regenerated native configuration. Native
+  configuration retains the 64 MB AsyncStorage limit and original package ID.
+
+## Unreleased — Mobile model inventory parity
+
+- Use the connected account or saved API binding's model inventory in chat
+  details and new-chat defaults. Do not fabricate API models from saved IDs;
+  preserve missing selections in the current-value label without modifying chats.
+- Expand model choices directly below the field on both platforms instead of
+  presenting a modal. Hide locked/missing models from the options; bound long
+  inventories to a scrollable list and collapse after selection or another tap.
+- Honor server-declared replacements, locked defaults and unsupported API
+  models. Distinguish unavailable inventories from confirmed empty lists, and
+  replace misleading upgrade labels with English/Chinese availability labels.
+- Verification: 25 catalog/provider tests, 49 focused UI-contract and preference
+  tests, 40 settings/provider/inspector/sidebar integration tests, a rendered
+  dropdown interaction test, TypeScript and iOS/Android
+  production JavaScript exports passed. The earlier broader mobile suite passed
+  432 tests with one skip; one camera-permission
+  introspection failure was traced to an ignored generated Android manifest.
+  The same three media-permission tests passed with clean generated config.
+- Local iOS simulator interaction exercised light/English and dark/Chinese
+  model pickers, disabled saved IDs, model selection through the real server,
+  persisted selection after reopening, a successful provider response, and
+  switching among all five providers in new-chat defaults without leaking choices.
+- Eight real-provider request combinations across all five providers returned
+  seven expected replies and one unavailable-model error. An explicit server
+  check confirmed that rejection; both bound-chat and default-model dropdowns
+  hid the server-locked option. A separate simulator-selected model also replied.
+  Inventory discovery is not inference verification: upstreams can still list
+  rejected models, and server check evidence expires. This does not guarantee
+  every listed model's future availability or change the server's evidence policy.
+  Android device interaction and optional API inference-check UI are not part
+  of this change. No server deployment or release was performed.
+
+## Unreleased — Desktop analytics reliability and measurement boundaries
+
+- Fill missing onboarding connection/add, native-menu update-check and update-toast
+  request events. Document retired Changes and legacy update events separately
+  from active features; do not treat historical zeroes as failed feature adoption.
+- Keep an anonymous desktop identifier stable in memory when storage fails.
+  Validate collector HTTP and body responses, reuse a random event identifier
+  on bounded retries, and retain only a small memory queue. Opt-out clears the
+  queue and identifier. Delivery remains best effort, not lossless.
+- Classify native file-open and connection-check failures with a fixed enum,
+  without transmitting file metadata, raw errors, credentials or content.
+  Native file-open requests exclude internal editor and media previews.
+- Add renderer initialization, live-server readiness, explicit submission
+  outcomes and a run-correlated first-reply milestone. Fresh health evidence
+  does not introduce timestamp churn into the public profile event stream.
+  Current servers cannot prove post-update task recovery; the new observation
+  explicitly reports unsupported/unknown coverage instead of guessed success.
+- Attribute Codex submissions to the saved next-turn endpoint when a running
+  turn still owns the old endpoint. Exclude explicit reasoning/unknown phases
+  from first-reply observations and correlate supported exact-run receipts.
+  Retry delays use a monotonic clock while retaining the original event time.
+- Document per-event dashboard calculations, deduplication and missing-data
+  handling, reporting-installation denominators, and synthetic query fixtures.
+  Counts do not establish people, task completion or cross-device conversion.
+- Verification: Electron typecheck and production build passed; the full
+  Vitest suite passed 6,038 tests with six skipped, plus eight compile/license
+  checks. Isolated native Electron
+  pointer/keyboard interactions exercised real authenticated server downloads,
+  an OS-open success and failure, internal text preview, invalid/valid connection
+  tests, initialization/readiness and a failed provider submission. Telemetry
+  was intercepted by a local collector, never replayed into production.
+- Follow-up native acceptance used controlled provider output through the
+  real authenticated server HTTP/event-socket boundary: both pending endpoint
+  directions were attributed correctly; a queued send counted once, the old
+  run/reasoning did not count as its reply, and the matching final reply did.
+  This is not a live-provider inference or production-collector test.
+- Limits: real collector/project ingestion, Linux/Windows native opening,
+  successful live-provider first-reply/queue observation and installed updater
+  restart remain pending. Retry, ownership, stale readiness, consent and update
+  coverage cases are covered by focused deterministic tests, not claimed as
+  complete live-provider or update-recovery acceptance. No mobile changes,
+  server deployment or release is included.
+
+## Unreleased — Prompt pane creation and recoverable Claude status reads
+
+- Open a newly created chat in the visible pane even when a saved workspace is
+  hidden. Use the returned session immediately instead of waiting for every
+  other open chat's history to reload; display “Creating chat…” while pending.
+- Distinguish an unsuccessful Claude status read from a failed Claude runtime.
+  Keep independently confirmed Running/Starting visible, show the read failure
+  in Claude controls, and accept a delayed success from the same request.
+  Superseded requests and responses from a previous chat or server stay ignored.
+  Manual refresh remains available; this adds no polling or automatic retries.
+- Verification: desktop typecheck, production compile and the local package's
+  existing suite passed (5,996 tests; six skipped). Native Electron pointer
+  clicks reproduced both pane failures before the fix. The corrected packaged
+  app created chats in ordinary, second and third panes in under a second while
+  preserving drafts/history. A separate personal click also exercised pane four.
+- Native Claude status checks exercised the UI, IPC, authenticated server reads
+  and websocket events with controlled status/delay fixtures: late success,
+  read failure during Running, manual retry, superseded responses, navigation
+  and authoritative Unavailable. The delayed-response journey was personally
+  exercised as well. These checks did not invoke a live Claude provider and do
+  not diagnose a particular user's underlying transport or server failure.
+- Accepted local arm64 package: development version `0.2.0`, build `86`, source
+  `56b5f871188cda641f9907beec7672f8ee398c66` (this change plus the separate
+  file-reveal fix in PR #156). Its exact ASAR passed both native journeys via
+  isolated Electron; bundle auditing and strict signing verification passed.
+  This is a local build, not a new public beta or Gatekeeper acceptance. No live
+  server was changed or restarted.
+
+## Unreleased — Recover terminal startup after working-directory removal
+
+- Launch tmux control processes from a stable directory instead of inheriting
+  a removable checkout. For new terminal sessions, windows and splits, enter
+  the selected directory before login-shell initialization. This also works
+  around an already-running tmux 3.7b daemon ignoring `-c` after its own working
+  directory disappears. Existing panes and foreground commands are not reset.
+- Verification: 167 focused server tests, 251 desktop terminal/transport tests,
+  desktop typecheck and production compilation, using development sources
+  based on `c8f45fe4` plus this fix (not a release package). Isolated native Electron on
+  macOS exercised production IPC, authenticated HTTP/WebSocket, PTY and tmux:
+  new sessions, both split directions, new windows after directory removal,
+  stdout/stderr, 4,000 output lines followed by stderr, and reconnect.
+- Boundaries: isolated credential-storage adapter; no OS Keychain acceptance,
+  package installation, production-server replacement or release. The fix is
+  server-side and does not silently repair the cwd of an existing running shell.
+  This does not establish that every reported blank-terminal symptom has the
+  same cause. Portable process regressions ran on macOS; live Linux acceptance
+  remains untested.
+
 ## Unreleased — Account-scoped model inventories and explicit checks
 
 - Stop presenting historical Claude/Codex version fallbacks and saved chat IDs

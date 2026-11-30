@@ -640,8 +640,8 @@ describe('server shortcut navigation', () => {
     await vi.waitFor(() => expect(switchServer).toHaveBeenCalledWith('beta'))
   })
 
-  it('routes app settings and update commands without stacking server settings', () => {
-    const check = vi.fn().mockResolvedValue(undefined)
+  it('routes app settings and update commands without stacking server settings', async () => {
+    const check = vi.fn().mockResolvedValue({ state: 'not-available' })
     Object.defineProperty(window, 'agentsDock', {
       configurable: true,
       value: { updates: { check } } as unknown as AgentsDockAPI
@@ -660,6 +660,7 @@ describe('server shortcut navigation', () => {
     expect(useAppStore.getState().modals).toMatchObject({ settings: false, appSettings: true })
     expect(selectSection).toHaveBeenCalledWith(expect.objectContaining({ detail: 'updates' }))
     expect(check).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(analytics.trackEvent).toHaveBeenCalledWith('app_update_checked', { success: true }))
   })
 
   it('applies an exact native-menu chat font size from the expanded size list', () => {
@@ -1031,7 +1032,7 @@ describe('instant new chat defaults', () => {
       'directChatPlaceholder:v1:created',
       { version: 1, fingerprint: expect.any(String) }
     )
-    expect(refresh).toHaveBeenCalledOnce()
+    expect(refresh).not.toHaveBeenCalled()
     expect(select).toHaveBeenCalledWith('created')
     expect(useAppStore.getState().creatingChat).toBe(false)
   })
@@ -1200,7 +1201,7 @@ describe('instant new chat defaults', () => {
       health: { ok: true }, refreshSessions: vi.fn().mockResolvedValue(undefined), selectSession: vi.fn().mockResolvedValue(undefined) })
     await useAppStore.getState().requestNewChat()
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ backend: 'codex', model: null }))
-    expect(useAppStore.getState().sessions[0].backend).toBe('gemini')
+    expect(useAppStore.getState().sessions.find(session => session.id === 'legacy')?.backend).toBe('gemini')
   })
 
   it('asks to connect when no server is selected without opening the retired dialog', async () => {
@@ -6060,7 +6061,7 @@ describe('server profile switching', () => {
     expect(useAppStore.getState().snapshots['same-id']).toBe(current)
   })
 
-  it('waits for synchronous draft flush registrations and atomically replaces profile-scoped state', async () => {
+  it.each(['switch', 'remove'] as const)('%s waits for drafts and atomically replaces profile-scoped state', async action => {
     const profileA = profileFor('profile-a')
     const profileB = profileFor('profile-b')
     let finishDraftPersistence!: () => void
@@ -6083,7 +6084,8 @@ describe('server profile switching', () => {
     Object.defineProperty(window, 'agentsDock', {
       configurable: true,
       value: {
-        servers: { switch: switchProfile },
+        servers: { switch: switchProfile, remove: switchProfile },
+        bootstrap: vi.fn().mockResolvedValue(profileBootstrap(profileB, [profileB], 2, targetSnapshot.session)),
         timeline: { cached: vi.fn().mockResolvedValue(targetSnapshot), subscribe: vi.fn().mockResolvedValue(undefined) },
         native: { setBadge: vi.fn().mockResolvedValue(undefined) }
       } as unknown as AgentsDockAPI
@@ -6103,10 +6105,10 @@ describe('server profile switching', () => {
     })
 
     try {
-      const switching = useAppStore.getState().switchServer(profileB.id)
+      const switching = action === 'switch' ? useAppStore.getState().switchServer(profileB.id) : useAppStore.getState().removeServer(profileA.id)
       await Promise.resolve()
       expect(switchProfile).not.toHaveBeenCalled()
-      expect(useAppStore.getState().switchingProfileId).toBe(profileB.id)
+      expect(useAppStore.getState().switchingProfileId).toBe(action === 'switch' ? profileB.id : profileA.id)
 
       finishDraftPersistence()
       await Promise.resolve()
@@ -6115,7 +6117,7 @@ describe('server profile switching', () => {
       await switching
 
       const state = useAppStore.getState()
-      expect(switchProfile).toHaveBeenCalledWith(profileB.id)
+      expect(switchProfile).toHaveBeenCalledWith(action === 'switch' ? profileB.id : profileA.id)
       expect(state.activeProfileId).toBe(profileB.id)
       expect(state.profileGeneration).toBe(2)
       expect(state.switchingProfileId).toBeNull()

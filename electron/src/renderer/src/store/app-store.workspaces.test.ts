@@ -189,6 +189,29 @@ describe('tabbed chat workspaces', () => {
     api.timeline.unsubscribe.mockClear()
   })
 
+  it.each([false, true])('opens the new pane without reloading unrelated history (hidden workspace: %s)', async hidden => {
+    const created: Session = { id: 'fresh', title: 'New chat', backend: 'codex' }
+    api.sessions.create.mockResolvedValue(created)
+    api.timeline.cached.mockImplementation(async id => id === created.id
+      ? { ...snapshot('a'), session: created, events: [] } : snapshot(id))
+    useAppStore.getState().setChatPaneCount(2)
+    const workspaceId = useAppStore.getState().activeChatWorkspaceId
+    if (hidden) useAppStore.getState().toggleChatWorkspaceBar()
+    else useAppStore.getState().focusChatPane('secondary')
+    api.timeline.open.mockReturnValue(new Promise(() => {}))
+    api.sessions.list.mockClear()
+    api.timeline.cached.mockClear()
+    await useAppStore.getState().requestNewChat({ workspaceId, pane: 'secondary' })
+    expect(useAppStore.getState().selectedSessionId).toBe('fresh')
+    expect(useAppStore.getState().chatPanes[hidden ? 'primary' : 'secondary']).toBe('fresh')
+    expect(useAppStore.getState().creatingChat).toBe(false)
+    expect(api.sessions.list).not.toHaveBeenCalled()
+    expect(api.timeline.open).not.toHaveBeenCalled()
+    expect(api.timeline.cached).toHaveBeenCalledExactlyOnceWith('fresh')
+    if (hidden) expect(useAppStore.getState().chatWorkspaces.find(w => w.id === workspaceId)?.panes.secondary).toBeNull()
+    else expect(useAppStore.getState().chatPanes.primary).toBe('a')
+  })
+
   it('retains empty-pane focus when the session creation event arrives before its response', async () => {
     const created: Session = { id: 'fresh', title: 'New chat', backend: 'codex' }
     let finishCreate!: (session: Session) => void
@@ -623,6 +646,32 @@ describe('tabbed chat workspaces', () => {
     await useAppStore.getState().selectSession('e')
     expect(useAppStore.getState()).toMatchObject({ activeChatWorkspaceId: second, chatPanes: { primary: 'b', secondary: 'e' } })
     expect(useAppStore.getState().chatWorkspaces.find(workspace => workspace.id === first)?.panes.primary).toBe('a')
+  })
+
+  it('moves an open chat to the chosen empty pane without replacing its history or subscription', async () => {
+    await useAppStore.getState().openSessionInSplit('b')
+    useAppStore.getState().setChatPaneCount(4)
+    useAppStore.getState().setDraftForSession('a', 'unfinished A')
+    useAppStore.getState().setDraftForSession('b', 'unfinished B')
+    const before = useAppStore.getState()
+    api.timeline.subscribe.mockClear()
+    api.timeline.unsubscribe.mockClear()
+    api.timeline.open.mockClear()
+    await useAppStore.getState().selectSessionInPane('a', 'quaternary')
+    expect(useAppStore.getState()).toMatchObject({
+      chatPaneCount: 4, focusedChatPane: 'quaternary', selectedSessionId: 'a',
+      chatPanes: { primary: null, secondary: 'b', tertiary: null, quaternary: 'a' },
+      drafts: { a: 'unfinished A', b: 'unfinished B' }
+    })
+    expect(useAppStore.getState().snapshots.a).toBe(before.snapshots.a)
+    expect(useAppStore.getState().snapshots.b).toBe(before.snapshots.b)
+    expect(api.timeline.subscribe).not.toHaveBeenCalled()
+    expect(api.timeline.unsubscribe).not.toHaveBeenCalled()
+    expect(api.timeline.open).not.toHaveBeenCalled()
+    await useAppStore.getState().selectSession('a')
+    expect(useAppStore.getState().focusedChatPane).toBe('quaternary')
+    await initialize()
+    expect(useAppStore.getState().chatPanes).toEqual({ primary: null, secondary: 'b', tertiary: null, quaternary: 'a' })
   })
 
   it('uses the existing workspace when next-chat keyboard navigation selects its chat', async () => {

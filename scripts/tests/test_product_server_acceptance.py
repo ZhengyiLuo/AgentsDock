@@ -95,7 +95,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         self.assertEqual(MOD.NPM_BASELINE_TARGETS, {
             "stable108": ("1.0.9",), "beta1085": ("1.0.9",),
             "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5",),
+            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta1126": ("1.0.12-beta.7", "1.0.12"),
         })
         args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True, candidate_server_linux=False,
                                   baseline_profile="beta1101", baseline_npm_directory=Path("/runner/baseline"),
@@ -121,7 +121,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                                   legacy_root_mode="0755")
         with patch.object(MOD.sys, "platform", "darwin"), patch.dict(os.environ, {"RUNNER_TEMP": "/runner"}):
             MOD.validate_baseline_arguments(args, {"version": "1.0.12-beta.5"})
-            for version in ("1.0.12-beta.3", "1.0.12-beta.4", "1.0.12-beta.6", "1.0.12-beta.5+local", "1.0.12"):
+            for version in ("1.0.12-beta.3", "1.0.12-beta.4", "1.0.12-beta.7", "1.0.12-beta.5+local", "1.0.12"):
                 with self.assertRaises(RuntimeError): MOD.validate_baseline_arguments(args, {"version": version})
             for change in ({"candidate": False}, {"candidate_server_linux": True}, {"staging_failure_fixture": True},
                            {"baseline_profile": "beta1122"}, {"baseline_npm_directory": Path("/outside")},
@@ -130,6 +130,49 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                     MOD.validate_baseline_arguments(argparse.Namespace(**{**vars(args), **change}), {"version": "1.0.12-beta.5"})
             with patch.object(MOD.sys, "platform", "linux"), self.assertRaises(RuntimeError):
                 MOD.validate_baseline_arguments(args, {"version": "1.0.12-beta.5"})
+
+    def test_beta1126_reuses_only_reviewed_mac_baselines_and_root_modes(self):
+        for profile in ("stable111", "beta1124"):
+            for mode in ("0755", "0750"):
+                args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True,
+                                          candidate_server_linux=False, baseline_profile=profile,
+                                          baseline_npm_directory=Path("/runner/baseline"), legacy_root_mode=mode)
+                with patch.object(MOD.sys, "platform", "darwin"), patch.dict(os.environ, {"RUNNER_TEMP": "/runner"}):
+                    MOD.validate_baseline_arguments(args, {"version": "1.0.12-beta.6"})
+                    for version in ("1.0.12-beta.8", "1.0.12-beta.6+local", "1.0.13"):
+                        with self.assertRaises(RuntimeError):
+                            MOD.validate_baseline_arguments(args, {"version": version})
+                    for change in ({"candidate": False}, {"candidate_server_linux": True},
+                                   {"baseline_profile": "beta1125"}, {"staging_failure_fixture": True}):
+                        with self.assertRaises(RuntimeError):
+                            MOD.validate_baseline_arguments(argparse.Namespace(**{**vars(args), **change}), {"version": "1.0.12-beta.6"})
+                    with patch.object(MOD.sys, "platform", "linux"), self.assertRaises(RuntimeError):
+                        MOD.validate_baseline_arguments(args, {"version": "1.0.12-beta.6"})
+
+    def test_beta1127_admits_only_pinned_stable_and_beta6_mac_baselines(self):
+        self.assertEqual(MOD.NPM_BASELINE_VERSIONS["beta1126"], "1.0.12-beta.6")
+        for profile in ("stable111", "beta1126"):
+            for mode in ("0755", "0750"):
+                args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True,
+                                          candidate_server_linux=False, baseline_profile=profile,
+                                          baseline_npm_directory=Path("/runner/baseline"), legacy_root_mode=mode)
+                with patch.object(MOD.sys, "platform", "darwin"), patch.dict(os.environ, {"RUNNER_TEMP": "/runner"}):
+                    MOD.validate_baseline_arguments(args, {"version": "1.0.12-beta.7"})
+                    MOD.validate_baseline_arguments(args, {"version": "1.0.12"})
+                    for version in ("1.0.12-beta.8", "1.0.12-beta.7+local", "1.0.13"):
+                        with self.assertRaises(RuntimeError):
+                            MOD.validate_baseline_arguments(args, {"version": version})
+                    for change in ({"candidate": False}, {"candidate_server_linux": True},
+                                   {"baseline_profile": "beta1124"}, {"staging_failure_fixture": True},
+                                   {"baseline_npm_directory": Path("/outside")}, {"legacy_root_mode": "0777"}):
+                        with self.assertRaises(RuntimeError):
+                            MOD.validate_baseline_arguments(argparse.Namespace(**{**vars(args), **change}), {"version": "1.0.12-beta.7"})
+                    with patch.object(MOD.sys, "platform", "linux"), self.assertRaises(RuntimeError):
+                        MOD.validate_baseline_arguments(args, {"version": "1.0.12-beta.7"})
+        for target in ("1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.8"):
+            with patch.object(MOD, "command") as command, self.assertRaises(RuntimeError):
+                MOD.verify_npm_baseline("beta1126", Path("/baseline"), target)
+            command.assert_not_called()
 
     def test_stable109_baseline_scope_is_exact_mac_stable110_only(self):
         args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True, candidate_server_linux=False,
@@ -1148,7 +1191,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         installed_executables.discard("agentsdock_team_hub")  # directory, not runtime file
         self.assertEqual(installed_executables, package_executables | {"agent_server.py"})
 
-    def staging_case(self, root, version="1.0.12-beta.3"):
+    def staging_case(self, root, version="1.0.12-beta.11"):
         home, work, bundle = root / "account", root / "agentsdock-acceptance-fixture", root / "bundle"
         home.mkdir(mode=0o700)
         work.mkdir(mode=0o700)
@@ -1334,7 +1377,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
 
     def test_root_normalization_contract_binds_both_exact_archives_and_source(self):
         changes = (None, "source", "version", "name", "archive", "hash", "coupled-archive-descriptor", "reviewed-policy", "canonical-source")
-        for version, change in ((version, change) for version in ("1.0.12-beta.3", "1.0.12-beta.5") for change in changes):
+        for version, change in ((version, change) for version in ("1.0.12-beta.11",) for change in changes):
             with self.subTest(version=version, change=change), tempfile.TemporaryDirectory() as temporary:
                 args, fixture, receipt, config, stage, uv, env = self.staging_case(Path(temporary).resolve(), version)
                 manifest = args.bundle / "legacy/agents-server-manifest.json"
@@ -1364,7 +1407,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                     receipt["legacyManifestSha256"] = MOD.sha(manifest.read_bytes())
                 if change == "archive": (args.bundle / "legacy" / descriptor["archive"]["name"]).write_bytes(b"different")
                 if change == "reviewed-policy":
-                    pin_name = "BETA1125_ROOT_NORMALIZING_INSTALLER_SHA256" if version == "1.0.12-beta.5" else "BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256"
+                    pin_name = "BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256"
                     with patch.object(MOD, pin_name, "0" * 64), self.assertRaises(RuntimeError):
                         MOD.root_normalization_contract(args.bundle, receipt)
                 elif change == "canonical-source":
@@ -1373,7 +1416,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                 elif change:
                     with self.assertRaises(RuntimeError): MOD.root_normalization_contract(args.bundle, receipt)
                 else:
-                    self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt), MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
+                    self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt), MOD.BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256)
 
     def test_root_normalization_never_relaxes_mode_inode_owner_or_contract(self):
         before = {"rootMode": 0o755, "rootIdentity": [1, 2, os.getuid()]}
@@ -1404,29 +1447,37 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         self.assertEqual(MOD.BETA11112_ROOT_NORMALIZING_INSTALLER_SHA256, "1438e59d5f92be58520d08459ca33890a2309534ee9a028eca887a9f873d4364")
         self.assertEqual(MOD.BETA1121_ROOT_NORMALIZING_INSTALLER_SHA256, "958d54c6a862a5449f7ee3db13f2fd908324a07abc5fe13ce140c1f34049c91b")
         self.assertEqual(MOD.BETA1122_ROOT_NORMALIZING_INSTALLER_SHA256, "3ad26a902209ffb2bf0916b6127b4d42ee2a23f003e85d1524f2ea64c3e843ef")
-        self.assertEqual(MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.sha((MOD.ROOT / "server/install.sh").read_bytes()))
+        self.assertEqual(MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256,
+                         "5776115d6a61620189128578ca9facf0bbcdd5ebf496c8e1f1f55127dc10d301")
+        self.assertEqual(MOD.BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256,
+                         MOD.sha((MOD.ROOT / "server/install.sh").read_bytes()))
         self.assertEqual(MOD.BETA1125_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
+        self.assertEqual(MOD.BETA1126_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
+        self.assertEqual(MOD.BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
         # Current installer bytes must not be relabelled as an earlier release
         # or an unreviewed future beta. Their frozen branches retain old pins.
-        for version in ("1.0.8-beta.5", "1.0.9", "1.0.9-beta.1", "1.0.12", "1.0.10-beta.7",
+        for version in ("1.0.8-beta.5", "1.0.9", "1.0.9-beta.1", "1.0.13", "1.0.10-beta.7",
                         "1.0.10-beta.1", "1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4",
-                        "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10", "1.0.11-beta.1", "1.0.11-beta.2", "1.0.11-beta.3", "1.0.11-beta.13", "1.0.11-beta.12", "1.0.11", "1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.4"):
+                        "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10", "1.0.11-beta.1", "1.0.11-beta.2", "1.0.11-beta.3", "1.0.11-beta.13", "1.0.11-beta.12", "1.0.11", "1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.4", "1.0.12-beta.8", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
                 args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version)
                 with self.assertRaisesRegex(RuntimeError, "not the reviewed exact implementation"):
                     MOD.root_normalization_contract(args.bundle, receipt)
-        for version in ("1.0.10-beta.5+local", "1.0.10-beta.6+local", "1.0.11-beta.2+local", "1.0.11-beta.12+local"):
+        for version in ("1.0.10-beta.5+local", "1.0.10-beta.6+local", "1.0.11-beta.2+local", "1.0.11-beta.12+local", "1.0.12-beta.7+local", "1.0.12-beta.11+local"):
             with tempfile.TemporaryDirectory() as temporary:
                 args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version)
                 with self.assertRaisesRegex(RuntimeError, "exact accepted source/version"):
                     MOD.root_normalization_contract(args.bundle, receipt)
-        for version in ("1.0.12-beta.3", "1.0.12-beta.5"):
+        for version in ("1.0.12-beta.11",):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
                 args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version)
-                self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt), MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
+                self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt), MOD.BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256)
         before = {"rootMode": 0o750, "rootIdentity": [1, 2, os.getuid()]}
-        self.assertTrue(MOD.verify_root_normalization(before, {**before, "rootMode": 0o700},
-                            MOD.STABLE109_ROOT_NORMALIZING_INSTALLER_SHA256)["signedInstallerRootNormalizationObserved"])
+        for pin in (MOD.STABLE109_ROOT_NORMALIZING_INSTALLER_SHA256,
+                    MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256,
+                    MOD.BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256):
+            self.assertTrue(MOD.verify_root_normalization(before, {**before, "rootMode": 0o700},
+                                pin)["signedInstallerRootNormalizationObserved"])
 
     def test_native_root_observation_refuses_replacement_inode_and_symlink(self):
         with tempfile.TemporaryDirectory() as temporary:

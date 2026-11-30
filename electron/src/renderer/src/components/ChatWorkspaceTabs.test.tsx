@@ -1,16 +1,16 @@
 import type { ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DragEndEvent } from '@dnd-kit/core'
+import type { CollisionDetection, DragEndEvent, Modifier } from '@dnd-kit/core'
 import type { AgentsDockAPI } from '@shared/ipc'
 import { useAppStore } from '../store/app-store'
 import { ChatWorkspaceTabs } from './ChatWorkspaceTabs'
 
-const drag = vi.hoisted(() => ({ start: () => {}, cancel: () => {}, end: (_event: DragEndEvent) => {} }))
+const drag = vi.hoisted(() => ({ modifier: undefined as Modifier | undefined, collision: undefined as CollisionDetection | undefined, canScroll: (_element: Element): boolean => true, start: () => {}, cancel: () => {}, end: (_event: DragEndEvent) => {} }))
 vi.mock('@dnd-kit/core', () => ({
-  DndContext: ({ children, onDragStart, onDragCancel, onDragEnd }: {
-    children: ReactNode; onDragStart: () => void; onDragCancel: () => void; onDragEnd: (event: DragEndEvent) => void
-  }) => { drag.start = onDragStart; drag.cancel = onDragCancel; drag.end = onDragEnd; return children },
+  DndContext: ({ children, onDragStart, onDragCancel, onDragEnd, modifiers, autoScroll, collisionDetection }: {
+    children: ReactNode; collisionDetection: CollisionDetection; modifiers: Modifier[]; autoScroll: { canScroll: (element: Element) => boolean }; onDragStart: () => void; onDragCancel: () => void; onDragEnd: (event: DragEndEvent) => void
+  }) => { drag.collision = collisionDetection; drag.modifier = modifiers[0]; drag.canScroll = autoScroll.canScroll; drag.start = onDragStart; drag.cancel = onDragCancel; drag.end = onDragEnd; return children },
   PointerSensor: class {}, closestCenter: vi.fn(), useSensor: () => ({}), useSensors: () => []
 }))
 vi.mock('@dnd-kit/sortable', () => ({
@@ -43,6 +43,41 @@ describe('workspace tab interactions', () => {
       chatWorkspaces: [{ ...state.chatWorkspaces[0], id, title: undefined }] }))
     render(<ChatWorkspaceTabs />)
     expect(screen.getByRole('tab', { name: 'Default workspace' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps dragged tabs on the horizontal rail and prevents scrolling the conversation', () => {
+    render(<ChatWorkspaceTabs />)
+    const rail = screen.getByRole('tablist')
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 100, right: 600 } as DOMRect)
+    const move = (x: number, y: number) => drag.modifier!({
+      transform: { x, y, scaleX: 1, scaleY: 1 },
+      draggingNodeRect: { left: 200, right: 350 }
+    } as Parameters<Modifier>[0])
+    expect(move(40, 500)).toEqual({ x: 40, y: 0, scaleX: 1, scaleY: 1 })
+    expect(move(-1000, -500).x).toBe(-100)
+    expect(move(1000, 500).x).toBe(250)
+    expect(drag.canScroll(rail)).toBe(true)
+    expect(drag.canScroll(document.body)).toBe(false)
+    expect(drag.canScroll(rail.parentElement!)).toBe(false)
+  })
+
+  it('cancels an outside drop even while retaining a collision target for the drag preview', () => {
+    render(<ChatWorkspaceTabs />)
+    const rail = screen.getByRole('tablist')
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 100, right: 600, top: 0, bottom: 32 } as DOMRect)
+    rail.scrollLeft = 120
+    act(() => drag.start())
+    rail.scrollLeft = 0
+    drag.collision!({ pointerCoordinates: { x: 200, y: 200 } } as Parameters<CollisionDetection>[0])
+    expect(drag.canScroll(rail)).toBe(false)
+    drop('c', 'a')
+    expect(rail.scrollLeft).toBe(120)
+    expect(order()).toEqual(['A', 'B', 'C'])
+    expect(persist).not.toHaveBeenCalled()
+    act(() => drag.start())
+    drag.collision!({ pointerCoordinates: { x: 200, y: 16 } } as Parameters<CollisionDetection>[0])
+    drop('c', 'a')
+    expect(order()).toEqual(['C', 'A', 'B'])
   })
 
   it('reorders inactive and active tabs through drag completion without selecting another workspace', () => {
