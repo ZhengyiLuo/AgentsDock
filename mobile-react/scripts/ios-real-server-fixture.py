@@ -134,6 +134,20 @@ def sandbox_profile(home, private, server, script, runtime, python_base):
     for path in paths:
         kind = "literal" if path == script else "subpath"
         lines.append(f"(allow file-read* ({kind} {json.dumps(str(path))}))")
+    # uv's venv Python may traverse a version alias outside both the venv and
+    # resolved interpreter directory. Permit stat/readlink on those exact path
+    # components. File contents and sibling paths stay under the home deny.
+    python = runtime / "bin/python"
+    traversal = set()
+    targets = [*paths, python]
+    if python.is_symlink():
+        targets.append(python.parent / python.readlink())
+    for path in targets:
+        for component in (path, *path.parents):
+            if component.is_relative_to(home):
+                traversal.add(component)
+    for component in sorted(traversal):
+        lines.append(f"(allow file-read-metadata (literal {json.dumps(str(component))}))")
     lines += ['(deny network-outbound)', '(allow network-outbound (remote ip "localhost:*"))']
     return "\n".join(lines) + "\n"
 
@@ -292,7 +306,12 @@ def start(owned_file, env):
         try:
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
-                require(child.poll() is None, "fixture exited before readiness")
+                if child.poll() is not None:
+                    # Only fixed categories leave the private fixture directory.
+                    # Exit 71 from sandbox-exec is EX_OSERR, including exec denial.
+                    reason = "launcher-exit-71" if child.returncode == 71 else "server-exited"
+                    write_private(private / "startup-status.json", {"reason": reason})
+                    raise RuntimeError("fixture exited before readiness")
                 try:
                     status, health = health_probe(receipt["url"], token, nonce)
                     if status == 200:
@@ -308,6 +327,7 @@ def start(owned_file, env):
                 except OSError:
                     pass
                 time.sleep(0.25)
+            write_private(private / "startup-status.json", {"reason": "health-deadline"})
             raise RuntimeError("fixture readiness deadline exceeded")
         except BaseException:
             stop_process(receipt)

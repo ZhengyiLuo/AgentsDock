@@ -107,6 +107,22 @@ class RealServerFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.sandbox_profile(home, self.root, self.root / "server", SCRIPT, home, self.root / "python")
 
+    def test_uv_version_symlink_allows_only_traversal_of_its_exact_home_components(self):
+        home = self.root / "home"
+        runtime = home / "job" / "venv"
+        (runtime / "bin").mkdir(parents=True)
+        python_base = home / "uv" / "python-3.13.12"
+        (python_base / "bin").mkdir(parents=True)
+        (python_base / "bin/python3").touch()
+        alias = python_base.parent / "python-3.13"
+        alias.symlink_to(python_base, target_is_directory=True)
+        (runtime / "bin/python").symlink_to(alias / "bin/python3")
+        profile = fixture.sandbox_profile(home, self.root / "private", self.root / "server", SCRIPT, runtime, python_base)
+        for component in (home, home / "job", alias, alias / "bin", alias / "bin/python3"):
+            self.assertIn(f"(allow file-read-metadata (literal {json.dumps(str(component))}))", profile)
+            self.assertNotIn(f"(allow file-read* (subpath {json.dumps(str(component))}))", profile)
+        self.assertNotIn(str(home / ".ssh"), profile)
+
     def test_readiness_probe_never_uses_ambient_proxy_for_credential(self):
         from io import BytesIO
         response = BytesIO(b'{"ok": true}')
