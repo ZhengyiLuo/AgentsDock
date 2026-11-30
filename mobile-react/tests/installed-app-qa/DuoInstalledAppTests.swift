@@ -9,6 +9,7 @@ final class DuoInstalledAppTests: XCTestCase {
     private let dummyName = "Duo QA UNSAVED"
     private let dummyURL = "http://127.0.0.1:9"
     private let dummyToken = "DUO-QA-DUMMY-NOT-A-CREDENTIAL"
+    private var unexpectedKeyboardDismissals: [String] = []
     private let offlineCodexID = "duo-offline-codex"
     private let offlineClaudeID = "duo-offline-claude"
     private let offlineCanary = "Synthetic offline layout fixture. Keep the complete final word visible after rotation."
@@ -219,9 +220,7 @@ final class DuoInstalledAppTests: XCTestCase {
             if isDuoTarget || orientation != .portraitUpsideDown || requestAndAxisObserved {
                 try checkRequestedRotation(orientation, actual: actual, axisObserved: requestAndAxisObserved)
             }
-            // No refocus/scroll after rotation: automatic keyboard avoidance
-            // and exact draft retention must work without a recovery tap.
-            try expectComposerClear(stage, draft: draft)
+            try expectComposerClear(stage, draft: draft, afterLayoutChange: true)
             if try exerciseSidebarIfAvailable(stage, draft: draft) { sidebarCycles += 1 }
         }
         observations.append(["stage": "offline-sidebar-coverage", "completedHideShowCycles": sidebarCycles,
@@ -250,6 +249,10 @@ final class DuoInstalledAppTests: XCTestCase {
         try openSyntheticChat(offlineClaudeID, title: "OFFLINE QA — Claude layout")
         try expectDraft(claudeDraft)
         capture("offline-claude-draft-return")
+        observations.append(["stage": "offline-chat-draft-isolation-completed", "bothDraftsRetained": true,
+                             "unexpectedKeyboardDismissals": unexpectedKeyboardDismissals])
+        try require(unexpectedKeyboardDismissals.isEmpty,
+                    "Active composer keyboard was dismissed during: " + unexpectedKeyboardDismissals.joined(separator: ", "))
         stage = "offline-chat-completed"
     }
 
@@ -661,20 +664,33 @@ final class DuoInstalledAppTests: XCTestCase {
             self.item("chat-toggle-sidebar").label == "Show sidebar" &&
                 !self.item("chat-row-" + self.offlineClaudeID).isHittable
         }
-        try expectComposerClear(label + "-sidebar-hidden", draft: draft)
+        try expectComposerClear(label + "-sidebar-hidden", draft: draft, afterLayoutChange: true)
         try tap(item("chat-toggle-sidebar"))
         try wait("Sidebar did not reopen") {
             self.item("chat-toggle-sidebar").label == "Hide sidebar" &&
                 self.item("chat-row-" + self.offlineClaudeID).isHittable
         }
-        try expectComposerClear(label + "-sidebar-shown", draft: draft)
+        try expectComposerClear(label + "-sidebar-shown", draft: draft, afterLayoutChange: true)
         return true
     }
 
-    private func expectComposerClear(_ label: String, draft: String) throws {
+    private func expectComposerClear(_ label: String, draft: String, afterLayoutChange: Bool = false) throws {
         try expectDraft(draft)
-        try wait("Chat needs a full software keyboard, not only an accessory bar") {
-            self.visibleAlphabeticKey() != nil
+        do {
+            try wait("Chat needs a full software keyboard, not only an accessory bar") {
+                self.visibleAlphabeticKey() != nil
+            }
+        } catch {
+            guard afterLayoutChange else { throw error }
+            // Keep the regression as a test failure even if tapping restores the
+            // keyboard. Continue to measure navigation and per-chat draft ownership.
+            unexpectedKeyboardDismissals.append(label)
+            observations.append(["stage": label, "keyboardDismissedWithoutUserAction": true,
+                                 "manualRefocusAttempted": true])
+            let input = item("chat-composer-input")
+            try tap(input)
+            try waitForTypingReadiness(input)
+            try expectDraft(draft)
         }
         try waitForStableFrame(item("chat-composer-input"))
         try waitForStableFrame(item("chat-composer-toolbar"))
