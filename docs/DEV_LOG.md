@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-11-30 — External mailbox release integration
+
+- Integrate scoped external mailbox support with current maintained server
+  source, preserving newer provider, history, queue and native update behavior.
+- Fix fixture imports under the CI package runner. Pin the exact new beta.11
+  installer bytes while preserving every historical and stable installer pin;
+  reject relabelling the new installer as an older or unreviewed release.
+- Verification: 277 focused server tests passed in CI package-import mode,
+  including real disposable loopback HTTP and SDK/helper/scheduled admission;
+  all 200 release-tooling tests passed. Independent authentication, provenance,
+  revocation and compatibility review found no blockers. Model/runtime ownership
+  uses isolated fixtures; this is not live external-provider acceptance.
+- Availability: source only at this step; no desktop/mobile change, public
+  artifact replacement or production activation is recorded here.
+
 ## Unreleased — Scoped external mailbox peers
 
 - Include the optional external mailbox contract in maintained server source and
