@@ -34,8 +34,8 @@ test('send admission validates exact authority and restores only inside its capt
   assert.match(send, /localChatReferenceContractSupported\(state\.health, reference\)/)
   assert.match(send, /supportedCrossChatTargetBackends\(state\.health\)/)
   assert.match(send, /chatReferencesEqual\(state\.chatReferencesBySession\[sessionId\] \?\? \[\], rawReferences\)/)
-  assert.match(send, /scope\.client\.sendTurn\([\s\S]*?clientCapabilities,[\s\S]*?chatReferences/)
-  assert.match(send, /if \(consumeComposer && consumedDraft && connectionIsCurrent\(scope\)\)/)
+  assert.match(send, /delivery\.sendTurn\([\s\S]*?clientCapabilities,[\s\S]*?chatReferences/)
+  assert.match(send, /if \(consumeComposer && consumedDraft && \(connectionIsCurrent\(scope\) \|\| scope\.retiredForNavigation\)\)/)
   assert.match(send, /restoreFailedChatComposer\(/)
 })
 

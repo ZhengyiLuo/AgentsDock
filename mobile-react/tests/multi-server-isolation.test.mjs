@@ -95,7 +95,8 @@ test('profile activation serializes durable preparation and releases cached stat
   const activate = section(store, 'async function activateServerProfile(', '\nasync function completeServerProfileActivation(')
   assert.match(activate, /const selection = \+\+requestedProfileSelection/)
   const locked = section(activate, 'activation = await withProfileMutation(async () => {', '\n    })')
-  assert.match(locked, /while \(selection === requestedProfileSelection && hasPendingSend\(get\(\)\)\) await nextSendSettlement\(\)\s+if \(selection !== requestedProfileSelection\) return null\s+return withActiveConnectionMutation\(set, get, \(\) => prepareServerProfileActivation\(profileId, force, set, get\)\)/)
+  assert.doesNotMatch(locked, /nextSendSettlement|hasPendingSend/)
+  assert.match(locked, /if \(selection !== requestedProfileSelection\) return null\s+return prepareServerProfileActivation\(profileId, force, set, get\)/)
   assert.match(activate, /if \(!activation\) return selection === requestedProfileSelection/)
   assert.match(activate, /return completeServerProfileActivation\(activation, set, get\)/)
 
@@ -115,7 +116,7 @@ test('profile activation serializes durable preparation and releases cached stat
   assert.match(prepare, /syncInFlight = null/)
   assert.match(prepare, /foregroundRepairInFlight = null/)
   assert.match(prepare, /if \(readReceiptTimer\) clearTimeout\(readReceiptTimer\)/)
-  assert.match(prepare, /const scope = installConnection\(profileId \?\? 'unconfigured', profile\?\.serverURL \?\? DEFAULT_SERVER_URL, token, namespace, set\)/)
+  assert.match(prepare, /const scope = installConnection\(profileId \?\? 'unconfigured', profile\?\.serverURL \?\? DEFAULT_SERVER_URL, token, namespace, set, !force\)/)
   assert.match(prepare, /profile \? await Promise\.all\([\s\S]*?\) : \['', \[\], \[\], normalizeWorkspacePreferences\(\{\}\)\]/)
   assert.match(prepare, /catch \(error\) \{[\s\S]*?intent === profileSwitchIntent[\s\S]*?switchingProfileId: null/)
   assert.match(prepare, /scope\.client\.revokeValidation\(\)/)
@@ -136,7 +137,7 @@ test('profile activation serializes durable preparation and releases cached stat
     /loadingOlder: \{\}/,
     /activeSessionIds: new Set\(\)/,
     /jobs: \[\]/,
-    /drafts: workspace\.drafts/,
+    /drafts: composer\?\.workspace\.drafts \?\? workspace\.drafts/,
     /uploads: composer\?\.uploads \?\? \{\}/,
     /sendErrorsBySession: composer\?\.sendErrorsBySession \?\? \{\}/,
     /uploadPending: \{\}/,

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { normalizeConnectionURLs } from '../lib/server-connection-link'
 import { AppState as NativeAppState } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import type {
@@ -47,7 +48,7 @@ import { chooseNewChatBackend, newChatRecoveryInput } from '../lib/new-chat-reco
 import { reconcileHealthActiveSessions } from '../lib/active-sessions'
 import { shouldAutoConnectServer } from '../lib/first-launch'
 import { SNAPSHOT_CACHE_VERSION, shouldReplaceCachedTimeline, snapshotLatestSeq } from '../lib/history'
-import { crossChatQueueRefreshSessionId, isNativeGoalSteerEvent, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, resolveNewQueuedTurn, updateQueuedTurns } from '../lib/queue'
+import { crossChatQueueRefreshSessionId, isNativeGoalSteerEvent, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, updateQueuedTurns } from '../lib/queue'
 import { QueueReconciliationState } from '../lib/queue-reconciliation'
 import { isAgentActivityEvent } from '../lib/codex-controls'
 import { notificationForEvent, notificationForSessionUpdate, notificationLevelRank, type AgentNotification } from '../lib/notification-levels'
@@ -174,9 +175,9 @@ let notificationPermissionRequested = false
 let lastBadgeCount: number | null = null
 let pendingWorkspaceSave: { scope: ConnectionScope; value: WorkspacePreferences; timer: ReturnType<typeof setTimeout> } | null = null
 let pendingLiveSnapshotSave: { scope: ConnectionScope; snapshot: Snapshot; timer: ReturnType<typeof setTimeout> } | null = null
-const sendPromptInFlight = new Set<string>()
+const sendPromptInFlight = new Map<string, TurnOrigin>()
 let turnAdmissionCounter = 0
-const queuedRunInFlight = new Map<string, { queuedId: string; promise: Promise<boolean> }>()
+const queuedRunInFlight = new Map<string, { origin: TurnOrigin; queuedId: string; promise: Promise<boolean> }>()
 const scheduledJobRunInFlight = new Map<string, { scope: ConnectionScope; promise: Promise<JobRunResponse | null> }>()
 const stopTurnInFlight = new Set<string>()
 const providerReloadInFlight = new Set<string>()
@@ -190,6 +191,8 @@ const sessionMutations = new SessionMutationReconciler()
 // Uploaded draft files and send errors belong to the originating server, even
 // when a user leaves while its turn request is being acknowledged.
 const inactiveComposers = new Map<string, {
+  workspace: WorkspacePreferences
+  queuedRunStatus: AppState['queuedRunStatus']
   namespace: string
   credentialVersion: number
   uploads: AppState['uploads']
@@ -236,6 +239,8 @@ class StaleActionScopeError extends Error {
 }
 
 interface ConnectionScope {
+  switchingAway?: boolean
+  retiredForNavigation?: boolean
   readonly profileId: string
   readonly generation: number
   namespace: string
@@ -308,6 +313,94 @@ function queueReconciliationState(scope: ConnectionScope, sessionId: string, get
 
 function captureConnection(): ConnectionScope { return activeConnection }
 function connectionIsCurrent(scope: ConnectionScope): boolean { return activeConnection === scope }
+interface TurnOrigin {
+  cancelled?: boolean
+  scope: ConnectionScope
+  sessionId: string
+  credentialVersion: number | undefined
+  key: string
+}
+
+function turnOrigin(scope: ConnectionScope, sessionId: string, state: AppState): TurnOrigin {
+  const credentialVersion = state.profiles.find(profile => profile.id === scope.profileId)?.credentialVersion
+  return { scope, sessionId, credentialVersion, key: JSON.stringify([scope.profileId, scope.namespace, credentialVersion, sessionId]) }
+}
+
+function originProfileMatches(origin: TurnOrigin, profile: PublicServerProfile | undefined, namespace: string): boolean {
+  return !origin.cancelled && profile !== undefined && origin.scope.profileId === profile.id && origin.scope.namespace === namespace && origin.credentialVersion === profile.credentialVersion
+}
+
+function originIsVisible(origin: TurnOrigin, state: AppState): boolean {
+  if (origin.cancelled) return false
+  if (connectionIsCurrent(origin.scope)) return true
+  return !!origin.scope.retiredForNavigation && originProfileMatches(origin,
+    state.profiles.find(profile => profile.id === state.activeProfileId), captureConnection().namespace)
+}
+
+type ComposerValues = Pick<AppState, 'uploads' | 'drafts' | 'chatReferencesBySession' | 'teamReferencesBySession' | 'sendErrorsBySession' | 'queuedRunStatus'>
+
+// The result of an admitted request belongs to its original workspace, including
+// when that workspace has been reopened under a different connection generation.
+function updateOriginComposer(origin: TurnOrigin, update: (values: ComposerValues) => Partial<ComposerValues>,
+  set: (value: Partial<AppState>) => void, get: () => AppState) {
+  if (origin.cancelled) return
+  const state = get()
+  if (originIsVisible(origin, state)) {
+    const patch = update(state)
+    set(patch)
+    if (patch.drafts) void saveCurrentWorkspace(get).catch(() => undefined)
+    return
+  }
+  const saved = inactiveComposers.get(origin.scope.profileId)
+  if (!origin.scope.retiredForNavigation || !saved || saved.namespace !== origin.scope.namespace || saved.credentialVersion !== origin.credentialVersion) return
+  const patch = update({ ...saved.workspace, chatReferencesBySession: saved.workspace.chatReferencesBySession ?? {},
+    teamReferencesBySession: saved.workspace.teamReferencesBySession ?? {}, uploads: saved.uploads,
+    sendErrorsBySession: saved.sendErrorsBySession, queuedRunStatus: saved.queuedRunStatus })
+  if (patch.uploads) saved.uploads = patch.uploads
+  if (patch.sendErrorsBySession) saved.sendErrorsBySession = patch.sendErrorsBySession
+  if (patch.queuedRunStatus) saved.queuedRunStatus = patch.queuedRunStatus
+  if (patch.drafts) {
+    saved.workspace = { ...saved.workspace, drafts: patch.drafts, chatReferencesBySession: patch.chatReferencesBySession ?? saved.workspace.chatReferencesBySession,
+      teamReferencesBySession: patch.teamReferencesBySession ?? saved.workspace.teamReferencesBySession }
+    void saveWorkspacePreferences(saved.namespace, saved.workspace).catch(() => undefined)
+  }
+}
+
+function navigatingFrom(scope: ConnectionScope): boolean {
+  return scope.retiredForNavigation === true || scope.switchingAway === true
+}
+
+function refreshReturnedOrigin(origin: TurnOrigin, get: () => AppState): void {
+  const state = get()
+  if (origin.scope.retiredForNavigation && originIsVisible(origin, state) && state.selectedSessionId === origin.sessionId
+    && state.connected && !state.connecting && !state.switchingProfileId) void state.syncSelectedSession('recovery')
+}
+
+function settleOriginQueuedRun(origin: TurnOrigin, id: string, response: QueuedRunNowResponse | undefined, error: unknown,
+  set: (value: Partial<AppState>) => void, get: () => AppState): boolean {
+  let status: QueuedRunStatus | undefined
+  if (!response) status = queuedRunDeliveryUncertain(error) ? queuedRunUncertainStatus(id, error) : queuedRunFailureStatus(id, error, false)
+  else if (response.deferred || response.ok === false) status = {
+    queued_id: id, tone: response.deferred ? 'info' : 'error',
+    message: response.message?.trim() || 'The message is still queued.',
+  }
+  updateOriginComposer(origin, state => ({ queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, origin.sessionId, status) }), set, get)
+  return !status
+}
+
+function discardDepartedProfile(profileId: string) {
+  // Editing or removing a saved connection revokes outstanding continuations
+  // on its previous credentials. An ordinary sidebar switch does not.
+  const departed = [...sendPromptInFlight.values(), ...[...queuedRunInFlight.values()].map(run => run.origin)]
+  for (const origin of departed) {
+    if (origin.scope.profileId === profileId && origin.scope.retiredForNavigation) {
+      origin.cancelled = true
+      origin.scope.client.dispose()
+    }
+  }
+  inactiveComposers.delete(profileId)
+}
+
 function markJobsMutated(scope: ConnectionScope): void {
   scope.jobsMutationRevision += 1
   if (refreshJobsInFlight?.scope === scope) refreshJobsInFlight.dirty = true
@@ -342,7 +435,7 @@ function validatedConnectionOrReport(
   try {
     return captureValidatedConnection(get, expectedGeneration)
   } catch (error) {
-    set({ error: errorMessage(error) })
+    if (!(error instanceof StaleActionScopeError) && !get().switchingProfileId) set({ error: errorMessage(error) })
     return null
   }
 }
@@ -353,6 +446,7 @@ function installConnection(
   token: string,
   namespace: string,
   set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
+  navigation = false,
 ): ConnectionScope {
   const previous = activeConnection
   filePageInFlight.clear()
@@ -377,7 +471,9 @@ function installConnection(
   }
   activeConnection = next
   client = next.client
-  previous.client.dispose()
+  previous.retiredForNavigation = navigation
+  if (navigation) previous.client.disposeForNavigation()
+  else previous.client.dispose()
   set(emptyAgentRouteState())
   return next
 }
@@ -746,6 +842,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const createProfile = async () => {
       const stored = storedProfiles(get().profiles)
       const normalizedURL = normalizeServerURL(input.serverURL)
+      // A manually entered endpoint can be saved offline. It becomes usable only
+      // after reconnect validates its API contract and unique server identity.
+      const saveUntestedAddress = input.serverIdentity === null
+      if (saveUntestedAddress) normalizeConnectionURLs([normalizedURL])
       const duplicateURL = findDuplicateProfileByURL(stored, normalizedURL)
       if (duplicateURL) {
         const placeholder = stored.length === 1 && duplicateURL.id === stored[0].id && !stored[0].serverConfigured && !stored[0].serverIdentity
@@ -759,7 +859,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           serverConfigured: true,
         }
         const updateDuplicate = async () => {
-          const changed = await updateServerProfileLocked(duplicateURL.id, patch, set, get)
+          const changed = await updateServerProfileLocked(duplicateURL.id, patch, set, get, saveUntestedAddress && placeholder)
           if (changed && duplicateURL.id === get().activeProfileId) {
             activation = await prepareServerProfileActivation(duplicateURL.id, true, set, get)
           }
@@ -771,8 +871,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       assertUniqueServerProfile(stored, { serverURL: normalizedURL, serverIdentity: null })
       const token = input.accessToken ?? ''
-      const health = await probeServerHealth(normalizedURL, token)
-      const identity = requiredServerIdentity(health)
+      const health = saveUntestedAddress ? null : await probeServerHealth(normalizedURL, token)
+      const identity = health ? requiredServerIdentity(health) : null
       const testedIdentity = input.serverIdentity?.trim()
       if (testedIdentity && testedIdentity !== identity) {
         throw new Error(`The server identity changed after the connection test (expected ${testedIdentity}, received ${identity}). Test the connection again.`)
@@ -797,18 +897,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         throw error
       }
       set(state => ({
-        profiles: [...state.profiles, publicProfile(profile, Boolean(token), {
+        profiles: [...state.profiles, publicProfile(profile, Boolean(token), health ? {
           connectionState: 'online',
           serverVersion: healthVersion(health),
           lastConnectionCheckedAt: Date.now(),
-        })],
+        } : {})],
       }))
-      if (input.setActive !== false) activation = await prepareServerProfileActivation(profile.id, true, set, get)
+      if (input.setActive !== false) activation = await prepareServerProfileActivation(profile.id, false, set, get)
       return profile.id
     }
-    const profileId = await withProfileMutation(() => input.setActive !== false
-      ? withActiveConnectionMutation(set, get, createProfile)
-      : createProfile())
+    const profileId = await withProfileMutation(createProfile)
     if (activation) await completeServerProfileActivation(activation, set, get)
     return profileId
   },
@@ -854,7 +952,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ profiles })
         void updateBadge(get())
       }
-      inactiveComposers.delete(profileId)
+      discardDepartedProfile(profileId)
       await deleteProfileToken(profileId, removed.credentialVersion).catch(() => undefined)
     })
     if (activation && get().activeProfileId) await completeServerProfileActivation(activation, set, get)
@@ -883,7 +981,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (reconnectInFlight?.scope === requestedScope) return reconnectInFlight.promise
     const operation = (async () => {
       if (NativeAppState.currentState !== 'active' || get().connecting) return
-      while (connectionIsCurrent(requestedScope) && hasPendingSend(get())) await nextSendSettlement()
+      while (connectionIsCurrent(requestedScope) && requestedScope.client.isValidated && hasPendingSend(get())) await nextSendSettlement()
       if (!connectionIsCurrent(requestedScope) || NativeAppState.currentState !== 'active') return
       let scope = requestedScope
       scope.client.revokeValidation()
@@ -1429,7 +1527,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         set(state => ({
           snapshots: snapshotMapWith(state.snapshots, sessionId, next),
-          queuedRunStatus: reconcileQueuedRunStatus(state.queuedRunStatus, sessionId, queuedTurns),
+          queuedRunStatus: reconcileQueuedRunStatus(state.queuedRunStatus, sessionId, queuedTurns, next.events),
           sessions: state.sessions.map(value => value.id === sessionId ? reconciledSession : value),
           loadingSessionId: null,
           syncSessionId: sessionId,
@@ -2274,11 +2372,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     if ([...get().revokingAgentRouteIds].some(key => key.startsWith(`${sessionId}:`))) return false
-    const inFlightKey = `${scope.generation}:${sessionId}`
+    const origin = turnOrigin(scope, sessionId, get())
+    const inFlightKey = origin.key
     if (sendPromptInFlight.has(inFlightKey)) return false
     const admissionToken = options?.admissionToken ?? get().beginTurnAdmission(sessionId)
     if (!admissionToken || get().turnAdmissionTokens[sessionId] !== admissionToken) return false
-    sendPromptInFlight.add(inFlightKey)
+    const queuedBeforeSend = new Set((get().snapshots[sessionId]?.queuedTurns ?? []).map(turn => turn.queued_id))
+    const delivery = scope.client.retainTurnDelivery(sessionId, { previousQueuedIds: queuedBeforeSend })
+    sendPromptInFlight.set(inFlightKey, origin)
     // Sending returns the selected chat to its live edge. Invalidate even a
     // first older-page request that has not published a history window yet.
     if (get().selectedSessionId === sessionId) historyPagingEpoch += 1
@@ -2310,14 +2411,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     })
     if (consumedDraft) void saveCurrentWorkspace(get)
-    const queuedBeforeSend = new Set((get().snapshots[sessionId]?.queuedTurns ?? []).map(turn => turn.queued_id))
     const sessionRead = sessionMutations.captureRead()
     const admittedServerIdentity = get().health?.server_identity
     const sendScopeCurrent = captureAgentRouteGuard(scope, get)
+    const steerAcceptedTurn = async (acknowledgedId: string | null | undefined) => {
+      let id = acknowledgedId
+      try {
+        if (!id) {
+          const matches = await delivery.queue()
+          if (matches.length !== 1) throw new Error('The message was queued, but its queue ID could not be resolved for steering.')
+          id = matches[0].queued_id
+        }
+        if (navigatingFrom(scope)) {
+          const result = await delivery.runQueuedNow(id)
+          settleOriginQueuedRun(origin, id, result, undefined, set, get)
+        } else if (sendScopeCurrent()) {
+          await get().runQueuedNow(sessionId, id, scope.generation)
+        }
+      } catch (error) {
+        if (origin.cancelled || (!navigatingFrom(scope) && !sendScopeCurrent())) return
+        if (!navigatingFrom(scope)) set(state => sendErrorPatch(state, sessionId, errorMessage(error)))
+        else if (id) settleOriginQueuedRun(origin, id, undefined, error, set, get)
+        else updateOriginComposer(origin, state => ({ sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: errorMessage(error) } }), set, get)
+      }
+    }
     let turnAccepted = false
     try {
-      const response = await scope.client.sendTurn(
-        sessionId,
+      const response = await delivery.sendTurn(
         prompt,
         files.map(file => file.id),
         session?.model,
@@ -2327,6 +2447,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         teamReferences,
       )
       turnAccepted = true
+      const needsSteer = steer && (response.queued || response.queued_id || response.event?.type === 'turn_queued')
+      if (navigatingFrom(scope)) {
+        if (consumeComposer) updateOriginComposer(origin, state => ({
+          uploads: { ...state.uploads, [sessionId]: (state.uploads[sessionId] ?? []).filter(file => !files.includes(file)) },
+        }), set, get)
+        if (needsSteer) await steerAcceptedTurn(response.queued_id || response.event?.queued_id)
+        return true
+      }
       if (!sendScopeCurrent()) throw new AgentServerTurnAcceptedError(new Error('The connection changed'))
       const stateAfterSend = get()
       if (chatReferences.some(reference => reference.action === 'route' && reference.grant_intent === true)) {
@@ -2358,27 +2486,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
       if (consumeComposer) void saveCurrentWorkspace(get)
       if (response.event && response.event.seq > locallyObservedSeq) applyLiveEvent(scope, response.event, set, get)
-      const responseQueued = Boolean(response.queued || response.queued_id || response.event?.type === 'turn_queued')
-      if (steer && responseQueued) {
-        try {
-          let queuedId = response.queued_id || response.event?.queued_id || null
-          if (!queuedId) {
-            const turns = await refreshSnapshotQueue(scope, sessionId, set, get, sendScopeCurrent)
-            if (!turns) return false
-            queuedId = resolveNewQueuedTurn(prompt, queuedBeforeSend, turns)
-          }
-          if (!queuedId) throw new Error('The message was queued, but its queue ID could not be resolved for steering.')
-          const ran = await get().runQueuedNow(sessionId, queuedId, scope.generation)
-          if (!ran && connectionIsCurrent(scope) && get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
-        } catch (error) {
-          if (!connectionIsCurrent(scope)) return false
-          set(state => sendErrorPatch(state, sessionId, errorMessage(error)))
-        }
-      }
-      if (get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
+      if (needsSteer) await steerAcceptedTurn(response.queued_id || response.event?.queued_id)
+      if (connectionIsCurrent(scope) && get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
       return true
     } catch (error) {
       if (turnAccepted || error instanceof AgentServerTurnAcceptedError) {
+        if (navigatingFrom(scope)) {
+          updateOriginComposer(origin, state => ({
+            ...(consumeComposer ? { uploads: { ...state.uploads, [sessionId]: (state.uploads[sessionId] ?? []).filter(file => !files.includes(file)) } } : {}),
+            sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: new AgentServerTurnAcceptedError(error).message },
+          }), set, get)
+          return false
+        }
         const current = get()
         if (connectionIsCurrent(scope) && current.activeProfileId === scope.profileId
           && current.profileGeneration === scope.generation && !current.workspaceAdopting
@@ -2398,8 +2517,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         return false
       }
-      if (consumeComposer && consumedDraft && connectionIsCurrent(scope)) {
-        set(state => {
+      if (consumeComposer && consumedDraft && (connectionIsCurrent(scope) || scope.retiredForNavigation)) {
+        updateOriginComposer(origin, state => {
           const currentDraft = state.drafts[sessionId] ?? ''
           const currentReferences = state.chatReferencesBySession[sessionId] ?? []
           const restored = restoreFailedChatComposer(
@@ -2410,6 +2529,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             sessionId,
           )
           return {
+            sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: errorMessage(error) },
             drafts: { ...state.drafts, [sessionId]: restored.text },
             chatReferencesBySession: {
               ...state.chatReferencesBySession,
@@ -2420,8 +2540,9 @@ export const useAppStore = create<AppState>((set, get) => ({
               [sessionId]: restoreFailedTeamReferences(originalDraft, rawTeamReferences, currentDraft, state.teamReferencesBySession[sessionId] ?? [], restored.text),
             },
           }
-        })
-        void saveCurrentWorkspace(get)
+        }, set, get)
+      } else if (navigatingFrom(scope)) {
+        updateOriginComposer(origin, state => ({ sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: errorMessage(error) } }), set, get)
       }
       if (isStaleConnectionError(error, scope)) return false
       const updatePending = serverUpdatePendingError(error)
@@ -2435,14 +2556,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       }))
       return false
     } finally {
+      delivery.release()
       sendPromptInFlight.delete(inFlightKey)
       get().endTurnAdmission(sessionId, admissionToken)
-      if (connectionIsCurrent(scope)) {
+      if (originIsVisible(origin, get())) {
         set(state => {
           const sendingSessionIds = new Set(state.sendingSessionIds)
           sendingSessionIds.delete(sessionId)
           return { sendingSessionIds }
         })
+        refreshReturnedOrigin(origin, get)
       }
     }
   },
@@ -2808,7 +2931,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ error: 'Wait for the active turn to finish before forking this chat.' })
       return
     }
-    if (state.turnAdmissionTokens[sessionId] || state.sendingSessionIds.has(sessionId) || queuedRunInFlight.has(inFlightKey)) {
+    if (state.turnAdmissionTokens[sessionId] || state.sendingSessionIds.has(sessionId) || queuedRunInFlight.has(turnOrigin(scope, sessionId, state).key)) {
       set({ error: 'Wait for the message to be accepted before forking this chat.' })
       return
     }
@@ -3174,9 +3297,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       return false
     }
     const current = captureAgentRouteGuard(scope, get)
-    const inFlightKey = `${scope.generation}:${sessionId}`
+    const origin = turnOrigin(scope, sessionId, get())
+    const inFlightKey = origin.key
     const pending = queuedRunInFlight.get(inFlightKey)
     if (pending) return pending.queuedId === queuedId ? pending.promise : false
+    const delivery = scope.client.retainTurnDelivery(sessionId, { queuedId })
     set(state => {
       const pendingQueuedRunIds = new Set(state.pendingQueuedRunIds)
       pendingQueuedRunIds.add(queuedId)
@@ -3204,7 +3329,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }))
           return false
         }
-        if (!connectionIsCurrent(scope)) return false
+        if (!connectionIsCurrent(scope) && !scope.retiredForNavigation) return false
       }
       if (session?.backend === 'claude') {
         try {
@@ -3223,14 +3348,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           }))
           return false
         }
-        if (!connectionIsCurrent(scope)) return false
+        if (!connectionIsCurrent(scope) && !scope.retiredForNavigation) return false
       }
 
-      if (!current()) return false
+      if (!current() && !navigatingFrom(scope)) return false
       let response: QueuedRunNowResponse
       try {
-        response = await scope.client.runQueuedNow(sessionId, queuedId)
+        response = await delivery.runQueuedNow(queuedId)
       } catch (error) {
+        if (navigatingFrom(scope)) {
+          settleOriginQueuedRun(origin, queuedId, undefined, error, set, get)
+          return false
+        }
         if (isStaleConnectionError(error, scope)) return false
         const deliveryUncertain = queuedRunDeliveryUncertain(error)
         const reconciledTurns = await refreshSnapshotQueue(scope, sessionId, set, get, current).catch(() => null)
@@ -3272,6 +3401,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }))
         return false
       }
+      if (navigatingFrom(scope)) return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
       if (!current()) return false
 
       let reconciledTurns: QueuedTurn[] | null
@@ -3329,17 +3459,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       markQueuedRunAccepted(scope, sessionId, set, get)
       return true
     })()
-    queuedRunInFlight.set(inFlightKey, { queuedId, promise: operation })
+    queuedRunInFlight.set(inFlightKey, { origin, queuedId, promise: operation })
     try {
       return await operation
     } finally {
+      delivery.release()
       if (queuedRunInFlight.get(inFlightKey)?.promise === operation) queuedRunInFlight.delete(inFlightKey)
-      if (connectionIsCurrent(scope)) {
+      if (originIsVisible(origin, get())) {
         set(state => {
           const pendingQueuedRunIds = new Set(state.pendingQueuedRunIds)
           pendingQueuedRunIds.delete(queuedId)
           return { pendingQueuedRunIds }
         })
+        refreshReturnedOrigin(origin, get)
       }
     }
   },
@@ -3565,6 +3697,7 @@ async function updateServerProfileLocked(
   patch: UpdateServerProfileInput,
   set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
   get: () => AppState,
+  savingUntestedPlaceholder = false,
 ): Promise<boolean> {
   const currentPublic = get().profiles.find(profile => profile.id === profileId)
   if (!currentPublic) throw new Error('Server profile not found.')
@@ -3584,7 +3717,7 @@ async function updateServerProfileLocked(
     && normalizeServerURL(updated.serverURL) === normalizeServerURL(currentPublic.serverURL)
     && patch.serverIdentity === undefined
     && !patch.resetServerIdentity
-  if (connectionChanged && !tokenRemovalOnly) {
+  if (connectionChanged && !tokenRemovalOnly && !savingUntestedPlaceholder) {
     health = await probeServerHealth(updated.serverURL, nextToken)
     const identity = requiredServerIdentity(health)
     const testedIdentity = patch.serverIdentity?.trim()
@@ -3624,10 +3757,11 @@ async function updateServerProfileLocked(
         : profile.connectionState,
       cachedUnreadCount: profile.cachedUnreadCount,
       lastConnectionError: connectionChanged ? null : profile.lastConnectionError,
-      lastConnectionCheckedAt: connectionChanged ? Date.now() : profile.lastConnectionCheckedAt,
+      lastConnectionCheckedAt: savingUntestedPlaceholder ? null : connectionChanged ? Date.now() : profile.lastConnectionCheckedAt,
       serverVersion: health ? healthVersion(health) : profile.serverVersion,
     }) : profile),
   }))
+  if (connectionChanged) discardDepartedProfile(profileId)
   if (stagedCredentialVersion !== null) {
     await deleteProfileToken(profileId, currentPublic.credentialVersion).catch(() => undefined)
   }
@@ -3645,9 +3779,8 @@ async function activateServerProfile(
   let activation: { intent: number; scope: ConnectionScope } | null = null
   try {
     activation = await withProfileMutation(async () => {
-      while (selection === requestedProfileSelection && hasPendingSend(get())) await nextSendSettlement()
       if (selection !== requestedProfileSelection) return null
-      return withActiveConnectionMutation(set, get, () => prepareServerProfileActivation(profileId, force, set, get))
+      return prepareServerProfileActivation(profileId, force, set, get)
     })
     if (!activation) return selection === requestedProfileSelection
     return completeServerProfileActivation(activation, set, get)
@@ -3699,17 +3832,19 @@ async function prepareServerProfileActivation(
 ): Promise<{ intent: number; scope: ConnectionScope } | null> {
   if (!force && profileId === get().activeProfileId && !get().switchingProfileId) return null
   if (!remainingProfiles) {
-    assertNoSendInFlightForServerMutation(set, get)
+    if (force) assertNoSendInFlightForServerMutation(set, get)
     await Promise.all([
       awaitAllCodexPermissionUpdates(),
       awaitAllClaudePermissionUpdates(),
       awaitAllCursorPermissionUpdates(),
     ])
-    assertNoSendInFlightForServerMutation(set, get)
+    if (force) assertNoSendInFlightForServerMutation(set, get)
   }
   const profile = (remainingProfiles ?? get().profiles).find(value => value.id === profileId)
   if (profileId && !profile) throw new Error('Server profile not found.')
   const intent = ++profileSwitchIntent
+  const previousScope = captureConnection()
+  previousScope.switchingAway = !force
   cancelSyncRecovery(set)
   set(state => ({
     switchingProfileId: profileId,
@@ -3720,7 +3855,6 @@ async function prepareServerProfileActivation(
     profiles: profileId ? updateProfileRuntime(state.profiles, profileId, { connectionState: 'connecting', lastConnectionError: null }) : state.profiles,
   }))
   try {
-    const previousScope = captureConnection()
     if (get().initialized && get().activeProfileId === previousScope.profileId) await saveCurrentWorkspace(get)
     const namespace = profile ? profileNamespace(profile) : 'profile:unconfigured'
     const [token, sessions, pins, workspace]: [string, Session[], PinnedItem[], WorkspacePreferences] = profile ? await Promise.all([
@@ -3753,14 +3887,16 @@ async function prepareServerProfileActivation(
     activeSessionRevision += 1
     const previous = get()
     const previousProfile = previous.profiles.find(item => item.id === previousScope.profileId)
-    if (previousProfile && !force && (Object.values(previous.uploads).some(files => files.length) || Object.keys(previous.sendErrorsBySession).length)) {
+    if (previousProfile && !force && (hasPendingSend(previous) || previous.pendingQueuedRunIds.size || Object.keys(previous.queuedRunStatus).length
+      || Object.values(previous.uploads).some(files => files.length) || Object.keys(previous.sendErrorsBySession).length)) {
       inactiveComposers.set(previousScope.profileId, { namespace: previousScope.namespace,
-        credentialVersion: previousProfile.credentialVersion, uploads: previous.uploads, sendErrorsBySession: previous.sendErrorsBySession })
+        credentialVersion: previousProfile.credentialVersion, uploads: previous.uploads, sendErrorsBySession: previous.sendErrorsBySession,
+        queuedRunStatus: previous.queuedRunStatus, workspace: currentWorkspacePreferences(previous) })
     }
     const saved = profileId ? inactiveComposers.get(profileId) : undefined
     const composer = saved?.namespace === namespace && saved.credentialVersion === profile?.credentialVersion ? saved : undefined
     if (profileId) inactiveComposers.delete(profileId)
-    const scope = installConnection(profileId ?? 'unconfigured', profile?.serverURL ?? DEFAULT_SERVER_URL, token, namespace, set)
+    const scope = installConnection(profileId ?? 'unconfigured', profile?.serverURL ?? DEFAULT_SERVER_URL, token, namespace, set, !force)
     const previousUnread = unreadCount(get().sessions)
     set(state => ({
       profiles: (remainingProfiles ?? state.profiles).map(value => value.id === profileId
@@ -3789,15 +3925,15 @@ async function prepareServerProfileActivation(
       filePaging: {},
       activeSessionIds: new Set(),
       turnAdmissionTokens: {},
-      sendingSessionIds: new Set(),
+      sendingSessionIds: new Set([...sendPromptInFlight.values()].filter(origin => originProfileMatches(origin, profile, namespace)).map(origin => origin.sessionId)),
       stoppingSessionIds: new Set(),
-      pendingQueuedRunIds: new Set(),
+      pendingQueuedRunIds: new Set([...queuedRunInFlight.values()].filter(item => originProfileMatches(item.origin, profile, namespace)).map(item => item.queuedId)),
       pendingJobRunIds: new Set(),
-      queuedRunStatus: {},
+      queuedRunStatus: composer?.queuedRunStatus ?? {},
       jobs: [],
-      drafts: workspace.drafts,
-      chatReferencesBySession: workspace.chatReferencesBySession ?? {},
-      teamReferencesBySession: workspace.teamReferencesBySession ?? {},
+      drafts: composer?.workspace.drafts ?? workspace.drafts,
+      chatReferencesBySession: (composer?.workspace ?? workspace).chatReferencesBySession ?? {},
+      teamReferencesBySession: (composer?.workspace ?? workspace).teamReferencesBySession ?? {},
       uploads: composer?.uploads ?? {},
       sendErrorsBySession: composer?.sendErrorsBySession ?? {},
       uploadPending: {},
@@ -3849,6 +3985,8 @@ async function prepareServerProfileActivation(
       }))
     }
     throw error
+  } finally {
+    previousScope.switchingAway = false
   }
 }
 
@@ -4574,7 +4712,7 @@ function applyLiveEvent(scope: ConnectionScope, event: Event, set: (value: Parti
     if (!snapshot) return { activeSessionIds: active, sessions, profiles, ...selectedSync }
     const queuedTurns = acceptQueueEvent ? updateQueuedTurns(snapshot.queuedTurns, event) : snapshot.queuedTurns
     const queuedRunStatus = acceptQueueEvent || event.type === 'turn_started' || isNativeGoalSteerEvent(event)
-      ? queuedRunStatusForEvent(state.queuedRunStatus, sessionId, queuedTurns, event)
+      ? queuedRunStatusForEvent(state.queuedRunStatus, sessionId, queuedTurns, event, state.pendingQueuedRunIds)
       : state.queuedRunStatus
     // Queue, job and subagent bookkeeping must still update their dedicated
     // projections, but storing those packets as transcript events invalidates
@@ -4861,8 +4999,11 @@ function reconcileQueuedRunStatus(
   current: Record<string, QueuedRunStatus | undefined>,
   sessionId: string,
   queuedTurns: QueuedTurn[],
+  events?: readonly Event[],
 ): Record<string, QueuedRunStatus | undefined> {
   const status = current[sessionId]
+  if (status?.delivery_uncertain && events?.some(event => event.queued_id === status.queued_id &&
+    (event.type === 'turn_started' || isNativeGoalSteerEvent(event)))) return queuedRunStatusMap(current, sessionId)
   if (
     !status
     || status.delivery_uncertain
@@ -4876,6 +5017,7 @@ function queuedRunStatusForEvent(
   sessionId: string,
   queuedTurns: QueuedTurn[],
   event: Event,
+  pendingQueuedRunIds: ReadonlySet<string>,
 ): Record<string, QueuedRunStatus | undefined> {
   if (current[sessionId]?.delivery_uncertain
     && event.queued_id === current[sessionId]?.queued_id
@@ -4888,6 +5030,8 @@ function queuedRunStatusForEvent(
     || event.queued_ids?.find(id => queuedTurns.some(turn => turn.queued_id === id))
     || queuedTurns[0]?.queued_id
   if (!queuedId) return reconciled
+  if (reconciled[sessionId]?.tone === 'error') return reconciled
+  if (event.type === 'turn_queue_delivery_fenced' && pendingQueuedRunIds.has(queuedId)) return reconciled
   return queuedRunStatusMap(reconciled, sessionId, {
     queued_id: queuedId,
     tone: 'info',

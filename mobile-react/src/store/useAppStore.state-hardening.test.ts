@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import type { Job, PublicServerProfile } from '../types'
+import { saveCachedSessions, loadWorkspacePreferences } from '../storage/cache'
+import type { Job, PublicServerProfile, Session } from '../types'
 import { client, useAppStore } from './useAppStore'
 
 function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } {
@@ -238,23 +239,18 @@ try {
   originalClient.runJob = originalRunJob
 }
 
-// A profile switch can be requested during admission/POST. The old client
-// remains validated until the last acknowledgement is reconciled.
+// Navigating to a saved server releases the selector before any prior turn
+// settles, and retires ordinary requests on the departed server immediately.
 useAppStore.setState({ reconnect: async () => {}, error: null, sendingSessionIds: new Set(['a', 'b']) })
 const superseded = useAppStore.getState().switchServerProfile('profile-b')
 assert.equal(await useAppStore.getState().switchServerProfile('uninitialized'), true)
 const switching = useAppStore.getState().switchServerProfile('profile-b')
-await new Promise(resolve => setTimeout(resolve, 0))
-assert.equal(useAppStore.getState().error, null)
-assert.equal(useAppStore.getState().activeProfileId, 'uninitialized')
-assert.equal(client, originalClient)
-useAppStore.setState({ sendingSessionIds: new Set(['b']) })
-await Promise.resolve()
-assert.equal(client, originalClient)
-useAppStore.setState({ sendingSessionIds: new Set() })
 assert.equal(await superseded, false)
 assert.equal(await switching, true)
 assert.equal(useAppStore.getState().activeProfileId, 'profile-b')
+assert.equal(useAppStore.getState().error, null)
+assert.equal(originalClient.isDisposed, true)
+assert.equal(useAppStore.getState().sendingSessionIds.size, 0)
 const retryFile = { id: 'file-b', filename: 'notes.txt' }
 useAppStore.setState({ drafts: { shared: 'Retry in B' }, uploads: { shared: [retryFile] }, sendErrorsBySession: { shared: 'Send failed in B' } })
 assert.equal(await useAppStore.getState().switchServerProfile('uninitialized'), true)
@@ -264,5 +260,71 @@ assert.equal(await useAppStore.getState().switchServerProfile('profile-b'), true
 assert.equal(useAppStore.getState().sendErrorsBySession.shared, 'Send failed in B')
 assert.deepEqual(useAppStore.getState().uploads.shared, [retryFile])
 assert.equal(useAppStore.getState().drafts.shared, 'Retry in B')
+
+// Both servers deliberately use the same session ID. Their drafts, files and
+// delivery receipts must remain independent through a switch and a return.
+const shared: Session = { id: 'shared', backend: 'codex', title: 'Shared' }
+const file = { id: 'source-file', filename: 'photo.png' }
+for (const item of profiles) await saveCachedSessions(item.serverIdentity!, [shared])
+async function open(id: string) {
+  assert.equal(await useAppStore.getState().switchServerProfile(id), true)
+  client.markValidated()
+  useAppStore.setState({ connected: true, connecting: false, switchingProfileId: null, sessions: [shared],
+    selectedSessionId: shared.id, health: { ok: true, server_identity: `identity-${id}` }, syncSelectedSession: async () => {} })
+}
+for (const kind of ['success', 'rejection', 'returned-rejection', 'steer'] as const) {
+  await open('profile-b')
+  useAppStore.setState({ drafts: { shared: kind }, uploads: { shared: [file] }, sendErrorsBySession: {}, error: null })
+  const posted = deferred()
+  const release = deferred()
+  let submissions = 0, steers = 0
+  client.sendTurn = async (id, text, fileIds) => {
+    assert.deepEqual([id, text, fileIds], [shared.id, kind, [file.id]])
+    submissions++
+    posted.resolve()
+    await release.promise
+    if (kind.includes('rejection')) throw new Error('Origin server rejected the message')
+    return { session: shared, queued: kind === 'steer', queued_id: kind === 'steer' ? 'original-queue-id' : undefined }
+  }
+  client.runQueuedNow = async (id, queuedId) => {
+    assert.deepEqual([id, queuedId], [shared.id, 'original-queue-id'])
+    steers++
+    return { ok: true }
+  }
+  const sent = useAppStore.getState().sendPrompt(kind === 'steer')
+  await posted.promise
+  await open('uninitialized')
+  useAppStore.getState().setSessionDraft(shared.id, 'Other server draft')
+  assert.equal(useAppStore.getState().sendingSessionIds.has(shared.id), false)
+  if (kind === 'returned-rejection') {
+    await open('profile-b')
+    assert.equal(useAppStore.getState().sendingSessionIds.has(shared.id), true)
+    assert.equal(await useAppStore.getState().sendPrompt(), false)
+    useAppStore.getState().setSessionDraft(shared.id, 'typing after returning')
+  }
+  release.resolve()
+  assert.equal(await sent, !kind.includes('rejection'))
+  assert.equal(submissions, 1)
+  assert.equal(steers, Number(kind === 'steer'))
+  if (kind !== 'returned-rejection') {
+    assert.equal(useAppStore.getState().drafts.shared, 'Other server draft')
+    assert.equal(useAppStore.getState().sendErrorsBySession.shared, undefined)
+    assert.deepEqual(useAppStore.getState().uploads.shared ?? [], [])
+    await open('profile-b')
+  }
+  const result = useAppStore.getState()
+  assert.equal(result.sendingSessionIds.has(shared.id), false)
+  if (kind.includes('rejection')) {
+    assert.ok(result.drafts.shared.includes(kind))
+    assert.match(result.sendErrorsBySession.shared ?? '', /Origin server rejected/)
+    assert.deepEqual(result.uploads.shared, [file])
+    if (kind === 'returned-rejection') assert.ok(result.drafts.shared.includes('typing after returning'))
+    await open('uninitialized')
+    assert.equal((await loadWorkspacePreferences('identity-profile-b')).drafts.shared, result.drafts.shared)
+  } else {
+    assert.equal(result.drafts.shared, '')
+    assert.deepEqual(result.uploads.shared ?? [], [])
+  }
+}
 
 console.log('store send/profile and job-refresh mutation hardening regressions passed')

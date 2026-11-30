@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-11-30 — Switch mobile servers during a send
+
+- Open another saved server while a message or **Run now** is awaiting its
+  reply. The request finishes on the server where it started. A rejected
+  message restores the original chat’s draft and attachments.
+- Mobile distinguishes an in-progress queue confirmation from an uncertain
+  delivery. A blocked Codex goal can show the reason from its own turn.
+- A manually entered server can be saved offline and connected later. QR
+  setup still checks that the server matches the scanned identity.
+
 ## 2026-11-30 — Mobile sidebar preferences
 
 - In **Settings → Preferences**, toggle **Unread chats at the top** or
