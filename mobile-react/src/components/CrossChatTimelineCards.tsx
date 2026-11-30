@@ -399,7 +399,10 @@ function CrossChatMessageCardScoped({
       {failed ? <InlineError message={latestExchangeString(lifecycle, value => value.message) || "Couldn't complete"} /> : null}
       {incoming && cancelled ? <Text style={[styles.note, { color: colors.muted }]} localize>Cancelled</Text> : null}
       {!incoming ? <Text style={[styles.note, { color: colors.muted }]} localize>{cancelledHere ? 'Cancelled' : deliveryStatus}</Text> : null}
-      {canCancel ? <CardAction testID={`${identity}-cancel`} label={cancelling ? 'Cancelling…' : 'Cancel message'} disabled={cancelling} onPress={() => void cancel()} /> : null}
+      {canCancel ? <Pressable testID={`${identity}-cancel`} accessibilityRole="button" accessibilityState={{ disabled: cancelling, busy: cancelling }}
+        disabled={cancelling} onPress={() => void cancel()} style={styles.mailboxCancel}>
+        <Text style={[styles.conversationBodyToggleText, { color: colors.crossChatLink }]} localize>{cancelling ? 'Cancelling…' : 'Cancel message'}</Text>
+      </Pressable> : null}
       {cancelError ? <InlineError prefix="Could not cancel message" message={cancelError} /> : null}
       {navigationError ? <InlineError prefix="Could not open referenced chat" message={navigationError} /> : null}
       {loadError ? <InlineError prefix="Could not load full message" message={loadError} /> : null}
@@ -434,11 +437,16 @@ export function CrossChatMessageSurface({ testID, incoming, layoutWidth = 390, c
   testID: string; incoming: boolean; layoutWidth?: number; children: ReactNode
 }) {
   const colors = usePalette()
+  const paneWidth = layoutWidth || 390
+  const compact = paneWidth <= 480
+  const rowWidth = Math.max(1, paneWidth - spacing.lg * 2)
   return <View testID={testID} style={styles.asyncMessage}>
     <View testID={`${testID}-surface`} style={[
       styles.asyncMessageSurface,
       {
-        width: layoutWidth > 720 ? '82%' : '94%', alignSelf: incoming ? 'flex-end' : 'flex-start',
+        maxWidth: Math.min(760, rowWidth * (compact ? 0.94 : 0.82)),
+        alignSelf: incoming ? 'flex-end' : 'flex-start',
+        paddingVertical: compact ? 9 : 10, paddingHorizontal: compact ? 10 : 13,
         backgroundColor: colors.crossChat, borderColor: colors.crossChatBorder,
       },
     ]}>{children}</View>
@@ -1579,10 +1587,11 @@ function CardAction({ testID, label, onPress, destructive = false, disabled = fa
 
 const styles = StyleSheet.create({
   asyncMessage: { minWidth: 0, marginHorizontal: spacing.lg, marginVertical: 8 },
-  asyncMessageSurface: { minWidth: 0, maxWidth: 760, paddingVertical: 10, paddingHorizontal: 13, borderWidth: 1, borderRadius: radius.md },
+  asyncMessageSurface: { minWidth: 0, borderWidth: 1, borderRadius: radius.message },
   asyncMessageHeader: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 },
-  asyncPeerLink: { flex: 1, minWidth: 0, justifyContent: 'center' },
-  asyncMessageTitle: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  mailboxCancel: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  asyncPeerLink: { flexShrink: 1, minWidth: 0, justifyContent: 'center' },
+  asyncMessageTitle: { flexShrink: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
   referenceList: { gap: 6, marginTop: 8 },
   referenceChip: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 },
   referenceText: { flex: 1, minWidth: 0, fontSize: 11.5, lineHeight: 16 },

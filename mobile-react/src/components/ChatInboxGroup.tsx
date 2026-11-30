@@ -195,7 +195,7 @@ function Mailbox({ row, sessionId, layoutWidth, fontScale }: Props) {
 
 const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 },
-  sender: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center', textAlignVertical: 'center' },
+  sender: { flexShrink: 1, minWidth: 0, minHeight: 44, justifyContent: 'center', textAlignVertical: 'center' },
   title: { fontWeight: '700', fontSize: 12, lineHeight: 17 },
   toggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, minHeight: 44, minWidth: 44, maxWidth: '55%' },
   preview: { fontSize: 12, lineHeight: 18 },
