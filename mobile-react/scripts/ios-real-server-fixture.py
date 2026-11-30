@@ -254,7 +254,10 @@ def health_probe(url, token, nonce):
 
 
 def start(owned_file, env):
-    context = owned_context(owned_file, env)
+    return start_fixture(owned_context(owned_file, env), env)
+
+
+def start_fixture(context, env):
     private = private_root(env, context["target"])
     repo = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
     require(Path(__file__).resolve() == repo / "mobile-react/scripts/ios-real-server-fixture.py")
@@ -307,6 +310,7 @@ def start(owned_file, env):
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 if child.poll() is not None:
+                    print("BOOTSTRAP_DEBUG child-exit",int(child.returncode),file=sys.stderr,flush=True)
                     # Only fixed categories leave the private fixture directory.
                     # Exit 71 from sandbox-exec is EX_OSERR, including exec denial.
                     reason = "launcher-exit-71" if child.returncode == 71 else "server-exited"
@@ -400,23 +404,30 @@ def serve(private, nonce, env):
         try:
             while time.time() < receipt["expiresAt"]:
                 if process_command(receipt["ownerPID"]) != receipt["ownerCommand"]:
+                    print("BOOTSTRAP_DEBUG owner-different",file=sys.stderr,flush=True)
                     break
                 time.sleep(1)
         except Exception:
+            print("BOOTSTRAP_DEBUG owner-unreadable",file=sys.stderr,flush=True)
             pass  # Losing the owner probe also ends this disposable process.
         os.kill(os.getpid(), signal.SIGTERM)
         time.sleep(10)
         os.kill(os.getpid(), signal.SIGKILL)
+    print("BOOTSTRAP_DEBUG watchdog-ready", file=sys.stderr, flush=True)
     threading.Thread(target=watchdog, daemon=True).start()
     import runpy
+    print("BOOTSTRAP_DEBUG before-import", file=sys.stderr, flush=True)
     import uvicorn
+    print("BOOTSTRAP_DEBUG imported-uvicorn", file=sys.stderr, flush=True)
     sys.path.insert(0, receipt["serverRoot"])
     application = runpy.run_path(str(Path(receipt["serverRoot"]) / "agent_server.py"), run_name="owned_setup_fixture_server")["app"]
+    print("BOOTSTRAP_DEBUG imported-application", file=sys.stderr, flush=True)
     config = uvicorn.Config(audited_application(application, private / "http-audit.jsonl", nonce),
                             access_log=False, log_level="warning", proxy_headers=False, server_header=False,
                             timeout_graceful_shutdown=5)
     binding = socket.socket(fileno=receipt["socketFD"])
     require(binding.getsockname() == ("127.0.0.1", int(env["AGENTSDOCK_AGENT_PORT"])))
+    print("BOOTSTRAP_DEBUG uvicorn-run", file=sys.stderr, flush=True)
     uvicorn.Server(config).run(sockets=[binding])
 
 
@@ -449,6 +460,10 @@ def main():
     except Exception as error:
         # Exception text and subprocess output may contain sensitive runtime
         # details. The private directory is the only diagnostic destination.
+        import traceback
+        known_files = {"ios-real-server-fixture.py", "pathlib.py", "subprocess.py", "agent_server.py", "pydantic_core.py", "fastapi.py", "socket.py", "runpy.py", "pathlib/_local.py"}
+        frames = [(Path(f.filename).name if Path(f.filename).name in known_files else "dependency", int(f.lineno)) for f in traceback.extract_tb(error.__traceback__)[-8:]]
+        print("BOOTSTRAP_ERROR", json.dumps([type(error).__name__ if type(error).__name__ in {"PermissionError","FileNotFoundError","ValueError","ImportError","ModuleNotFoundError","RuntimeError","OSError","KeyError","AssertionError"} else "other", frames]),file=sys.stderr,flush=True)
         print(json.dumps({"ok": False, "stage": args.action, "errorType": type(error).__name__}), file=sys.stderr)
         return 1
     return 0
