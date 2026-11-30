@@ -1,5 +1,42 @@
 # Public development log
 
+## 2026-11-30 — External mailbox release integration
+
+- Integrate scoped external mailbox support with current maintained server
+  source, preserving newer provider, history, queue and native update behavior.
+- Fix fixture imports under the CI package runner. Pin the exact new beta.11
+  installer bytes while preserving every historical and stable installer pin;
+  reject relabelling the new installer as an older or unreviewed release.
+- Verification: 277 focused server tests passed in CI package-import mode,
+  including real disposable loopback HTTP and SDK/helper/scheduled admission;
+  all 200 release-tooling tests passed. Independent authentication, provenance,
+  revocation and compatibility review found no blockers. Model/runtime ownership
+  uses isolated fixtures; this is not live external-provider acceptance.
+- Availability: source only at this step; no desktop/mobile change, public
+  artifact replacement or production activation is recorded here.
+
+## Unreleased — Scoped external mailbox peers
+
+- Include the optional external mailbox contract in maintained server source and
+  release/install manifests so ordinary server upgrades retain approved external
+  assistant connections. Missing or invalid owner policy remains disabled.
+- Authenticate dedicated loopback credentials independently of native client,
+  administrator and provider capabilities. Preserve exact peer/pair ownership,
+  immutable delegation provenance, idempotent admission, revocation and bounded
+  mailbox reads; retain registered sender labels in existing conversation cards.
+- Allow scheduled jobs to select an issued external route with exact saved
+  identity/revision bindings and revalidate it at admission. Scheduled Claude
+  runs retain provider tools while interactive approval requests fail closed.
+- Verification: 277 focused server tests passed, including disposable real
+  loopback HTTP authentication/mailbox/reply/revocation, SDK MCP/helper/Jobs HTTP
+  and locked scheduled admission. Provider issuance is real; live run ownership,
+  model execution and host-wide lifespan services are isolated fixtures.
+  Existing create-chat/provider-authority, account model inventory and archive/
+  installer checks passed. AST parsing and whitespace checks passed.
+- Availability: source only. No production peer credentials or policy are
+  included. Live external OAuth/provider acceptance and release deployment are
+  separate checks; no desktop/mobile build or public version change is included.
+
 ## 2026-11-28 — Keep workspace tab dragging within the tab strip
 
 - Constrain workspace reordering to the horizontal tab strip. Keep its height
