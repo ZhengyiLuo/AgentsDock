@@ -246,8 +246,8 @@ function SettingsSwitch({ testID, title, help, value, disabled, onChange }: {
       <Text style={[typography.body, { color: colors.text }]}>{t(title)}</Text>
       <Text style={[typography.caption, { color: colors.muted }]}>{t(help)}</Text>
     </View>
-    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Switch accessible={false} value={value} disabled={disabled} />
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Switch accessible={false} value={value} disabled={disabled} onValueChange={onChange} />
     </View>
   </Pressable>
 }

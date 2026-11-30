@@ -209,6 +209,9 @@ test('Preferences exposes independent switches and reflects saved values when re
     assert.deepEqual(checked(), [false, false])
     await press(tree, unread)
     assert.deepEqual(checked(), [true, false])
+    const thumb = switches()[1].findByType('Switch')
+    await act(async () => thumb.props.onValueChange(true))
+    assert.deepEqual(checked(), [true, true])
   } finally { await act(async () => tree.unmount()) }
 })
 
