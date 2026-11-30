@@ -4,11 +4,20 @@
 
 - Paste a copied image in the iOS message box with the system Paste command or
   Command-V. Images enter the same attachment tray as photos and files. The
-  draft stays editable and Send waits for the upload. The Add menu also
-  offers **Paste image**.
+  draft stays editable and Send waits for the upload. If iOS restricts a
+  cross-app keyboard paste, tap **Paste image** in the composer, then use
+  Apple’s Paste button. The paperclip menu also offers **Paste image**.
 - The unfolded Duo moves Refresh, Find, Files, context usage, provider status
   and Live to the right rail. Side chat stays at the bottom. The header takes
   the actions back when folding or the keyboard leaves insufficient space.
+- On the iOS 27.2 Duo simulator, both the edit menu and the paperclip menu
+  preserved PNG and JPEG files copied from another app byte-for-byte. Pasting
+  over selected text kept the draft intact. Sending a draft with two pasted
+  images created one turn with both attachments. No image appeared in the
+  timeline before Send.
+- TestFlight **0.1.4 (204)** was built from `44d9e113`. All 13 Duo simulator
+  checks passed with the JavaScript from the signed archive. App Store
+  Connect confirmed availability for the Zenith Tester internal group.
 
 ## 2026-11-29 — Mobile cross-chat messages and saved Side chats
 
