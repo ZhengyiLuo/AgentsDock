@@ -197,6 +197,15 @@ final class DuoInstalledAppTests: XCTestCase {
             let tail = [syntheticText(offlineCanary), selectedChatReply(offlineCodexID)]
             return tail.compactMap { $0 }.filter { frame.intersects($0.frame) }.count
         }
+        func revealTailAfterResize() throws {
+            try wait("Waiting for layout after resizing the timeline") {
+                visibleTailCount() == 2 || latest.isHittable
+            }
+            if visibleTailCount() < 2 {
+                try tap(latest)
+                try wait("Latest messages did not become visible at the new width") { visibleTailCount() == 2 }
+            }
+        }
         for _ in 0..<4 { viewport.swipeDown(velocity: .fast) }
         try wait("Past short rows did not replace the wrapped messages") {
             latest.isHittable && visibleTailCount() == 0
@@ -208,9 +217,13 @@ final class DuoInstalledAppTests: XCTestCase {
         if sidebar.exists && sidebar.isHittable && sidebar.label == "Hide sidebar" {
             try tap(sidebar)
             try wait("Sidebar did not collapse before checking wrapped text") { sidebar.label == "Show sidebar" }
+            try waitForStableFrame(viewport)
+            try revealTailAfterResize()
             try verifyVisibleMessageEndings()
             try tap(sidebar)
             try wait("Sidebar did not reopen before checking wrapped text") { sidebar.label == "Hide sidebar" }
+            try waitForStableFrame(viewport)
+            try revealTailAfterResize()
             try verifyVisibleMessageEndings()
         }
 
