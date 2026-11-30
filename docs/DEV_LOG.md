@@ -1,5 +1,21 @@
 # Public development log
 
+## 2026-11-30 — Verify signed server beta.11 package
+
+- Signed source `067d04fa` produces matching npm and legacy runtime bytes and
+  executable modes. All 138 files match committed source. Exactly five runtime
+  files differ from beta.10; native lifecycle, Team Hub, dependencies and trust
+  root remain unchanged. Standalone export `f43b729c` is pushed and verified.
+  PR #172 is merged as `f4d5d54f` after all eight server shards and source CI
+  passed; main server code differs from this package only in VERSION.
+- The signed runtime passed 22 disposable HTTP/SDK/helper/scheduled-admission
+  checks, alongside 277 focused server, 200 release-tooling and six native
+  operator safety checks. These fixtures do not establish live model behavior.
+- Availability: signed local package; native one-shot updater is waiting for
+  idle. Activation and live mailbox restoration remain pending. One read-only
+  verifier follows successful activation; external-provider use is not claimed.
+  Existing public release artifacts are unchanged; no desktop/mobile release.
+
 ## 2026-11-30 — Prepare server beta.11 external mailbox repair
 
 - Prepare a new server-only beta.11 package from reviewed external mailbox
