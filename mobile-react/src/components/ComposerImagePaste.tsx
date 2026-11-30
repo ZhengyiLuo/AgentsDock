@@ -28,5 +28,5 @@ export async function readClipboardImages(_title: string): Promise<ClipboardImag
   const base64 = image.data.slice(image.data.indexOf(',') + 1)
   const uri = FileSystem.cacheDirectory + 'pasted-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.png'
   await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 })
-  return { files: [{ uri, name: 'Pasted image.png', type: 'image/png' }], failures: 0 }
+  return { files: [{ uri, name: 'pasted-image.png', type: 'image/png' }], failures: 0 }
 }

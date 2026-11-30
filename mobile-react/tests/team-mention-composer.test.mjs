@@ -533,7 +533,7 @@ test('native image paste stages once for this chat, preserves its text, and prev
   try{
     const receiver=renderer.root.findByType('ComposerImagePaste')
     assert.equal(receiver.props.enabled,true)
-    const pasted={uri:'file:///private/tmp/example.png',name:'Pasted image.png',type:'image/png',size:530}
+    const pasted={uri:'file:///private/tmp/example.png',name:'pasted-image.png',type:'image/png',size:530}
     await act(async()=>receiver.props.onPreparing(true))
     assert.equal(byID(renderer,'composer-image-preparing').length,1)
     assert.equal(byID(renderer,'chat-send')[0].props.disabled,true)
@@ -553,7 +553,7 @@ test('Paste image from Add uses the same attachment path and ignores a stale cli
   const uploads=[]
   reset({attachFiles:(...args)=>uploads.push(args)})
   const renderer=await render()
-  const image={uri:'file:///private/tmp/photo.jpg',name:'Pasted image.jpeg',type:'image/jpeg',size:1536}
+  const image={uri:'file:///private/tmp/photo.jpg',name:'pasted-image.jpeg',type:'image/jpeg',size:1536}
   const invoke=async()=>{
     await click(renderer,'chat-attach')
     const options=fixture.actionSheet.options.options
@@ -567,6 +567,10 @@ test('Paste image from Add uses the same attachment path and ignores a stale cli
     fixture.readClipboard=async()=>({files:[],failures:0})
     await invoke()
     assert.match(JSON.stringify(fixture.alerts),/No image on the clipboard/)
+    fixture.alerts.length=0
+    fixture.readClipboard=async()=>({files:[],failures:0,cancelled:true})
+    await invoke()
+    assert.deepEqual(fixture.alerts,[])
     let resolve
     fixture.readClipboard=()=>new Promise(accept=>{resolve=accept})
     await invoke()
@@ -582,7 +586,7 @@ test('a mixed clipboard batch keeps the readable images and reports the failed i
   reset({attachFiles:(...args)=>uploads.push(args)})
   const renderer=await render()
   try{
-    const image={uri:'file:///ok.jpg',name:'Pasted image.jpg',type:'image/jpeg'}
+    const image={uri:'file:///ok.jpg',name:'pasted-image.jpg',type:'image/jpeg'}
     fixture.readClipboard=async()=>({files:[image],failures:1})
     await click(renderer,'chat-attach')
     await act(async()=>fixture.actionSheet.callback(fixture.actionSheet.options.options.indexOf('Paste image')))

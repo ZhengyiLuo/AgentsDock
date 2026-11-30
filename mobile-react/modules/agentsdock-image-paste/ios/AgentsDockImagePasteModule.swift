@@ -102,7 +102,7 @@ private enum PastedImage {
     let manager = FileManager.default
     let directory = manager.temporaryDirectory.appendingPathComponent("AgentsDockPastedImages", isDirectory: true)
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-    let name = "Pasted image." + (type.preferredFilenameExtension ?? "png")
+    let name = "pasted-image." + (type.preferredFilenameExtension ?? "png")
     let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(type.preferredFilenameExtension ?? "png")
     do {
       try write(destination)
