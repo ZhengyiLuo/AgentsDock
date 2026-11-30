@@ -10,7 +10,9 @@ and validates the selected Xcode and the live simulator name, UUID, runtime,
 and model. It opens the selected Device Hub and waits for the exact executable
 to appear after its trampoline. On the hosted Mac, LaunchServices may expose
 a startup proxy with PID -1. The host independently checks the selected
-binary's PID before the XCTest runner resolves its active window. Discovery
+binary's PID before accessing its windows. The posture suite uses the public
+Accessibility API with the host's existing authorization. The separate
+macOS XCTest discovery suite remains available for comparison. Discovery
 requires a unique exact device name across the inventory and the sidebar.
 It cross-checks the UUID-bearing row when available and confirms selection
 before enabling a pose action.
@@ -24,9 +26,9 @@ and again after closing. Inspect the UI and display screenshots to identify
 the rendered posture, keyboard placement and available panels. A control
 click by itself only records the request.
 
-Each state has its own XCTest result. The sandboxed Mac UI runner reads the
-ownership receipt, adds scoped screenshots and JSON observations as XCTest
-attachments, and emits bounded `AGENTSDOCK_DEVICEHUB_CHECKPOINT` records to
-standard output. The host verifies their run, source, UUID and action.
-No changes to the machine's accessibility permissions are required by the
-workflow. If Apple denies automation, the suite reports the failure.
+The posture run records each accessibility action, both simulator displays,
+and the scoped Device Hub window when screen capture is authorized. Rotation
+can use the documented Controls menu as well as the bezel. A failed native
+draft assertion leaves the run failed and preserves subsequent pose captures
+while the same app process remains live. The standalone host access suite
+reads the verified Device Hub window count without starting a simulator.

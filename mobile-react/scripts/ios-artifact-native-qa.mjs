@@ -532,7 +532,12 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       const verifySession = () => assert.equal(ownedAppPID(simctl(['spawn', udid, 'launchctl', 'list'])), sessionPID,
         'The original chat app process must survive each pose')
       verifySession()
-      runPoseDraft(owned, 'pose-prepare', 'default-unverified', 'prepare')
+      const draftErrors = []
+      const checkDraft = (phase, pose, stage) => {
+        try { runPoseDraft(owned, phase, pose, stage) }
+        catch (error) { draftErrors.push({ stage, error: String(error.message).slice(0, 1000) }) }
+      }
+      checkDraft('pose-prepare', 'default-unverified', 'prepare')
       verifySession()
       for (const [stage, action] of [
         ['flat', 'open'], ['book', 'partial'], ['tabletop-left', 'rotate-left'],
@@ -544,11 +549,13 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
         await wait(1000)
         await capture(stage)
         assert.ok(report.stages.at(-1)?.displayCapture?.screenshots?.length >= 2, 'Expected both integrated Duo displays')
-        if (stage === 'tabletop-left' || stage === 'folded') {
-          runPoseDraft(owned, 'pose-verify', stage === 'folded' ? 'closed' : 'partially-open-tabletop', stage)
+        if (draftErrors[0]?.stage !== 'prepare' && (stage === 'tabletop-left' || stage === 'folded')) {
+          checkDraft('pose-verify', stage === 'folded' ? 'closed' : 'partially-open-tabletop', stage)
           verifySession()
         }
       }
+      report.draftVerificationErrors = draftErrors
+      assert.equal(draftErrors.length, 0, 'Native draft verification failed; all available pose captures were retained')
       report.draftAndProcessRetained = true
       report.status = 'passed_pending_pose_visual_review'
       return report
@@ -773,6 +780,28 @@ async function main() {
         validateOwnership(owned, context)
         if (action === 'observe') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'before' })
         try {
+          if (context.suite === 'duo-postures') {
+            const output = run('python3', [path.resolve(scriptDirectory, '../tests/devicehub-qa/configure_run.py'),
+              '--direct-ax', '--action', action, '--owned-device', path.join(directory, 'owned-device.json')], 225_000)
+            const observed = JSON.parse(output)
+            if (Number.isSafeInteger(observed.hostWindowID) && observed.hostWindowID > 0) {
+              const screenshot = `devicehub-${stage}-window.png`
+              try {
+                run('/usr/sbin/screencapture', ['-x', '-o', '-l', String(observed.hostWindowID), path.join(directory, screenshot)], 15_000)
+                observed.hostScreenshot = screenshot
+              } catch { observed.hostScreenshotError = 'Could not capture this owned Device Hub window' }
+            }
+            write(`devicehub-${stage}-observations.json`, observed)
+            assert.notEqual(observed.status, 'failed', observed.error)
+            assert.equal(observed.runID, context.runID)
+            assert.equal(observed.source, context.source)
+            assert.equal(observed.infrastructureSource, context.infrastructureSource)
+            assert.equal(observed.ownedDeviceUUID, owned.udid)
+            assert.equal(observed.ownedRowSelected, true)
+            assert.equal(observed.requestedAction, action)
+            assert.equal(observed.postureActionsPerformed, action !== 'observe')
+            return { action, status: observed.status, foldAcceptance: 'pending-visual-review' }
+          }
           const macProducts = path.join(temp, 'agentsdock-devicehub-ui-runner/DerivedData/Build/Products')
           const templates = readdirSync(macProducts).filter(name => name.endsWith('.xctestrun') && !name.startsWith('owned-devicehub-'))
           assert.equal(templates.length, 1)

@@ -465,7 +465,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       - name: Build only the separate DeviceHub discovery runner
-        if: inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures'
+        if: inputs.artifact_suite == 'devicehub-discovery'
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/agentsdock-devicehub-ui-runner"

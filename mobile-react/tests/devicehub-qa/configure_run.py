@@ -14,7 +14,7 @@ import time
 ACTIONS = {"observe", "open", "partial", "rotate-left", "rotate-right", "closed"}
 
 
-def configure(data, owned, inventory, environment, devicehub, action="observe", pid=None):
+def verified_environment(owned, inventory, environment, devicehub, action="observe", pid=None):
     assert environment['GITHUB_ACTIONS'] == 'true'
     assert environment['RUNNER_ENVIRONMENT'] == 'github-hosted'
     assert environment['RUNNER_OS'] == 'macOS' and environment['RUNNER_ARCH'] == 'ARM64'
@@ -57,6 +57,11 @@ def configure(data, owned, inventory, environment, devicehub, action="observe", 
     if pid is not None:
         assert isinstance(pid, int) and pid > 0
         injected['DEVICEHUB_QA_VERIFIED_PID'] = str(pid)
+    return injected
+
+
+def configure(data, owned, inventory, environment, devicehub, action="observe", pid=None):
+    injected = verified_environment(owned, inventory, environment, devicehub, action, pid)
     count = 0
 
     def visit(value):
@@ -80,8 +85,9 @@ def configure(data, owned, inventory, environment, devicehub, action="observe", 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('input', type=Path)
-    parser.add_argument('output', type=Path)
+    parser.add_argument('input', type=Path, nargs='?')
+    parser.add_argument('output', type=Path, nargs='?')
+    parser.add_argument('--direct-ax', action='store_true')
     parser.add_argument('--action', choices=sorted(ACTIONS), default='observe')
     parser.add_argument('--owned-device', type=Path, required=True)
     args = parser.parse_args()
@@ -95,9 +101,13 @@ def main():
         assert sys.platform == 'darwin'
         temporary = Path(environment['RUNNER_TEMP']).resolve()
         product_root = temporary / 'agentsdock-devicehub-ui-runner' / 'DerivedData' / 'Build' / 'Products'
-        assert args.input.resolve().is_relative_to(product_root)
-        assert args.output.parent.resolve() == args.input.parent.resolve()
-        assert not args.output.exists() and not args.output.is_symlink()
+        if args.direct_ax:
+            assert environment['ARTIFACT_SUITE'] == 'duo-postures' and not args.input and not args.output
+        else:
+            assert args.input and args.output
+            assert args.input.resolve().is_relative_to(product_root)
+            assert args.output.parent.resolve() == args.input.parent.resolve()
+            assert not args.output.exists() and not args.output.is_symlink()
         assert args.owned_device.resolve() == temporary / 'agentsdock-ios-artifact-native-qa' / 'owned-device.json'
         assert not args.owned_device.is_symlink()
         assert args.owned_device.is_file()
@@ -111,9 +121,8 @@ def main():
         assert info['CFBundleIdentifier'] == 'com.apple.dt.Devices'
         inventory = json.loads(subprocess.run(['xcrun', 'simctl', 'list', 'devices', '--json'],
                                check=True, capture_output=True, text=True, timeout=20).stdout)
-        original = args.input.read_bytes()
         # Verify the complete run, target and ownership before opening Apple's app.
-        configure(plistlib.loads(original), owned, inventory, environment, devicehub, args.action)
+        verified_environment(owned, inventory, environment, devicehub, args.action)
         subprocess.run(['/usr/bin/open', '-a', str(devicehub)], check=True, timeout=20)
         expected = str(devicehub / 'Contents/MacOS/DeviceHub')
         deadline = time.monotonic() + 45
@@ -128,7 +137,12 @@ def main():
                 break
             time.sleep(.5)
         assert pid is not None, 'DeviceHub never executed its main binary'
-        data = configure(plistlib.loads(original), owned, inventory, environment, devicehub, args.action, pid)
+        if args.direct_ax:
+            injected = verified_environment(owned, inventory, environment, devicehub, args.action, pid)
+            subprocess.run(['/usr/bin/xcrun', 'swift', str(Path(__file__).with_name('owned_posture.swift'))],
+                           env={**environment, **injected}, check=True, timeout=150)
+            return
+        data = configure(plistlib.loads(args.input.read_bytes()), owned, inventory, environment, devicehub, args.action, pid)
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
             plistlib.dump(data, stream)
     except (AssertionError, KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError):

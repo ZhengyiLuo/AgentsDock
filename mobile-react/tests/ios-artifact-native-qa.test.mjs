@@ -511,7 +511,7 @@ for (const { failure, target, suite = 'layout' } of [
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
   ...[null, 'chat-xctest'].map(failure => ({ failure, target: 'ipad', suite: 'offline-chat' })),
   ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
-  ...[null, 'pose-relaunch', 'pose-discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
+  ...[null, 'pose-relaunch', 'pose-discovery', 'pose-draft'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
   ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
 ]) {
   test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}`, async () => {
@@ -539,7 +539,10 @@ for (const { failure, target, suite = 'layout' } of [
         if (failure === 'headroom' || (failure === 'headroom-after-create' && headroomChecks === 2)) throw new Error('low disk')
       },
       captureAX: async stage => ({ status: 'permission_denied', stage }),
-      runPoseDraft: (_owned, phase, pose) => { stages.push(`${phase}:${pose}`) },
+      runPoseDraft: (_owned, phase, pose) => {
+        stages.push(`${phase}:${pose}`)
+        if (failure === 'pose-draft') throw new Error('Draft UI assertion failed')
+      },
       discoverDeviceHub: async (_owned, action = 'observe') => {
         stages.push(`host:${action}`)
         assert.ok(['devicehub-discovery', 'duo-postures'].includes(suite))
@@ -639,6 +642,10 @@ for (const { failure, target, suite = 'layout' } of [
           ['host:observe', 'host:open', 'host:partial', 'host:rotate-left', 'host:rotate-right', 'host:rotate-right', 'host:closed'])
         assert.ok(stages.includes('pose-verify:partially-open-tabletop'))
         assert.ok(stages.includes('pose-verify:closed'))
+      } else if (failure === 'pose-draft') {
+        assert.equal(report.draftVerificationErrors[0].stage, 'prepare')
+        assert.equal(stages.includes('host:closed'), true)
+        assert.equal(stages.includes('pose-verify:closed'), false)
       } else {
         assert.equal(report.draftAndProcessRetained, undefined)
         assert.ok(!stages.includes('host:partial'))
