@@ -1,5 +1,17 @@
 # Public development log
 
+## 2026-11-30 — Prepare server beta.11 external mailbox repair
+
+- Prepare a new server-only beta.11 package from reviewed external mailbox
+  integration. Preserve beta.10 native lifecycle, gateway, Team Hub, dependency
+  and provider behavior; retain existing configured external-peer identities.
+- The runtime delta is limited to the version, mailbox implementation, external
+  peer module and installer inventory. Focused server, release-tooling and
+  native operator safety fixtures passed before packaging.
+- Availability: committed source for a signed local package. Activation and live
+  external mailbox acceptance remain pending; existing release artifacts are
+  immutable. No desktop/mobile release or public package publication.
+
 ## 2026-11-30 — External mailbox release integration
 
 - Integrate scoped external mailbox support with current maintained server
