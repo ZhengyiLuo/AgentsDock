@@ -9,6 +9,16 @@
 - Preserve the current message through sidebar toggles and divider drags.
   At the bottom, the timeline stays with the latest turn. In earlier history
   and search, it keeps the current passage in view.
+- On the Duo simulator, the packaged release passed touch tests for both
+  dividers, opening and closing Side chat, reading and searching history, and
+  keeping the main draft focused. Side questions sent above the software
+  keyboard in book mode and both tabletop orientations. The folded close
+  control cleared the system indicators in portrait and landscape.
+- On the iPhone simulator, an isolated AgentsServer and stock Codex exercised
+  side questions, contextual follow-ups, Stop and switching chats during a
+  reply using a deterministic local model endpoint.
+- Apple accepted iOS 0.1.4 (201) from `c95671c5`. Verified the build is
+  available to the internal TestFlight group.
 
 ## 2026-11-29 — Fix clipped iOS chat paragraphs and composer controls
 
