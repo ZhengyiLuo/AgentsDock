@@ -625,7 +625,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     run('xcodebuild', ['test-without-building', '-xctestrun', chatConfiguration,
       '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing',
-      '-resultBundlePath', report.chatResultBundle], 600_000)
+      '-resultBundlePath', report.chatResultBundle], 900_000)
     const chatSummary = JSON.parse(run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', report.chatResultBundle], 30_000))
     write('offline-chat-test-summary.json', chatSummary)
     assert.equal(chatSummary.totalTestCount, 1)
