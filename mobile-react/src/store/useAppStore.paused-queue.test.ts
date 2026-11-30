@@ -35,16 +35,22 @@ try {
     selectedSessionId: session.id, snapshots: { [session.id]: cached }, syncStatus: 'cached', liveConnected: false })
   await useAppStore.getState().selectSession(session.id)
   receive(packet('turn_queue_run_now', { queued_id: row.queued_id }))
-  assert.deepEqual(useAppStore.getState().snapshots[session.id].queuedTurns.map(turn => turn.queued_id), ['next'])
+  const starting = useAppStore.getState().snapshots[session.id].queuedTurns
+  assert.deepEqual(starting.map(turn => turn.queued_id), ['first', 'next'])
+  assert.equal(starting[0].promoted, true)
+  assert.equal(await useAppStore.getState().runQueuedNow(session.id, row.queued_id, 0), false)
+  assert.equal(await useAppStore.getState().runQueuedNow(session.id, next.queued_id, 0), false)
+  assert.equal(await useAppStore.getState().removeQueued(session.id, row.queued_id, 0), false)
+  assert.equal(sends, 0)
   authoritative = [held(row), held(next)]
   receive(packet('turn_queue_paused', { queued_ids: ['first', 'next'] }))
   await flush()
-  assert.equal(queueReads, 1, 'a bulk Stop must fetch a promoted row missing from the mobile shelf')
+  assert.equal(queueReads, 0, 'a known starting row returns to paused in place')
   assert.deepEqual(useAppStore.getState().snapshots[session.id].queuedTurns, authoritative, 'restore the held row and the original queue order')
   assert.equal(sends, 0, 'recovering a stopped queue must never resend a message')
   receive(packet('turn_queue_paused', { queued_ids: ['first', 'next'] }))
   await flush()
-  assert.equal(queueReads, 1, 'a repeated pause with complete rows must not start polling')
+  assert.equal(queueReads, 0, 'a repeated pause with complete rows must not start polling')
 
   assert.equal(await useAppStore.getState().runQueuedNow(session.id, row.queued_id, 0), false)
   assert.equal(sends, 1)
@@ -75,7 +81,8 @@ try {
   let finishRead!: (rows: QueuedTurn[]) => void
   pendingRead = new Promise(resolve => { finishRead = resolve })
   receive(packet('turn_queue_run_now', { queued_id: row.queued_id }))
-  receive(packet('turn_queue_paused', { queued_ids: ['first'] }))
+  receive(packet('turn_queue_paused', { queued_ids: ['first', 'missing'] }))
+  assert.equal(queueReads > 0, true, 'missing rows still trigger repair')
   const beforeNavigation = useAppStore.getState().snapshots[session.id]
   useAppStore.setState({ selectedSessionId: 'other-chat' })
   finishRead(authoritative)

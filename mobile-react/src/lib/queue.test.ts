@@ -40,7 +40,11 @@ assert(queue.map(turn => turn.queued_id).join(',') === 'second,first', 'position
 queue = updateQueuedTurns(queue, event('turn_started', { queued_id: 'second' }))
 assert(queue.map(turn => turn.queued_id).join(',') === 'first', 'a promoted turn must leave the queue immediately')
 queue = updateQueuedTurns(queue, event('turn_queue_run_now', { queued_id: 'first' }))
-assert(queue.length === 0, 'a run-now acknowledgement must remove the promoted turn before turn_started arrives')
+assert(queue.length === 1 && queue[0].queued_id === 'first' && queue[0].promoted === true, 'promotion keeps the row in place until admission')
+const starting = queue
+assert(updateQueuedTurns(starting, event('turn_queue_run_now', { queued_id: 'first' })) === starting, 'replayed promotions should not change the row reference')
+queue = updateQueuedTurns(queue, event('turn_started', { queued_id: 'first' }))
+assert(queue.length === 0, 'a start removes the promoted row')
 
 const held: QueuedTurn = { queued_id: 'held', session_id: 'chat-1', prompt: 'Keep this request', file_ids: ['attachment-1'], promoted: true }
 const uncertain: QueuedTurn = { ...held, queued_id: 'uncertain', paused: true, pause_reason: 'delivery_uncertain' }
@@ -125,7 +129,12 @@ assert(updateQueuedTurns(waiting, { ...nativeGoalSteer, queued_id: null }) === w
 assert(updateQueuedTurns(waiting, { ...nativeGoalSteer, queued_id: 'unknown' }) === waiting, 'unknown native steering identity must preserve the existing queue reference')
 
 const drained = updateQueuedTurns(waiting, event('turn_queue_run_now', { queued_id: 'second', superseded_queued_ids: ['first'] }))
-assert(drained.length === 1 && drained[0] === waiting[2], 'run now must remove the exact selected and superseded IDs while retaining unrelated incoming deliveries')
+assert(drained.length === 2 && drained[0].queued_id === 'second' && drained[0].promoted && drained[1] === waiting[2], 'remove superseded rows and preserve the starting and unrelated rows')
+const claudeReceipt = event('turn_steered', { queued_id: 'second', backend: 'claude', run_id: 'run', native_steer: true, native_followup: true, provider_user_authored: true, provider_message_id: 'message' })
+assert(updateQueuedTurns(drained, claudeReceipt)[0] === waiting[2], 'a native Claude follow-up clears the exact promoted row')
+for (const patch of [{ type: 'turn_steer_requested' }, { provider_message_id: '' }, { native_followup: false }, { provider_user_authored: false }, { run_id: '' }]) {
+  assert(updateQueuedTurns(drained, { ...claudeReceipt, ...patch }) === drained, 'partial Claude follow-up evidence cannot remove a queued item')
+}
 assert(updateQueuedTurns(waiting, event('turn_queue_run_now', { queued_id: 'unknown', superseded_queued_ids: ['first', 'first', 'missing'] })).map(turn => turn.queued_id).join(',') === 'second,handoff', 'supersession remains effective if the selected row already left the local queue')
 assert(updateQueuedTurns(waiting, event('unrelated_event', { superseded_queued_ids: ['first', 'second'] })) === waiting, 'unrelated events cannot use retained supersession metadata to remove queued messages')
 assert(updateQueuedTurns(waiting, event('turn_queue_run_now', { superseded_queued_ids: ['first'] })) === waiting, 'run-now metadata without its exact selected identity must not drain rows')

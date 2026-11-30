@@ -48,7 +48,7 @@ import { chooseNewChatBackend, newChatRecoveryInput } from '../lib/new-chat-reco
 import { reconcileHealthActiveSessions } from '../lib/active-sessions'
 import { shouldAutoConnectServer } from '../lib/first-launch'
 import { SNAPSHOT_CACHE_VERSION, shouldReplaceCachedTimeline, snapshotLatestSeq } from '../lib/history'
-import { crossChatQueueRefreshSessionId, isNativeGoalSteerEvent, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, updateQueuedTurns } from '../lib/queue'
+import { crossChatQueueRefreshSessionId, isQueuedTurnAdmission, isQueuedTurnStarting, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, updateQueuedTurns } from '../lib/queue'
 import { QueueReconciliationState } from '../lib/queue-reconciliation'
 import { isAgentActivityEvent } from '../lib/codex-controls'
 import { notificationForEvent, notificationForSessionUpdate, notificationLevelRank, type AgentNotification } from '../lib/notification-levels'
@@ -387,10 +387,11 @@ function settleOriginQueuedRun(origin: TurnOrigin, id: string, response: QueuedR
     queued_id: id, tone: response.deferred ? 'info' : 'error',
     message: response.message?.trim() || 'The message is still queued.',
   }
-  if (status?.delivery_uncertain && originIsVisible(origin, get()) && get().snapshots[origin.sessionId]?.events.some(event =>
-    event.queued_id === id && (event.type === 'turn_started' || isNativeGoalSteerEvent(event)))) status = undefined
-  updateOriginComposer(origin, state => ({ queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, origin.sessionId, status) }), set, get)
-  return !status
+  const admitted = !!status && originIsVisible(origin, get()) && queueShowsAdmission(get().snapshots[origin.sessionId], id)
+  updateOriginComposer(origin, state => ({
+    queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, origin.sessionId, admitted ? undefined : status),
+  }), set, get)
+  return admitted ? !response?.deferred && response?.ok !== false : !status
 }
 
 function departedTurns(profileId: string): TurnOrigin[] {
@@ -3112,6 +3113,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async updateQueued(sessionId, queuedId, prompt, chatReferences, expectedGeneration, teamReferencesInput) {
     const queued = get().snapshots[sessionId]?.queuedTurns.find(turn => turn.queued_id === queuedId)
+    if (queued && isQueuedTurnStarting(queued)) return false
     if (queued && !isUserQueuedTurn(queued)) {
       set({ error: 'Incoming agent deliveries are immutable and cannot be edited.' })
       return false
@@ -3209,6 +3211,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async removeQueued(sessionId, queuedId, expectedGeneration) {
     const queued = get().snapshots[sessionId]?.queuedTurns.find(turn => turn.queued_id === queuedId)
+    if (queued && isQueuedTurnStarting(queued)) return false
     if (queued && !isUserQueuedTurn(queued)) {
       set({ error: 'Incoming agent deliveries are immutable and cannot be removed.' })
       return false
@@ -3266,6 +3269,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async moveQueued(sessionId, queuedId, direction, expectedGeneration) {
     const turns = get().snapshots[sessionId]?.queuedTurns ?? []
     const index = turns.findIndex(turn => turn.queued_id === queuedId)
+    if (index >= 0 && isQueuedTurnStarting(turns[index])) return false
     if (index >= 0 && !isUserQueuedTurn(turns[index])) {
       set({ error: 'Incoming agent deliveries are immutable and cannot be moved.' })
       return false
@@ -3319,6 +3323,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const inFlightKey = origin.key
     const pending = queuedRunInFlight.get(inFlightKey)
     if (pending) return pending.queuedId === queuedId ? pending.promise : false
+    if (queuedTurns.some(isQueuedTurnStarting)) return false
     const delivery = scope.client.retainTurnDelivery(sessionId, { queuedId })
     set(state => {
       const pendingQueuedRunIds = new Set(state.pendingQueuedRunIds)
@@ -3362,6 +3367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (!current() && !navigatingFrom(scope)) return false
+      const alreadyAdmitted = (superseded?: string[]) => queueShowsAdmission(get().snapshots[sessionId], queuedId, superseded)
       let response: QueuedRunNowResponse
       try {
         response = await delivery.runQueuedNow(queuedId)
@@ -3371,21 +3377,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           return false
         }
         if (isStaleConnectionError(error, scope)) return false
+        if (current() && alreadyAdmitted()) return true
         const deliveryUncertain = queuedRunDeliveryUncertain(error)
         const reconciledTurns = await refreshSnapshotQueue(scope, sessionId, set, get, current).catch(() => null)
         if (navigatingFrom(scope)) return settleOriginQueuedRun(origin, queuedId, undefined, error, set, get)
         if (!current()) return false
+        if (alreadyAdmitted()) return true
         if (deliveryUncertain) {
-          const admitted = reconciledTurns && !reconciledTurns.some(turn => turn.queued_id === queuedId)
-            && get().snapshots[sessionId]?.events.some(event => event.queued_id === queuedId
-              && (event.type === 'turn_started' || isNativeGoalSteerEvent(event)))
-          if (admitted) {
-            // An exact admission may overtake the HTTP error. Do not recreate
-            // uncertainty, or mark a possibly completed run active again.
-            set(state => ({ queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId) }))
-            if (get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
-            return true
-          }
           set(state => ({
             queuedRunStatus: queuedRunStatusMap(
               state.queuedRunStatus,
@@ -3395,10 +3393,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           }))
           return false
         }
-        if (reconciledTurns && !reconciledTurns.some(value => value.queued_id === queuedId)) {
-          markQueuedRunAccepted(scope, sessionId, set, get)
-          return true
-        }
+        // A different client can remove the item before this request arrives.
+        // An empty queue cannot start the chat's running indicator.
+        if (reconciledTurns && !reconciledTurns.some(value => value.queued_id === queuedId)) return false
         set(state => ({
           queuedRunStatus: queuedRunStatusMap(
             state.queuedRunStatus,
@@ -3414,6 +3411,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       if (navigatingFrom(scope)) return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
       if (!current()) return false
+      const accepted = response.ok !== false && !response.deferred
+      // When the stream already removed and admitted this exact message, it
+      // also owns the running indicator, including any later finish event.
+      if (alreadyAdmitted(response.superseded_queued_ids)) return accepted
 
       let reconciledTurns: QueuedTurn[] | null
       try {
@@ -3421,6 +3422,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } catch (error) {
         if (navigatingFrom(scope)) return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
         if (!current() || isStaleConnectionError(error, scope)) return false
+        if (alreadyAdmitted(response.superseded_queued_ids)) return accepted
         const message = response.deferred
           ? 'Run now was deferred, but the latest queue could not be confirmed. Refresh the chat before retrying.'
           : `Run now was accepted, but AgentsDock could not refresh the queue. Refresh the chat before retrying. ${errorMessage(error)}`
@@ -3437,9 +3439,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
       }
       if (!current() || !reconciledTurns) return false
+      if (alreadyAdmitted(response.superseded_queued_ids)) return accepted
 
       const remainingTurn = reconciledTurns.find(value => value.queued_id === queuedId)
-      if (response.ok !== false && !response.deferred && remainingTurn?.paused && remainingTurn.pause_reason !== 'delivery_uncertain') {
+      if (accepted && remainingTurn && isQueuedTurnStarting(remainingTurn)) return true
+      if (accepted && remainingTurn?.paused && remainingTurn.pause_reason !== 'delivery_uncertain') {
         set(state => ({
           queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
             queued_id: queuedId,
@@ -4739,7 +4743,7 @@ function applyLiveEvent(scope: ConnectionScope, event: Event, set: (value: Parti
     } : {}
     if (!snapshot) return { activeSessionIds: active, sessions, profiles, ...selectedSync }
     const queuedTurns = acceptQueueEvent ? updateQueuedTurns(snapshot.queuedTurns, event) : snapshot.queuedTurns
-    const queuedRunStatus = acceptQueueEvent || event.type === 'turn_started' || isNativeGoalSteerEvent(event)
+    const queuedRunStatus = acceptQueueEvent || isQueuedTurnAdmission(event)
       ? queuedRunStatusForEvent(state.queuedRunStatus, sessionId, queuedTurns, event, state.pendingQueuedRunIds)
       : state.queuedRunStatus
     // Queue, job and subagent bookkeeping must still update their dedicated
@@ -4919,6 +4923,11 @@ function queuedRunStatusMap(
   return next
 }
 
+function queueShowsAdmission(snapshot: Snapshot | undefined, queuedId: string, superseded?: string[]): boolean {
+  return !!snapshot && !snapshot.queuedTurns.some(turn => turn.queued_id === queuedId || superseded?.includes(turn.queued_id))
+    && snapshot.events.some(event => event.queued_id === queuedId && isQueuedTurnAdmission(event))
+}
+
 function queuedRunFailureStatus(queuedId: string, error: unknown, queueConfirmed: boolean): QueuedRunStatus {
   const detail = errorMessage(error).trim()
   const genericInternalError = /^500(?:\s+internal server error)?$/i.test(detail)
@@ -5031,7 +5040,7 @@ function reconcileQueuedRunStatus(
 ): Record<string, QueuedRunStatus | undefined> {
   const status = current[sessionId]
   if (status?.delivery_uncertain && events?.some(event => event.queued_id === status.queued_id &&
-    (event.type === 'turn_started' || isNativeGoalSteerEvent(event)))) return queuedRunStatusMap(current, sessionId)
+    isQueuedTurnAdmission(event))) return queuedRunStatusMap(current, sessionId)
   if (
     !status
     || status.delivery_uncertain
@@ -5049,7 +5058,7 @@ function queuedRunStatusForEvent(
 ): Record<string, QueuedRunStatus | undefined> {
   if (current[sessionId]?.delivery_uncertain
     && event.queued_id === current[sessionId]?.queued_id
-    && (event.type === 'turn_started' || isNativeGoalSteerEvent(event))) {
+    && isQueuedTurnAdmission(event)) {
     return queuedRunStatusMap(current, sessionId)
   }
   const reconciled = reconcileQueuedRunStatus(current, sessionId, queuedTurns)

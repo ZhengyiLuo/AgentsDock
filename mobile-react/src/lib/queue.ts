@@ -54,7 +54,12 @@ export function crossChatQueueRefreshSessionId(event: Event): string | null {
     ? event.session_id : null
 }
 
-/** Mobile hides a promoted row until admission. Stop may return it to the queue. */
+/** Older snapshots can retain the promotion flag after Stop has paused it. */
+export function isQueuedTurnStarting(turn: QueuedTurn): boolean {
+  return turn.promoted === true && turn.paused !== true
+}
+
+/** A Stop can mention queued items absent from a partial local snapshot. */
 export function pausedQueueNeedsRefresh(turns: readonly QueuedTurn[], event: Event): boolean {
   if (event.type !== 'turn_queue_paused') return false
   const ids = event.queued_ids ?? (event.queued_id ? [event.queued_id] : [])
@@ -67,6 +72,14 @@ export function isNativeGoalSteerEvent(event: Event): boolean {
     && event.native_goal_steer === true && event.native_steer === true
     && event.backend === 'codex' && event.purpose === 'codex_goal_resume'
     && event.provider_user_authored === true && Boolean(event.run_id?.trim())
+}
+
+/** Admission removes only the item whose queued ID is present on this event. */
+export function isQueuedTurnAdmission(event: Event): boolean {
+  return event.type === 'turn_started' || isNativeGoalSteerEvent(event)
+    || (event.type === 'turn_steered' && event.backend === 'claude' && event.native_steer === true
+      && event.native_followup === true && event.provider_user_authored === true && !!event.run_id?.trim()
+      && !!event.provider_message_id?.trim())
 }
 
 /** Position hints do not prove removal; mismatched membership needs a full read. */
@@ -135,11 +148,16 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
     }
     return [...current.filter(value => value.queued_id !== turn.queued_id), turn].sort(queueSort)
   }
-  if ((event.type === 'turn_unqueued' || event.type === 'turn_started' || isNativeGoalSteerEvent(event)) && event.queued_id) {
+  if ((event.type === 'turn_unqueued' || isQueuedTurnAdmission(event)) && event.queued_id) {
     return removeQueuedIds(current, new Set([event.queued_id]))
   }
   if (event.type === 'turn_queue_run_now' && event.queued_id) {
-    return removeQueuedIds(current, new Set([event.queued_id, ...(event.superseded_queued_ids ?? [])]))
+    const remaining = removeQueuedIds(current, new Set(event.superseded_queued_ids ?? []))
+    const index = remaining.findIndex(turn => turn.queued_id === event.queued_id)
+    if (index < 0 || isQueuedTurnStarting(remaining[index])) return remaining
+    const next = remaining.slice()
+    next[index] = { ...next[index], promoted: true, paused: false, pause_reason: null }
+    return next
   }
   if (event.type === 'turn_queue_updated' && event.queued_id) {
     return current.map(value => value.queued_id === event.queued_id ? {

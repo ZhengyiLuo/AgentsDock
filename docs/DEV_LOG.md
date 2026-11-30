@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-11-30 — Mobile Run now feedback
+
+- **Run now** keeps its tap target in place and shows **Sending…** immediately.
+  When the server promotes the message, the same row shows **Starting…**
+  until it is admitted. Stop returns it to the queue in place.
+- Running a queued message preserves the timeline’s reading position.
+  A delayed receipt no longer restarts a finished chat’s running indicator.
+- Fold the queue to see the first message in one line. Its **Run now** action
+  stays available when that message is eligible.
+
 ## 2026-11-30 — Switch mobile servers during a send
 
 - Open another saved server while a message or **Run now** is awaiting its

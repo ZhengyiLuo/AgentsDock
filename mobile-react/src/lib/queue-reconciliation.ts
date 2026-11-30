@@ -1,5 +1,5 @@
 import type { Event } from '../types'
-import { crossChatQueueRefreshSessionId, isNativeGoalSteerEvent } from './queue'
+import { crossChatQueueRefreshSessionId, isQueuedTurnAdmission } from './queue'
 
 /**
  * One session's queue observations within one validated connection/server scope.
@@ -46,8 +46,7 @@ function eventAffectsQueueObservation(event: Event): boolean {
   return event.type === 'turn_queued'
     || event.type === 'turn_queue_delivery_fenced'
     || event.type === 'turn_unqueued'
-    || event.type === 'turn_started'
-    || isNativeGoalSteerEvent(event)
+    || isQueuedTurnAdmission(event)
     || event.type === 'turn_queue_run_now'
     || event.type === 'turn_queue_updated'
 }

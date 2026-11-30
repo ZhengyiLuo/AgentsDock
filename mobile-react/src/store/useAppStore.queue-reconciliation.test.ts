@@ -167,6 +167,78 @@ try {
     assert.equal(useAppStore.getState().queuedRunStatus[session.id], undefined)
   })
 
+  await test('an accepted promotion stays visible and cannot be sent again before admission', async () => {
+    reset([first, second])
+    let posts = 0
+    client.runQueuedNow = async () => { posts++; return { ok: true, queued_id: first.queued_id } }
+    publicQueue = [{ ...first, promoted: true }, second]
+    assert.equal(await useAppStore.getState().runQueuedNow(session.id, first.queued_id), true)
+    assert.equal(useAppStore.getState().queuedRunStatus[session.id], undefined)
+    assert.deepEqual(queuedIds(), ['first', 'second'])
+    assert.equal(await useAppStore.getState().runQueuedNow(session.id, first.queued_id), false)
+    assert.equal(await useAppStore.getState().runQueuedNow(session.id, second.queued_id), false)
+    assert.equal(posts, 1)
+    emit(event('turn_started', { queued_id: first.queued_id }))
+    assert.deepEqual(queuedIds(), ['second'])
+  })
+
+  await test('an exact live admission settles Run now without another read or restarting a finished timer', async () => {
+    for (const kind of ['success', 'rejection', 'uncertain'] as const) {
+      reset()
+      let refreshes = 0
+      useAppStore.setState({ syncSelectedSession: async () => { refreshes += 1 } })
+      const receipt = deferred<void>()
+      client.runQueuedNow = async () => {
+        await receipt.promise
+        if (kind !== 'success') throw new ServerError(409, 'Late receipt', { delivery_uncertain: kind === 'uncertain' })
+        return { ok: true, queued_id: first.queued_id }
+      }
+      const pending = useAppStore.getState().runQueuedNow(session.id, first.queued_id)
+      await flush()
+      emit(event('turn_started', { queued_id: first.queued_id }))
+      emit(event('turn_finished'))
+      publicQueue = []
+      const beforeReceipt = queueCalls
+      const beforeRefresh = refreshes
+      receipt.resolve()
+      assert.equal(await pending, true)
+      assert.equal(queueCalls, beforeReceipt)
+      assert.equal(refreshes, beforeRefresh)
+      assert.equal(useAppStore.getState().activeSessionIds.has(session.id), false)
+    }
+  })
+
+  await test('a receipt still reconciles a superseded sibling even if the selected run is already visible', async () => {
+    reset([first, second])
+    const receipt = deferred<void>()
+    client.runQueuedNow = async () => { await receipt.promise; return { ok: true, superseded_queued_ids: [second.queued_id] } }
+    const pending = useAppStore.getState().runQueuedNow(session.id, first.queued_id)
+    await flush()
+    emit(event('turn_started', { queued_id: first.queued_id }))
+    assert.deepEqual(queuedIds(), [second.queued_id])
+    publicQueue = []
+    receipt.resolve()
+    assert.equal(await pending, true)
+    assert.deepEqual(queuedIds(), [])
+    assert.equal(queueCalls, 1)
+  })
+
+  await test('when another client removes a queued item, a rejected Run now does not start a timer', async () => {
+    reset()
+    useAppStore.setState({ syncSelectedSession: async () => {} })
+    const receipt = deferred<void>()
+    client.runQueuedNow = async () => { await receipt.promise; throw new ServerError(404, 'Queue item not found') }
+    const pending = useAppStore.getState().runQueuedNow(session.id, first.queued_id)
+    await flush()
+    publicQueue = []
+    emit(event('turn_unqueued', { queued_id: first.queued_id }))
+    receipt.resolve()
+    assert.equal(await pending, false)
+    assert.equal(useAppStore.getState().activeSessionIds.has(session.id), false)
+    assert.deepEqual(queuedIds(), [])
+    assert.equal(useAppStore.getState().queuedRunStatus[session.id], undefined)
+  })
+
   await test('an authoritative timeline watermark rejects older queued packets, not newer ones', async () => {
     reset([])
     const covered = seq + 10
