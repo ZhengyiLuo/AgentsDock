@@ -190,6 +190,20 @@ final class DuoInstalledAppTests: XCTestCase {
         // Accessibility exposes the complete string even when a native text
         // view only paints its first line. Read the actual pixels in each card.
         try verifyVisibleMessageEndings()
+        let viewport = item("chat-available-body")
+        let latest = app.buttons["Scroll to latest message"]
+        func visibleTailCount() -> Int {
+            let frame = viewport.frame
+            let tail = [syntheticText(offlineCanary), selectedChatReply(offlineCodexID)]
+            return tail.compactMap { $0 }.filter { frame.intersects($0.frame) }.count
+        }
+        for _ in 0..<4 { viewport.swipeDown(velocity: .fast) }
+        try wait("Past short rows did not replace the wrapped messages") {
+            latest.isHittable && visibleTailCount() == 0
+        }
+        try tap(latest)
+        try wait("Scroll to latest did not restore the cached messages") { visibleTailCount() == 2 }
+        try verifyVisibleMessageEndings()
         let sidebar = item("chat-toggle-sidebar")
         if sidebar.exists && sidebar.isHittable && sidebar.label == "Hide sidebar" {
             try tap(sidebar)

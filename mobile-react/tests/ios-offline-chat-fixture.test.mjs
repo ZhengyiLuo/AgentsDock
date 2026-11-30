@@ -34,7 +34,7 @@ test('offline cache schema is bound to verified source blobs and reviewed storag
 
 test('synthetic fixture is small, offline-labelled, credential-free and contains both production provider layouts', () => {
   const rows = fixtureRows(owned, endpoint)
-  assert.ok(JSON.stringify(rows).length < 12_000)
+  assert.ok(JSON.stringify(rows).length < 25_000)
   assert.equal(rows['agentsdock.react.snapshot-cache-generation'], '5')
   assert.ok(Object.keys(rows).every(key => !key.includes('token')))
   const settings = JSON.parse(rows['agentsdock.react.settings.v2'])
@@ -46,7 +46,9 @@ test('synthetic fixture is small, offline-labelled, credential-free and contains
   for (const snapshot of snapshots) {
     assert.match(snapshot.session.title, /^OFFLINE QA/)
     assert.equal(snapshot.cacheVersion, 5)
-    assert.equal(snapshot.events.length, 2)
+    assert.equal(snapshot.events.length, snapshot.session.backend === 'codex' ? 78 : 2)
+    assert.equal(snapshot.total, snapshot.events.length)
+    assert.deepEqual(snapshot.events.map(event => event.seq), Array.from({ length: snapshot.latestSeq }, (_, i) => i + 1))
     assert.ok(snapshot.events.every(event => event.session_id === snapshot.session.id))
     assert.deepEqual(snapshot.queuedTurns, [])
     assert.deepEqual(snapshot.files, [])
@@ -58,7 +60,7 @@ test('synthetic fixture is small, offline-labelled, credential-free and contains
   }
 })
 
-test('the production timeline projector renders both synthetic messages as a finished user/assistant turn', async () => {
+test('the production timeline projects short recycling history followed by both wrapped messages', async () => {
   const temporary = mkdtempSync(path.join(os.tmpdir(), 'offline-chat-projector-'))
   try {
     // Execute the actual pure production projector without installing mobile
@@ -74,9 +76,14 @@ test('the production timeline projector renders both synthetic messages as a fin
       const snapshot = JSON.parse(value)
       const projected = projectTimeline(snapshot.events, [])
       const messages = projected.filter(row => row.kind === 'message')
-      assert.deepEqual(messages.map(row => row.role), ['user', 'assistant'])
-      assert.equal(rowText(messages[0]), 'Synthetic offline layout fixture. Keep the complete final word visible after rotation. Use the full paragraph width while the chat changes size. Even when the sidebar opens, the final words stay visible here: orchard zebra.')
-      assert.equal(rowText(messages[1]), `This cached reply contains no provider output. Selected chat: ${snapshot.session.backend}. This synthetic reply spans several lines in the chat pane, including after the sidebar changes width. The reply ends with maple garden.`)
+      assert.equal(messages.length, snapshot.events.length)
+      assert.ok(messages.every((row, i) => row.role === (i % 2 ? 'assistant' : 'user')))
+      if (snapshot.session.backend === 'codex') {
+        assert.equal(rowText(messages[0]), 'Cached request 1.')
+        assert.equal(rowText(messages.at(-3)), 'Cached answer 38.')
+      }
+      assert.equal(rowText(messages.at(-2)), 'Synthetic offline layout fixture. Keep the complete final word visible after rotation. Use the full paragraph width while the chat changes size. Even when the sidebar opens, the final words stay visible here: orchard zebra.')
+      assert.equal(rowText(messages.at(-1)), `This cached reply contains no provider output. Selected chat: ${snapshot.session.backend}. This synthetic reply spans several lines in the chat pane, including after the sidebar changes width. The reply ends with maple garden.`)
       assert.ok(!projected.some(row => row.kind === 'trace' && row.active))
     }
   } finally { rmSync(temporary, { recursive: true }) }

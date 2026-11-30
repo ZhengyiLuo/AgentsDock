@@ -47,16 +47,30 @@ export function fixtureRows(owned, endpoint) {
       folderOrder: ['OFFLINE QA'], collapsedFolders: [], drafts: {} }),
     [`agentsdock.react.recent.${namespace}`]: JSON.stringify(sessions.map(session => session.id)),
   }
-  for (const session of sessions) rows[`agentsdock.react.snapshot.${namespace}.${session.id}`] = JSON.stringify({
-    cacheVersion: 5, session, events: [
-      { id: `${session.id}-user`, session_id: session.id, seq: 1, ts: timestamp, type: 'turn_started',
-        run_id: `${session.id}-synthetic-run`,
-        prompt: 'Synthetic offline layout fixture. Keep the complete final word visible after rotation. Use the full paragraph width while the chat changes size. Even when the sidebar opens, the final words stay visible here: orchard zebra.' },
-      { id: `${session.id}-assistant`, session_id: session.id, seq: 2, ts: timestamp, type: 'turn_finished',
-        run_id: `${session.id}-synthetic-run`, result_text: `This cached reply contains no provider output. Selected chat: ${session.backend}. This synthetic reply spans several lines in the chat pane, including after the sidebar changes width. The reply ends with maple garden.` },
-    ], queuedTurns: [], files: [], filesTotal: 0, hasMore: false, total: 2, latestSeq: 2,
-    cachedAt: Date.parse(timestamp),
-  })
+  for (const session of sessions) {
+    const events = []
+    const addTurn = (prompt, result) => {
+      const seq = events.length + 1
+      const base = { session_id: session.id, ts: timestamp, run_id: `${session.id}-run-${seq}` }
+      events.push(
+        { ...base, id: `${session.id}-${seq}`, seq, type: 'turn_started', prompt },
+        { ...base, id: `${session.id}-${seq + 1}`, seq: seq + 1, type: 'turn_finished', result_text: result },
+      )
+    }
+    // Short rows allow the installed-app test to recycle both types of cell
+    // before returning to the long paragraphs in the same cached conversation.
+    if (session.backend === 'codex') {
+      for (let turn = 1; turn <= 38; turn++) addTurn(`Cached request ${turn}.`, `Cached answer ${turn}.`)
+    }
+    addTurn(
+      'Synthetic offline layout fixture. Keep the complete final word visible after rotation. Use the full paragraph width while the chat changes size. Even when the sidebar opens, the final words stay visible here: orchard zebra.',
+      `This cached reply contains no provider output. Selected chat: ${session.backend}. This synthetic reply spans several lines in the chat pane, including after the sidebar changes width. The reply ends with maple garden.`,
+    )
+    rows[`agentsdock.react.snapshot.${namespace}.${session.id}`] = JSON.stringify({
+      cacheVersion: 5, session, events, queuedTurns: [], files: [], filesTotal: 0,
+      hasMore: false, total: events.length, latestSeq: events.length, cachedAt: Date.parse(timestamp),
+    })
+  }
   return rows
 }
 
