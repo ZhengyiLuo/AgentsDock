@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { AppState as NativeAppState } from 'react-native'
 import { client, useAppStore } from '../store/useAppStore'
 import { sideChatSupported, sideQuestionLimit } from '../lib/side-chat'
-import { SideChatController, type SideChatPendingReceipt } from '../lib/side-chat-controller'
+import { SideChatCollectionController, type SideChatSelection } from '../lib/side-chat-collection'
+
+// Keep selection and uncertain request IDs when the sheet closes. Histories
+// and provider work stay on the server. Retiring the client retires its keys.
+const selections = new WeakMap<typeof client, Map<string, SideChatSelection>>()
 
 export function useSideChat(sessionId: string, visible: boolean) {
   const backend = useAppStore(state => state.sessions.find(session => session.id === sessionId)?.backend)
@@ -26,16 +30,23 @@ export function useSideChat(sessionId: string, visible: boolean) {
   if (knownServer.current.owner !== owner || (identity && identity !== knownServer.current.identity)) {
     knownServer.current = { owner, identity }
   }
-  const pendingReceipt = useMemo<SideChatPendingReceipt>(() => ({ current: null }),
-    [owner, knownServer.current.identity])
+  const ownerKey = JSON.stringify([profileId, generation, sessionId, backend, knownServer.current.identity])
+  const memory = useMemo(() => {
+    let owners = selections.get(connection)
+    if (!owners) { owners = new Map(); selections.set(connection, owners) }
+    let selection = owners.get(ownerKey)
+    if (!selection) { selection = { receipts: new Map(), drafts: new Map() }; owners.set(ownerKey, selection) }
+    return selection
+  }, [connection, ownerKey])
   const supported = sideChatSupported(health, backend)
+  const multiple = supported && health?.capabilities?.side_questions?.multiple === true
   const available = Boolean(visible && supported && profileId && selected === sessionId
     && connected && !connecting && !switching && !adopting && connection.isValidated)
   const limit = sideQuestionLimit(health)
 
   // Construct a fresh owner synchronously during render so previous-server
   // data cannot flash for one frame before an effect resets it.
-  const controller = useMemo(() => new SideChatController(connection, sessionId, () => {
+  const controller = useMemo(() => new SideChatCollectionController(connection, sessionId, () => {
     const current = useAppStore.getState()
     return available && client === connection && connection.isValidated
       && connection.validationRevision === validation
@@ -45,14 +56,15 @@ export function useSideChat(sessionId: string, visible: boolean) {
       && current.health?.server_identity === identity && current.health?.server_instance_id === instance
       && current.sessions.find(session => session.id === sessionId)?.backend === backend
       && sideChatSupported(current.health, backend)
-  }, limit, undefined, pendingReceipt), [available, connection, sessionId, validation, profileId, generation, identity, instance, backend, limit, pendingReceipt])
+      && (current.health?.capabilities?.side_questions?.multiple === true) === multiple
+  }, limit, multiple, memory), [available, connection, sessionId, validation, profileId, generation, identity, instance, backend, limit, multiple, memory])
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
 
   useEffect(() => {
     if (!available) return () => controller.dispose()
     controller.activate()
-    const unsubscribe = connection.subscribeSideChatChanges((changedSessionId, revision) => {
-      if (changedSessionId === sessionId && NativeAppState.currentState === 'active') controller.invalidate(revision)
+    const unsubscribe = connection.subscribeSideChatChanges((changedSessionId, revision, id) => {
+      if (changedSessionId === sessionId && NativeAppState.currentState === 'active') controller.invalidate(revision, id)
     })
     const foreground = NativeAppState.addEventListener('change', next => {
       if (next === 'active') void controller.refresh()
@@ -66,8 +78,11 @@ export function useSideChat(sessionId: string, visible: boolean) {
   }, [available, controller, syncStatus])
 
   return {
-    ...state, supported, available,
+    ...state, supported, available, multiple, drafts: memory.drafts,
     offline: !health || !connected || connecting || Boolean(switching) || adopting || !connection.isValidated,
-    refresh: controller.refresh, submit: controller.submit, stop: controller.stop, clear: controller.clear,
+    refresh: controller.refresh, create: controller.create, select: controller.select,
+    submit: (question: string) => controller.activeConversation(state.selectedId)?.submit(question) ?? Promise.resolve(false),
+    stop: (requestId: string) => controller.activeConversation(state.selectedId)?.stop(requestId) ?? Promise.resolve(),
+    clear: () => controller.activeConversation(state.selectedId)?.clear() ?? Promise.resolve(),
   }
 }

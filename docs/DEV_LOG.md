@@ -1,5 +1,17 @@
 # Public development log
 
+## 2026-11-29 — Mobile cross-chat messages and saved Side chats
+
+- Mobile shows outgoing cross-chat messages in purple on the left. Incoming
+  mail appears in purple on the right as soon as it arrives. Adjacent mail
+  from the same chat shares a sender heading and can be expanded individually.
+- Type `@` or `@@` in the message box to choose a chat or Team Network
+  recipient. The selected name stays highlighted in the text, including when
+  editing a queued message.
+- Codex and Claude chats can each keep multiple Side chats. The tab strip
+  preserves each conversation, its draft and its running status on the Duo
+  side panel and in the folded phone layout.
+
 ## 2026-11-29 — Mobile chat navigation and Side chat placement
 
 - The open Duo has its Side chat button at the bottom of the right rail. The

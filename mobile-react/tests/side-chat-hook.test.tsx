@@ -234,6 +234,8 @@ for (const restoredInstance of ['instance-a', 'instance-after-restart']) test(`s
     }] }
   }
   await render()
+  const draft = restoredInstance === 'instance-a' ? 'Question with uncertain acknowledgment' : 'A newer unsent draft'
+  current.drafts.set('side-a', draft)
   await act(async () => { assert.equal(await current.submit('Question with uncertain acknowledgment'), false) })
   assert.equal(api.calls.submits.length, 1)
   assert.equal(api.calls.reads.length, 2, 'a lost acknowledgment gets one reconciliation, never automatic POST replay')
@@ -249,6 +251,7 @@ for (const restoredInstance of ['instance-a', 'instance-after-restart']) test(`s
   })
   assert.equal(useAppStore.getState().profileGeneration, 1)
   assert.equal(current.snapshot?.last_request_id, requestId)
+  assert.equal(current.drafts.get('side-a'), restoredInstance === 'instance-a' ? undefined : draft)
   assert.equal(current.snapshot?.exchanges[0].status, 'completed')
   assert.equal(api.calls.reads.length, 3)
   let accepted = false
@@ -280,4 +283,91 @@ test('StrictMode effect replay cleans old listeners and ignores superseded read 
   assert.equal(api.calls.reads.length, 2)
   assert.deepEqual(api.calls.stops, [])
   assert.deepEqual(api.calls.clears, [])
+})
+
+test('saved side tabs preserve ownership during concurrent replies, clears, foreign updates and remount', async () => {
+  const api = transport()
+  const one = { ...document(19), conversation_id: 'default' }
+  let two = { ...document(0, 'chat-a', 'created'), conversation_id: 'side_created' }
+  let chats = [one]
+  const secondRead = deferred<SyncedSideChat>()
+  let late = false
+  const start = deferred<SyncedSideChat>()
+  let question: SideQuestionInput | undefined
+  const targeted: string[] = []
+  api.connection.listSyncedSideChats = async () => chats
+  api.connection.createSyncedSideChat = async (_session, id) => {
+    two = { ...two, side_chat_id: id }; chats = [one, two]; return two
+  }
+  api.connection.readSyncedSideChat = async (_session, id) => {
+    targeted.push(id!)
+    if (late && id === two.side_chat_id) return secondRead.promise
+    return chats.find(chat => chat.side_chat_id === id)!
+  }
+  api.connection.submitSyncedSideChat = async (_session, input) => { question = input; return start.promise }
+  await act(async () => useAppStore.setState({ health: { ...health, capabilities: { side_questions: { ...health.capabilities.side_questions, multiple: true } } } }))
+  await render()
+  assert.deepEqual(current.chats, [one])
+  const staleFirst = current.submit
+  await act(async () => current.create())
+  assert.equal(current.selectedId, two.side_chat_id)
+  assert.equal(await staleFirst('stale first tab'), false)
+  let sending!: Promise<boolean>
+  await act(async () => { sending = current.submit('Second tab only') })
+  assert.equal(question?.side_chat_id, two.side_chat_id)
+  await act(async () => current.select(one.side_chat_id))
+  assert.equal(current.mutating, false)
+  const request = question!
+  two = { ...two, revision: 1, last_request_id: request.request_id,
+    exchanges: [{ request_id: request.request_id, question: request.question, status: 'running', created_at: 'now', updated_at: 'now' }] }
+  chats = [one, two]
+  await act(async () => { start.resolve(two); assert.equal(await sending, true) })
+  assert.equal(current.snapshot?.side_chat_id, one.side_chat_id)
+  assert.equal(current.chats[1].exchanges[0].status, 'running')
+  late = true
+  await act(async () => { for (const fn of api.observers) (fn as (s: string, n: number, id: string) => void)('chat-a', 2, two.side_chat_id) })
+  assert.equal(targeted.at(-1), two.side_chat_id, 'a sibling must compare its own revision, not the selected revision 19')
+  const completed = { ...two, revision: 2, exchanges: [{ ...two.exchanges[0], status: 'completed' as const, answer: 'Right tab' }] }
+  await act(async () => secondRead.resolve(completed))
+  assert.deepEqual(current.snapshot, one)
+  assert.equal(current.chats[1].exchanges[0].answer, 'Right tab')
+  late = false; chats = [one, completed]
+  await act(async () => current.select(two.side_chat_id))
+  const staleClear = current.clear
+  current.drafts.set(two.side_chat_id, 'draft before clear')
+  current.drafts.set(one.side_chat_id, 'unrelated draft')
+  chats = [one, { ...two, side_chat_id: 'rotated', revision: 3, exchanges: [], last_request_id: null }]
+  await act(async () => current.refresh())
+  assert.equal(current.drafts.has(two.side_chat_id), false)
+  assert.equal(current.drafts.get(one.side_chat_id), 'unrelated draft')
+  assert.equal(current.selectedId, 'rotated', 'clear rotates only this generation and retains tab selection')
+  await act(async () => staleClear())
+  assert.deepEqual(api.calls.clears, [])
+  await act(async () => tree!.unmount())
+  await render()
+  assert.equal(current.selectedId, 'rotated')
+  assert.equal(current.chats[0].revision, 19)
+})
+
+test('uncertain creation retries with the same client id and never destroys the original chat', async () => {
+  const api = transport()
+  const ids: string[] = []
+  const one = document()
+  Object.assign(api.connection, {
+    listSyncedSideChats: async () => [one],
+    createSyncedSideChat: async (_s: string, id: string) => {
+      ids.push(id)
+      if (ids.length === 1) throw new Error('timeout')
+      return document(0, 'chat-a', id)
+    },
+  })
+  useAppStore.setState({ health: { ...health, capabilities: { side_questions: { ...health.capabilities.side_questions, multiple: true } } } })
+  await render()
+  await act(async () => current.create())
+  assert.equal(current.error, 'timeout')
+  assert.deepEqual(current.chats, [one])
+  await act(async () => current.create())
+  assert.equal(ids[0], ids[1])
+  assert.equal(current.selectedId, ids[0])
+  assert.equal(current.chats.length, 2)
 })

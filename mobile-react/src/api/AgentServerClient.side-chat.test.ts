@@ -154,3 +154,32 @@ await test('side invalidations are instance/session-owned and never consume the 
     assert.equal(updates.length, 1)
   } finally { client.dispose(); other.dispose(); globalThis.WebSocket = originalSocket }
 })
+
+await test('collection, create, per-tab reads and cancellation use the same native credentials and validate every ID', async () => {
+  const paths: string[] = []
+  const other = { ...snapshot, side_chat_id: 'new-tab', conversation_id: 'side_new-tab' }
+  await wire((req, res) => {
+    assert.equal(req.headers['x-agentsdock-token'], 'fixture-only-token')
+    assert.equal(req.headers['x-zenithdock-token'], undefined)
+    const path = req.url!.replace('/gateway/api/sessions/chat-a/', '')
+    paths.push(req.method + ' ' + path)
+    let body = ''
+    req.on('data', chunk => { body += chunk })
+    req.on('end', () => {
+      if (req.method === 'POST') assert.deepEqual(JSON.parse(body), { side_chat_id: 'new-tab' })
+      res.writeHead(req.method === 'POST' ? 201 : 200)
+      res.end(JSON.stringify(path === 'side-chats' && req.method === 'GET'
+        ? { session_id: 'chat-a', side_chats: [snapshot, other] } : other))
+    })
+  }, async client => {
+    assert.deepEqual(await client.listSyncedSideChats('chat-a'), [snapshot, other])
+    assert.deepEqual(await client.createSyncedSideChat('chat-a', 'new-tab'), other)
+    assert.deepEqual(await client.readSyncedSideChat('chat-a', 'new-tab'), other)
+    assert.deepEqual(await client.stopSyncedSideChat('chat-a', 'request', 'new-tab'), other)
+    await assert.rejects(client.readSyncedSideChat('chat-a', 'wrong-tab'), /invalid_response/)
+    await assert.rejects(client.createSyncedSideChat('chat-a', '../'), /invalid_request/)
+    await assert.rejects(client.stopSyncedSideChat('chat-a', 'request', '/'), /invalid_request/)
+  })
+  assert.deepEqual(paths, ['GET side-chats', 'POST side-chats', 'GET side-chats/new-tab',
+    'DELETE side-chat/requests/request?side_chat_id=new-tab', 'GET side-chats/wrong-tab'])
+})

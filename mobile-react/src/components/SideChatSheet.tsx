@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { ChevronDown, ChevronRight, RefreshCw, Send, Square, Trash2 } from 'lucide-react-native'
+import { ChevronDown, ChevronRight, Plus, RefreshCw, Send, Square, Trash2 } from 'lucide-react-native'
 import { useSideChat } from '../hooks/useSideChat'
 import { t } from '../i18n'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -45,13 +45,28 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   onClose: () => void
 }) {
   const colors = usePalette()
-  const [draft, setDraft] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const { drafts } = state
+  const [, refreshDraft] = useReducer((revision: number) => revision + 1, 0)
+  const [submittingIds, setSubmittingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const sending = useRef(new Set<string>())
   const input = useRef<TextInput>(null)
-  const scroll = useRef<ScrollView>(null)
-  const nearBottom = useRef(true)
+  const inputFocused = useRef(false)
+  const historyPositions = useRef(new Map<string, HistoryPosition>())
   const mounted = useRef(true)
-  const sending = useRef(false)
+  // A transient reconnect clears the server snapshot. Keep the unsent text
+  // linked to its last known tab until the server reports its selection again.
+  const selectedId = state.selectedId ?? state.snapshot?.side_chat_id ?? null
+  const lastSelection = useRef({ drafts, id: selectedId })
+  if (selectedId || drafts !== lastSelection.current.drafts) lastSelection.current = { drafts, id: selectedId }
+  const tabId = selectedId ?? lastSelection.current.id
+  const draft = tabId ? drafts.get(tabId) ?? '' : ''
+  const submitting = tabId != null && submittingIds.has(tabId)
+  const setDraft = (value: string) => {
+    if (!tabId) return
+    if (value) drafts.set(tabId, value)
+    else drafts.delete(tabId)
+    refreshDraft()
+  }
   const confirmingClear = useRef(false)
   const closing = useRef(false)
   const currentState = useRef(state)
@@ -77,20 +92,20 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
     onClose()
   }
   const send = async () => {
-    if (!canSend || sending.current) return
-    sending.current = true
-    setSubmitting(true)
+    if (!canSend || !tabId || sending.current.has(tabId) || currentState.current.snapshot?.side_chat_id !== tabId) return
+    sending.current.add(tabId)
+    setSubmittingIds(new Set(sending.current))
     try {
       const accepted = await state.submit(question)
-      if (mounted.current && accepted) {
-        // The server accepting a request is not the same as finishing a reply.
-        // Do not erase a newer draft while the first request is in flight.
-        setDraft(value => value.trim() === question ? '' : value)
-        nearBottom.current = true
+      if (accepted) {
+        // The result belongs to the tab that submitted, even if another tab
+        // is open or the sheet closed before the server acknowledged it.
+        if (drafts.get(tabId) === draft) drafts.delete(tabId)
+        historyPositions.current.set(tabId, { atBottom: true, offset: 0 })
       }
     } finally {
-      sending.current = false
-      if (mounted.current) setSubmitting(false)
+      sending.current.delete(tabId)
+      if (mounted.current) setSubmittingIds(new Set(sending.current))
     }
   }
   const confirmClear = () => {
@@ -135,11 +150,9 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
         <IconButton icon={Trash2} label="Clear side chat" testID="side-chat-clear" disabled={!canClear} onPress={confirmClear} />
         <SheetCloseButton label="Close side chat" testID="side-chat-close" onPress={close} />
       </View>
+      {state.multiple && <SideChatTabs state={state} />}
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} automaticOffset>
-        <ScrollView ref={scroll} testID="side-chat-scroll" style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
-          scrollEventThrottle={100}
-          onScroll={event => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; nearBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80 }}
-          onContentSizeChange={() => { if (nearBottom.current) scroll.current?.scrollToEnd({ animated: false }) }}>
+        <SideChatHistory key={tabId ?? 'loading'} tabId={tabId} positions={historyPositions.current}>
           {(!pane || !exchanges.length) && <Text style={[styles.bodyText, { color: colors.muted }]} localize>Ask using this chat's native context without interrupting the main reply.</Text>}
           {(!pane || !exchanges.length) && <Text style={[styles.caption, { color: colors.muted }]} localize>Side replies may use tools in the same workspace.</Text>}
           {state.offline ? <Text testID="side-chat-offline" accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.orange }]} localize>Reconnect to this server to use side chat. Saved replies reload when connected.</Text>
@@ -164,7 +177,7 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             </Pressable>
             <Text style={[styles.caption, { color: colors.muted }]} localize>Reload checks the server; it does not resend your question.</Text>
           </View> : null}
-        </ScrollView>
+        </SideChatHistory>
         <View style={[styles.composer, pane && { paddingBottom: Math.max(spacing.md, pane.bottomInset) }, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
           {running ? <View style={styles.runningRow}>
             {!pane && <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>The main chat keeps running. Closing this sheet does not stop the side reply.</Text>}
@@ -173,8 +186,10 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             </Pressable>
           </View> : null}
           <View style={pane && styles.paneInputRow}>
-            <TextInput ref={input} testID="side-chat-question" accessibilityLabel="Side chat question" placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} value={draft} onChangeText={setDraft} multiline scrollEnabled
-            editable={state.supported && state.available} textAlignVertical="top" style={[styles.input, pane && styles.paneInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} placeholderTextColor={colors.muted} />
+            <TextInput ref={input} testID="side-chat-question" key={tabId ?? 'loading'} autoFocus={inputFocused.current}
+            onFocus={() => { inputFocused.current = true }} onBlur={() => { inputFocused.current = false }}
+            accessibilityLabel="Side chat question" placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} value={draft} onChangeText={setDraft} multiline scrollEnabled
+            editable={Boolean(tabId) && state.supported && state.available} textAlignVertical="top" style={[styles.input, pane && styles.paneInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} placeholderTextColor={colors.muted} />
             {pane && sendButton}
           </View>
           {tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null}
@@ -198,6 +213,77 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
       </SafeAreaView>
     </SafeAreaProvider>
   </Modal>
+}
+
+function SideChatTabs({ state }: { state: SideChatState }) {
+  const colors = usePalette()
+  const list = useRef<ScrollView>(null)
+  const frames = useRef(new Map<string, { x: number; width: number }>())
+  const viewport = useRef({ width: 0, x: 0 })
+  const revealSelection = useCallback(() => {
+    const frame = state.selectedId ? frames.current.get(state.selectedId) : undefined
+    const { width, x } = viewport.current
+    if (!frame || !width) return
+    if (frame.x < x || frame.x + frame.width > x + width) {
+      list.current?.scrollTo({ x: frame.x < x ? frame.x : frame.x + frame.width - width, animated: false })
+    }
+  }, [state.selectedId])
+  useLayoutEffect(revealSelection, [revealSelection])
+  const canCreate = state.available && !state.creating && state.chats.length > 0
+  return <View style={[styles.tabsRow, { borderBottomColor: colors.border }]}>
+    <ScrollView ref={list} horizontal accessibilityRole="tablist" accessibilityLabel={t('Side chats')} testID="side-chat-tabs"
+      style={styles.tabs} contentContainerStyle={styles.tabsContent} showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="always" keyboardDismissMode="none" scrollEventThrottle={16}
+      onLayout={event => { viewport.current.width = event.nativeEvent.layout.width; revealSelection() }}
+      onScroll={event => { viewport.current.x = event.nativeEvent.contentOffset.x }}>
+      {state.chats.map((chat, index) => {
+        const id = chat.side_chat_id
+        const selected = id === state.selectedId
+        const running = chat.exchanges.some(exchange => exchange.status === 'running')
+        const label = t('Chat {number}', { number: index + 1 })
+        return <Pressable key={chat.conversation_id ?? id} testID={`side-chat-tab-${id}`} accessibilityRole="tab" accessibilityLabel={label}
+          accessibilityValue={running ? { text: t('Working') } : undefined}
+          accessibilityState={{ selected, disabled: !state.available }} disabled={!state.available}
+          onLayout={event => { frames.current.set(id, event.nativeEvent.layout); if (selected) revealSelection() }}
+          onPress={() => { if (!selected) state.select(id) }}
+          style={({ pressed }) => [styles.tabHit, { opacity: pressed ? 0.65 : 1 }]}>
+          <View style={[styles.tabFace, { backgroundColor: selected ? colors.raised : 'transparent', borderColor: selected ? colors.border : 'transparent' }]}>
+            <Text numberOfLines={1} style={[styles.tabText, { color: selected ? colors.text : colors.muted }]}>{label}</Text>
+            {running ? <ActivityIndicator testID={`side-chat-tab-running-${id}`} size="small" color={colors.blue} /> : null}
+          </View>
+        </Pressable>
+      })}
+    </ScrollView>
+    <Pressable testID="side-chat-new" accessibilityRole="button" accessibilityLabel={t('New side chat')}
+      accessibilityState={{ disabled: !canCreate, busy: state.creating }} disabled={!canCreate} onPress={() => { void state.create() }}
+      style={({ pressed }) => [styles.newTab, { opacity: pressed || !canCreate ? 0.45 : 1 }]}>
+      {state.creating ? <ActivityIndicator size="small" color={colors.blue} /> : <Plus size={18} color={colors.text} />}
+    </Pressable>
+  </View>
+}
+
+type HistoryPosition = { atBottom: boolean; offset: number }
+
+function SideChatHistory({ tabId, positions, children }: {
+  tabId: string | null; positions: Map<string, HistoryPosition>; children: ReactNode
+}) {
+  const scroll = useRef<ScrollView>(null)
+  const restored = useRef(false)
+  return <ScrollView ref={scroll} testID="side-chat-scroll" style={styles.scroll} contentContainerStyle={styles.content}
+    keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" scrollEventThrottle={100}
+    onScroll={event => {
+      if (!tabId || !restored.current) return
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+      positions.set(tabId, { atBottom: contentSize.height - contentOffset.y - layoutMeasurement.height < 80, offset: contentOffset.y })
+    }}
+    onContentSizeChange={() => {
+      const position = tabId ? positions.get(tabId) : undefined
+      if (!position || position.atBottom) scroll.current?.scrollToEnd({ animated: false })
+      else if (!restored.current) scroll.current?.scrollTo({ y: position.offset, animated: false })
+      restored.current = true
+    }}>
+    {children}
+  </ScrollView>
 }
 
 function ActivityGroup({ items, live, fontScale }: { items: Activity[]; live: boolean; fontScale: number }) {
@@ -252,6 +338,13 @@ const styles = StyleSheet.create({
   paneInput: { flex: 1, minWidth: 0 },
   paneSend: { width: 44, minWidth: 44, paddingHorizontal: 0 },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
+  tabsRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
+  tabs: { flex: 1, minWidth: 0 },
+  tabsContent: { alignItems: 'center', gap: spacing.xs },
+  tabHit: { minHeight: 44, justifyContent: 'center' },
+  tabFace: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, minHeight: 30, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sm },
+  tabText: { fontSize: 13, fontWeight: fontWeight.semibold },
+  newTab: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headerCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   title: { ...typography.title, fontWeight: fontWeight.semibold },
   body: { flex: 1, minHeight: 0 },

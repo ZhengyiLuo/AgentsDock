@@ -10,16 +10,17 @@ import { radius, usePalette } from '../theme'
 import { Text, TextInput } from './AppText'
 import { SheetCloseButton } from './ui'
 
-export function TeamTargetPicker({ visible, width, query, sourceSessionId, referenceLimitReached, onQueryChange, onSelect, onClose, onDidDismiss }: {
+export function TeamTargetPicker({ visible, width, query, inlineHeight, sourceSessionId, referenceLimitReached, onQueryChange, onSelect, onClose, onDidDismiss }: {
+  inlineHeight?: number
   visible: boolean
   width: number
   query: string
   sourceSessionId: string
   referenceLimitReached: boolean
-  onQueryChange: (query: string) => void
+  onQueryChange?: (query: string) => void
   onSelect: (candidate: TeamMentionCandidate) => boolean
   onClose: () => void
-  onDidDismiss: () => void
+  onDidDismiss?: () => void
 }) {
   const colors = usePalette()
   const health = useAppStore(state => state.health)
@@ -93,15 +94,21 @@ export function TeamTargetPicker({ visible, width, query, sourceSessionId, refer
     if (!currentCandidates.current.includes(candidate)) return
     selected.current = onSelect(candidate)
   }
-  return <Modal visible={visible} animationType="slide" presentationStyle={Platform.OS === 'ios' ? width >= 720 ? 'formSheet' : 'pageSheet' : 'fullScreen'} allowSwipeDismissal onShow={() => search.current?.focus()} onRequestClose={onClose} onDismiss={onDidDismiss}>
-    {visible ? <SafeAreaView edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']} style={[styles.safe, { backgroundColor: colors.background }]} onAccessibilityEscape={onClose}>
+  if (!visible) return null
+  const inline = inlineHeight !== undefined
+  const body = <>
+      {inline ? <View style={{ alignItems: 'flex-end' }}><SheetCloseButton onPress={onClose} label="Close Team Network recipient picker" testID="team-target-picker-close" /></View> : <>
       <View style={[styles.header, { borderColor: colors.border }]}><View style={styles.heading}><Text style={[styles.title, { color: colors.text }]} localize>Team Network recipient</Text><Text style={[styles.subtitle, { color: colors.muted }]} localize>Choose a server inbox{bulletinAvailable || allServersAvailable ? ', Bulletin, or supported Team broadcast' : ''} for this agent to contact.</Text></View><SheetCloseButton onPress={onClose} label="Close Team Network recipient picker" testID="team-target-picker-close" /></View>
       <View style={[styles.search, { backgroundColor: colors.surface, borderColor: colors.border }]}><Search size={17} color={colors.muted} /><TextInput ref={search} testID="team-target-search" accessibilityLabel="Search Team Network recipients" value={query} onChangeText={onQueryChange} placeholder="Search servers" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text }]} autoCorrect={false} returnKeyType="search" onSubmitEditing={dismissAppKeyboard} /></View>
+      </>}
       {loading ? <View style={styles.notice} testID="team-target-loading"><ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }} localize>Loading recipients…</Text></View> : null}
       {error ? <View style={styles.notice} accessibilityRole="alert"><Text testID="team-target-error" style={{ color: colors.red }}>{error}</Text><Pressable accessibilityRole="button" testID="team-target-retry" onPress={() => { selectionCurrent.current = null; setCandidates([]); setRetry(value => value + 1) }} style={styles.retry}><Text style={{ color: colors.blue }} localize>Retry</Text></Pressable></View> : null}
       {referenceLimitReached ? <Text accessibilityRole="alert" style={[styles.notice, { color: colors.red }]} localize>Remove a recipient before adding another.</Text> : null}
-      <FlatList testID="team-target-list" data={loading || error ? [] : targets} keyExtractor={candidate => candidate.id} keyboardShouldPersistTaps="always" keyboardDismissMode="on-drag" onScrollBeginDrag={dismissAppKeyboard} contentContainerStyle={styles.list} ListEmptyComponent={!loading && !error ? <View style={{ gap: 8 }}><Text style={{ color: colors.muted }} localize>No matching recipients. Try another name or refresh Team Network.</Text><Pressable testID="team-target-refresh" accessibilityRole="button" accessibilityLabel="Refresh Team Network recipients" onPress={() => { selectionCurrent.current = null; setCandidates([]); setRetry(value => value + 1) }} style={styles.retry}><Text style={{ color: colors.blue }} localize>Refresh</Text></Pressable></View> : null} renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={`Reference ${item.label} in ${item.teamName}`} accessibilityState={{ disabled: referenceLimitReached }} disabled={referenceLimitReached} onPress={() => choose(item)} style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.raised : colors.surface, borderColor: colors.border, opacity: referenceLimitReached ? 0.45 : 1 }]}><Mail size={22} color={colors.blue} /><View style={styles.heading}><Text style={[styles.name, { color: colors.text }]}>{item.label}</Text><Text style={[styles.subtitle, { color: colors.muted }]} localize>{item.teamName} · {item.target.recipient_kind === 'all' ? 'Bulletin' : item.target.recipient_kind === 'all_servers' ? 'All server inboxes' : 'Server inbox'}</Text>{item.hint ? <Text style={[styles.subtitle, { color: colors.muted }]}>{item.hint}</Text> : null}{item.code ? <Text style={[styles.subtitle, { color: colors.blue }]}>{item.code}</Text> : null}</View></Pressable>} />
-    </SafeAreaView> : null}
+      <FlatList testID="team-target-list" data={loading || error ? [] : targets} keyExtractor={candidate => candidate.id} keyboardShouldPersistTaps="always" keyboardDismissMode={inline ? 'none' : 'on-drag'} onScrollBeginDrag={inline ? undefined : dismissAppKeyboard} style={{ flex: 1 }} contentContainerStyle={inline ? { gap: 2 } : styles.list} ListEmptyComponent={!loading && !error ? <View style={{ gap: 8 }}><Text style={{ color: colors.muted }} localize>No matching recipients. Try another name or refresh Team Network.</Text><Pressable testID="team-target-refresh" accessibilityRole="button" accessibilityLabel="Refresh Team Network recipients" onPress={() => { selectionCurrent.current = null; setCandidates([]); setRetry(value => value + 1) }} style={styles.retry}><Text style={{ color: colors.blue }} localize>Refresh</Text></Pressable></View> : null} renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={`Reference ${item.label} in ${item.teamName}`} accessibilityState={{ disabled: referenceLimitReached }} disabled={referenceLimitReached} onPress={() => choose(item)} style={({ pressed }) => [styles.row, inline && { minHeight: 44, paddingHorizontal: 8, paddingVertical: 4 }, { backgroundColor: pressed ? colors.raised : colors.surface, borderColor: colors.border, opacity: referenceLimitReached ? 0.45 : 1 }]}><Mail size={22} color={colors.blue} /><View style={styles.heading}><Text style={[styles.name, { color: colors.text }]}>{item.label}</Text><Text style={[styles.subtitle, { color: colors.muted }]} localize>{item.teamName} · {item.target.recipient_kind === 'all' ? 'Bulletin' : item.target.recipient_kind === 'all_servers' ? 'All server inboxes' : 'Server inbox'}</Text>{!inline && item.hint ? <Text style={[styles.subtitle, { color: colors.muted }]}>{item.hint}</Text> : null}{!inline && item.code ? <Text style={[styles.subtitle, { color: colors.blue }]}>{item.code}</Text> : null}</View></Pressable>} />
+    </>
+  if (inline) return <View testID="team-target-inline" onAccessibilityEscape={onClose} style={{ height: inlineHeight, flexDirection: inlineHeight < 96 ? 'row-reverse' : 'column', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>{body}</View>
+  return <Modal visible={visible} animationType="slide" presentationStyle={Platform.OS === 'ios' ? width >= 720 ? 'formSheet' : 'pageSheet' : 'fullScreen'} allowSwipeDismissal onShow={() => search.current?.focus()} onRequestClose={onClose} onDismiss={onDidDismiss}>
+    <SafeAreaView edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']} style={[styles.safe, { backgroundColor: colors.background }]} onAccessibilityEscape={onClose}>{body}</SafeAreaView>
   </Modal>
 }
 

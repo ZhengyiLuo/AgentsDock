@@ -49,6 +49,7 @@ beforeEach(() => {
   useLanguageStore.setState({ locale: 'en' })
   useAppearanceStore.setState({ preference: 'dark' })
   state = { supported: true, available: true, offline: false, loading: false, mutating: false, error: null, snapshot,
+    multiple: false, chats: [snapshot], selectedId: null, creating: false, drafts: new Map(), select: () => {}, create: async () => {},
     refresh: async () => { refreshes++ }, submit: async question => { questions.push(question); return true }, stop: async id => { stops.push(id) }, clear: async () => { clears++ } }
 })
 afterEach(async () => { for (const tree of mounted.splice(0)) await act(async () => { tree.unmount() }) })
@@ -278,4 +279,68 @@ test('resizing and folding an open side chat retain the draft and the same send 
   assert.deepEqual(node(tree, 'side-chat-sheet').props.edges, ['top', 'bottom', 'left', 'right'])
   await press(tree, 'side-chat-send')
   assert.deepEqual(questions, ['Keep this draft when I fold the phone'])
+})
+
+
+test('saved tabs show independent histories, running state, drafts and selection after a late send', async () => {
+  const second = { ...snapshot, side_chat_id: 'side-b', conversation_id: 'tab-b', exchanges: [running] }
+  const first = { ...snapshot, conversation_id: 'tab-a', exchanges: [completed] }
+  const accepted = deferred<boolean>()
+  const selections: string[] = []
+  let creations = 0
+  state = { ...state, multiple: true, chats: [first, second], selectedId: first.side_chat_id, snapshot: first,
+    select: id => { selections.push(id) }, create: async () => { creations++ },
+    submit: async question => { questions.push(question); return accepted.promise } }
+  const tree = await mount()
+  assert.equal(node(tree, 'side-chat-tab-side-a').props.accessibilityState.selected, true)
+  assert.equal(node(tree, 'side-chat-tab-side-b').props.accessibilityValue.text, 'Working')
+  await type(tree, 'independent draft')
+  await press(tree, 'side-chat-send')
+  await press(tree, 'side-chat-tab-side-b')
+  await update(tree, { selectedId: second.side_chat_id, snapshot: second })
+  assert.equal(node(tree, 'side-chat-question').props.value, '')
+  assert.equal(nodes(tree, 'side-chat-stop').length, 1)
+  assert.equal(nodes(tree, 'side-chat-tab-running-side-a').length, 0)
+  assert.equal(nodes(tree, 'side-chat-tab-running-side-b').length, 1)
+  await type(tree, 'independent draft')
+  await act(async () => accepted.resolve(true))
+  assert.equal(node(tree, 'side-chat-question').props.value, 'independent draft')
+  await press(tree, 'side-chat-new')
+  await update(tree, { creating: true })
+  assert.equal(node(tree, 'side-chat-new').props.disabled, true)
+  assert.equal(node(tree, 'side-chat-tab-side-a').props.disabled, false)
+  await press(tree, 'side-chat-tab-side-a')
+  await update(tree, { creating: false, selectedId: first.side_chat_id, snapshot: first })
+  assert.equal(node(tree, 'side-chat-question').props.value, '')
+  assert.equal(nodes(tree, 'side-chat-stop').length, 0)
+  assert.match(JSON.stringify(tree.toJSON()), /The tool returned a result/)
+  assert.deepEqual(selections, ['side-b', 'side-a'])
+  assert.equal(creations, 1)
+  assert.deepEqual(stops, [])
+  assert.equal(clears, 0)
+  assert.deepEqual(questions, ['independent draft'])
+})
+
+test('tab controls remain reachable in an inline pane and localized drafts survive reopening the sheet', async () => {
+  const other = { ...snapshot, side_chat_id: 'side-b' }
+  state = { ...state, multiple: true, selectedId: snapshot.side_chat_id, chats: [snapshot, other] }
+  useLanguageStore.setState({ locale: 'zh-CN' })
+  const tree = await mount()
+  const pane = { width: 252, minWidth: 252, maxWidth: 390, bottomInset: 34, onWidthChange: () => {} }
+  await act(async () => tree.update(content(undefined, pane)))
+  assert.equal(node(tree, 'side-chat-tabs').props.horizontal, true)
+  assert.equal(node(tree, 'side-chat-tab-side-b').props.accessibilityRole, 'tab')
+  assert.equal(node(tree, 'side-chat-tab-side-b').props.accessibilityLabel, '对话 2')
+  assert.equal(node(tree, 'side-chat-new').props.accessibilityLabel, '新建侧边对话')
+  assert.equal(node(tree, 'side-chat-tabs').findAll(n => n.props.testID === 'side-chat-new').length, 0)
+  await type(tree, 'Draft before closing')
+  await press(tree, 'side-chat-close')
+  await act(async () => tree.unmount())
+  const reopened = await mount()
+  assert.equal(node(reopened, 'side-chat-question').props.value, 'Draft before closing')
+  await update(reopened, { selectedId: other.side_chat_id, snapshot: other })
+  assert.equal(node(reopened, 'side-chat-question').props.value, '')
+  await update(reopened, { multiple: false })
+  assert.equal(nodes(reopened, 'side-chat-tabs').length, 0)
+  assert.equal(nodes(reopened, 'side-chat-new').length, 0)
 })

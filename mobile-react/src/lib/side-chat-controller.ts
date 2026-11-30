@@ -1,9 +1,9 @@
 import { validateSideQuestionInput, type SideQuestionInput, type SyncedSideChat } from './side-chat'
 
 export interface SideChatTransport {
-  readSyncedSideChat(sessionId: string): Promise<SyncedSideChat>
+  readSyncedSideChat(sessionId: string, sideChatId?: string): Promise<SyncedSideChat>
   submitSyncedSideChat(sessionId: string, input: SideQuestionInput): Promise<SyncedSideChat>
-  stopSyncedSideChat(sessionId: string, requestId: string): Promise<SyncedSideChat>
+  stopSyncedSideChat(sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat>
   clearSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat>
 }
 
@@ -19,7 +19,7 @@ export interface SideChatPendingReceipt { current: SideQuestionInput | null }
 
 const initialState: SideChatState = { snapshot: null, loading: false, mutating: false, error: null }
 let requestSequence = 0
-function newRequestId(): string {
+export function newSideChatRequestId(): string {
   return `mobile-side-${Date.now().toString(36)}-${(++requestSequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 
@@ -39,8 +39,10 @@ export class SideChatController {
     private readonly sessionId: string,
     private readonly isCurrent: () => boolean,
     private readonly questionLimit: number,
-    private readonly requestId = newRequestId,
+    private readonly requestId = newSideChatRequestId,
     private readonly receipt: SideChatPendingReceipt = { current: null },
+    private readonly targeted = false,
+    private readonly drafts?: Map<string, string>,
   ) {}
 
   getSnapshot = (): SideChatState => this.state
@@ -54,15 +56,24 @@ export class SideChatController {
     this.state = { ...this.state, ...patch }
     for (const listener of this.listeners) listener()
   }
-  private accept(snapshot: SyncedSideChat): void {
+  accept(snapshot: SyncedSideChat): void {
     if (!this.current() || snapshot.session_id !== this.sessionId) return
     // HTTP reads, mutation acknowledgements and WebSocket invalidations race.
     // A clear advances revision too; never restore older history afterwards.
-    if (this.state.snapshot && snapshot.revision < this.state.snapshot.revision) return
-    this.update({ snapshot })
-    if (this.pendingSubmission && snapshot.side_chat_id !== this.pendingSubmission.side_chat_id) {
+    const before = this.state.snapshot
+    if (before && (snapshot.revision < before.revision
+      || (before.conversation_id && snapshot.conversation_id !== before.conversation_id)
+      || (before.side_chat_id !== snapshot.side_chat_id && before.revision === snapshot.revision))) return
+    if (before && before.side_chat_id !== snapshot.side_chat_id) this.drafts?.delete(before.side_chat_id)
+    const pending = this.pendingSubmission
+    if (pending && snapshot.side_chat_id !== pending.side_chat_id) {
+      this.drafts?.delete(pending.side_chat_id)
       this.pendingSubmission = null
+    } else if (pending && this.drafts?.get(snapshot.side_chat_id)?.trim() === pending.question
+      && snapshot.exchanges.some(exchange => exchange.request_id === pending.request_id && exchange.question === pending.question)) {
+      this.drafts.delete(snapshot.side_chat_id)
     }
+    this.update({ snapshot })
   }
 
   refresh = (): Promise<void> => {
@@ -70,10 +81,11 @@ export class SideChatController {
     if (this.read) return this.read
     const epoch = this.epoch
     const current = () => this.current() && epoch === this.epoch
-    this.update({ loading: true })
+    const sideChatId = this.targeted ? this.state.snapshot?.side_chat_id : undefined
+    if (!this.state.snapshot || !this.targeted) this.update({ loading: true })
     const operation = (async () => {
       try {
-        const snapshot = await Promise.resolve().then(() => this.transport.readSyncedSideChat(this.sessionId))
+        const snapshot = await Promise.resolve().then(() => this.transport.readSyncedSideChat(this.sessionId, sideChatId))
         if (!current()) return
         this.accept(snapshot)
         this.update({ error: null })
@@ -164,7 +176,8 @@ export class SideChatController {
 
   stop = async (requestId: string): Promise<void> => {
     if (!this.state.snapshot?.exchanges.some(exchange => exchange.request_id === requestId && exchange.status === 'running')) return
-    await this.mutate(() => this.transport.stopSyncedSideChat(this.sessionId, requestId))
+    const sideChatId = this.targeted ? this.state.snapshot.side_chat_id : undefined
+    await this.mutate(() => this.transport.stopSyncedSideChat(this.sessionId, requestId, sideChatId))
   }
 
   clear = async (): Promise<void> => {

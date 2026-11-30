@@ -133,7 +133,7 @@ test('large drafts collapse the composer immediately after send', () => {
   assert.match(composer, /onContentSizeChange=\{event => setInputHeight\(measuredComposerInputHeight\(event\.nativeEvent\.contentSize\.height\)\)\}/)
   assert.match(composer, /const displayedInputHeight = Math\.min\(composerInputHeight\(draft, inputHeight\), viewportLimits\.inputMaxHeight\)/)
   assert.match(composer, /height: displayedInputHeight, maxHeight: viewportLimits\.inputMaxHeight/)
-  assert.match(composer, /useEffect\(\(\) => \{[\s\S]*?if \(!draft\.length\) setInputHeight\(COMPOSER_INPUT_MIN_HEIGHT\)[\s\S]*?\}, \[draft\.length\]\)/)
+  assert.match(composer, /useEffect\(\(\) => \{[\s\S]*?if \(!draft\.length\) \{\s*setInputHeight\(COMPOSER_INPUT_MIN_HEIGHT\)[\s\S]*?\}, \[draft\.length\]\)/)
   assert.match(composer, /if \(!text\.length\) setInputHeight\(COMPOSER_INPUT_MIN_HEIGHT\)/)
   assert.doesNotMatch(composer, /if \(!draft\.length \|\| !text\.length\)/)
   assert.match(composer, /const inputRef = useRef<TextInput>\(null\)/)

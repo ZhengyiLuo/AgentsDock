@@ -39,6 +39,8 @@ export interface SyncedSideChat {
   session_id: string
   side_chat_id: string
   revision: number
+  conversation_id?: string
+  created_at?: string
   last_request_id: string | null
   model?: string
   effort?: string
@@ -100,7 +102,8 @@ export function parseSyncedSideChat(value: unknown, sessionId: string): SyncedSi
   if (!chat || chat.session_id !== sessionId || !isSideChatIdentifier(chat.side_chat_id)
     || !Number.isSafeInteger(chat.revision) || chat.revision! < 0
     || (chat.last_request_id !== null && !isSideChatIdentifier(chat.last_request_id)) || !Array.isArray(chat.exchanges)
-    || [chat.model, chat.effort].some(item => item !== undefined && typeof item !== 'string')) {
+    || [chat.model, chat.effort, chat.created_at].some(item => item !== undefined && typeof item !== 'string')
+    || (chat.conversation_id !== undefined && (typeof chat.conversation_id !== 'string' || !/^[a-zA-Z0-9_-]{1,133}$/.test(chat.conversation_id)))) {
     throw new Error('side_question_invalid_response')
   }
   const ids = new Set<string>()
@@ -129,4 +132,19 @@ export function parseSyncedSideChat(value: unknown, sessionId: string): SyncedSi
   }
   if (chat.exchanges.filter(exchange => exchange.status === 'running').length > 1) throw new Error('side_question_invalid_response')
   return chat as SyncedSideChat
+}
+
+/** The collection returns full snapshots in server tab order, starting with
+ * the pre-existing default. Revisions are local to each stable conversation. */
+export function parseSyncedSideChats(value: unknown, sessionId: string): SyncedSideChat[] {
+  const list = value as { session_id?: unknown; side_chats?: unknown } | null
+  if (!list || list.session_id !== sessionId || !Array.isArray(list.side_chats) || !list.side_chats.length) {
+    throw new Error('side_question_invalid_response')
+  }
+  const chats = list.side_chats.map(chat => parseSyncedSideChat(chat, sessionId))
+  if (new Set(chats.map(chat => chat.side_chat_id)).size !== chats.length
+    || new Set(chats.map(chat => chat.conversation_id ?? chat.side_chat_id)).size !== chats.length) {
+    throw new Error('side_question_invalid_response')
+  }
+  return chats
 }

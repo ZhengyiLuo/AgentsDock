@@ -19,6 +19,7 @@ const fixture = {
 }
 globalThis.__asyncChatMessageFixture = fixture
 const mocks = {
+  '../i18n': `export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
   './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: 'system' });`,
   'react-native': `import { createElement } from 'react';
     export const View='View', Text='Text', ActivityIndicator='ActivityIndicator', ScrollView='ScrollView', Image='Image', TouchableWithoutFeedback='TouchableWithoutFeedback';
@@ -30,7 +31,7 @@ const mocks = {
     export const useColorScheme = () => globalThis.__asyncChatMessageFixture.theme;
     export const AccessibilityInfo = { announceForAccessibility() {} };`,
   '@shopify/flash-list': `import { useEffect, useState } from 'react'; export function useRecyclingState(initial, deps) { const [value, setValue] = useState(initial); useEffect(() => setValue(initial), deps); return [value, setValue]; }`,
-  'lucide-react-native': `export const AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
+  'lucide-react-native': `export const Inbox='Inbox', Trash2='Trash2', AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
   'react-native-svg': `export default 'Svg'; export const SvgXml='SvgXml', Defs='Defs', LinearGradient='LinearGradient', Rect='Rect', Stop='Stop';`,
   '@bsky.app/react-native-uitextview': `export const UITextView='SelectableText';`,
   'react-native-fit-image': `export default 'FitImage';`,
@@ -85,6 +86,7 @@ function reset() {
     profiles: [{ id: 'profile-a', serverIdentity: 'server-a' }],
     sessions: [{ id: 'sender', title: 'Renamed agent' }, { id: 'recipient', title: 'Renamed mobile' }],
     switchingProfileId: null, workspaceAdopting: false, pins: [], snapshots: {},
+    selectSession: async (id, generation) => { calls.push(['open', id, generation]) },
   }
   client.crossChatHandoff = async id => { calls.push(['handoff', id]); return handoff() }
   client.crossChatExchange = async () => { throw new Error('Async messages must not load exchanges') }
@@ -121,7 +123,7 @@ for (const theme of ['dark', 'light']) for (const width of [320, 834]) test(`${t
   try {
     assert.match(visible(renderer), /Research agent/)
     assert.doesNotMatch(visible(renderer), /Renamed agent|Agent conversation|Reply expected|End conversation|Source request|Provider authority/)
-    assert.equal(renderer.root.findAllByType('Pressable').length, 0, 'A complete short message has no exchange or routing actions')
+    assert.equal(renderer.root.findAllByType('Pressable').length, 1, 'Authenticated peer navigation is the only action on a short message')
     const surface = flatten(byID(renderer, 'cross-chat-async-message-message-a-surface')[0].props.style)
     assert.equal(surface.alignSelf, 'flex-end')
     assert.equal(surface.width, width > 720 ? '82%' : '94%')
@@ -135,8 +137,11 @@ for (const theme of ['dark', 'light']) for (const width of [320, 834]) test(`${t
     await act(async () => renderer.root.findAll(node => node.type === 'SelectableText' && node.props.onPress)[0].props.onPress())
     assert.deepEqual(fixture.links, ['https://example.com/review'])
     await act(async () => renderer.update(React.createElement(TimelineRowView, props(row(event({ session_id: 'sender', type: 'chat_conversation_message_registered' })), width))))
-    assert.match(visible(renderer), /Sent to Mobile agent/)
-    assert.equal(flatten(byID(renderer, 'cross-chat-async-message-message-a-surface')[0].props.style).alignSelf, 'flex-start')
+    assert.match(visible(renderer), /To Mobile agent/)
+    const outgoing = flatten(byID(renderer, 'cross-chat-async-message-message-a-surface')[0].props.style)
+    assert.equal(outgoing.alignSelf, 'flex-start')
+    assert.equal(outgoing.backgroundColor, surface.backgroundColor)
+    assert.equal(outgoing.borderColor, theme === 'dark' ? '#685080' : '#bca5dc')
     assert.deepEqual(calls, [])
   } finally { await act(async () => renderer.unmount()) }
 })
@@ -309,8 +314,10 @@ test('message body and sender labels cannot create chat routes or reply controls
     assert.match(visible(renderer), /@Different chat/)
     assert.match(visible(renderer), /@Research agent/)
     assert.equal(renderer.root.findAll(node => node.type === 'SelectableText' && node.props.onPress).length, 0)
-    assert.equal(renderer.root.findAllByType('Pressable').length, 0)
-    assert.deepEqual(calls, [])
+    const buttons = renderer.root.findAllByType('Pressable')
+    assert.equal(buttons.length, 1)
+    await act(async () => buttons[0].props.onPress())
+    assert.deepEqual(calls, [['open', 'sender', 1]])
   } finally { await act(async () => renderer.unmount()) }
 })
 
@@ -415,5 +422,85 @@ test('a confirmed legacy cancellation updates the card and removes its cancel ac
     assert.match(visible(renderer), /Cancelled/)
     assert.doesNotMatch(visible(renderer), /not confirmed/)
     assert.equal(byID(renderer, 'cross-chat-cancel-handoff-message-a').length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+const mailbox = (patch = {}) => event({
+  type: 'chat_conversation_message_received', delivery_mode: 'mailbox', inbox_state: 'unread', handoff_status: 'stored', ...patch,
+})
+const senderPacket = (patch = {}) => mailbox({ session_id: 'sender', type: 'chat_conversation_message_registered', ...patch })
+const setMailboxCapability = enabled => publish({
+  selectedSessionId: 'sender', health: { ...fixture.state.health, capabilities: { cross_chat_handoffs_v1: { available: true, features: { chat_mailbox_v1: enabled } } } },
+})
+
+test('sent unread mailbox messages expose scoped cancellation only with capability; read receipt closes the same action', async () => {
+  reset(); setMailboxCapability(false)
+  const first = senderPacket()
+  const renderer = await render(first)
+  const id = 'cross-chat-async-message-message-a-cancel'
+  try {
+    assert.match(visible(renderer), /To Mobile agent/)
+    assert.match(visible(renderer), /In inbox · unread by agent/)
+    assert.equal(byID(renderer, id).length, 0)
+    await act(async () => setMailboxCapability(true))
+    assert.equal(byID(renderer, id).length, 1)
+    const receipt = senderPacket({ id: 'read', seq: 2, type: 'chat_conversation_message_read', inbox_state: 'read' })
+    await act(async () => renderer.update(React.createElement(TimelineRowView, props(row([first, receipt])))))
+    assert.match(visible(renderer), /Read by agent/)
+    assert.equal(byID(renderer, id).length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+for (const wrong of [true, false]) test(`mailbox cancel checks the exact envelope and is single-flight (mismatch=${wrong})`, async () => {
+  reset(); setMailboxCapability(true)
+  const pending = deferred()
+  client.cancelCrossChatHandoff = async id => { calls.push(['cancel', id]); return pending.promise }
+  const renderer = await render(senderPacket())
+  try {
+    const cancel = byID(renderer, 'cross-chat-async-message-message-a-cancel')[0].props.onPress
+    await act(async () => { cancel(); cancel() })
+    assert.deepEqual(calls, [['cancel', 'message-a']])
+    await act(async () => pending.resolve(handoff({ status: 'cancelled', ...(wrong ? { conversation_id: 'other' } : {}) })))
+    assert.match(visible(renderer), wrong ? /not confirmed/ : /Cancelled/)
+    assert.equal(byID(renderer, 'cross-chat-async-message-message-a-cancel').length, wrong ? 1 : 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+for (const matching of [false, true]) test(`edited recipient preview and expansion use the same target revision (matching=${matching})`, async () => {
+  reset()
+  client.crossChatHandoff = async () => handoff({ body: 'ORIGINAL', message_edited_by_user: true, message_revision: matching ? 2 : 1, target_body: 'Edited target body' })
+  const original = mailbox({ handoff_preview: 'ORIGINAL' })
+  const revision = mailbox({ id: 'edited', seq: 2, message_edited_by_user: true, message_revision: 2, handoff_preview: 'Updated preview…', handoff_body_truncated: true })
+  const renderer = await render([original, revision])
+  try {
+    assert.equal(content(renderer), 'Updated preview…')
+    assert.match(visible(renderer), /Edited by you/)
+    await press(renderer)
+    assert.equal(content(renderer), matching ? 'Edited target body' : 'Updated preview…')
+    assert.doesNotMatch(visible(renderer), /ORIGINAL/)
+  } finally { await act(async () => renderer.unmount()) }
+})
+test('stale or archived peer identity never navigates by a saved title', async () => {
+  reset(); publish({ sessions: [{ id: 'sender', title: 'Research agent', archived: true }, { id: 'another', title: 'Research agent' }] })
+  const renderer = await render(mailbox())
+  try {
+    assert.equal(byID(renderer, 'cross-chat-async-message-message-a-peer').length, 0)
+    assert.match(visible(renderer), /Research agent/)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+for (const incoming of [false, true]) test(`legacy request and reply render as their own directional message surface (incoming=${incoming})`, async () => {
+  reset()
+  const data = event({
+    type: 'cross_chat_exchange_leg_delivered', exchange_id: 'exchange', exchange_leg_id: 'leg', exchange_leg_kind: incoming ? 'reply' : 'request',
+    exchange_leg_status: 'delivered', exchange_status: 'completed', conversation_mode: undefined, exchange_ordinal: incoming ? 2 : 1,
+    session_id: incoming ? 'recipient' : 'sender', handoff_preview: 'Legacy visible payload',
+  })
+  const renderer = await render(data)
+  try {
+    const surface = flatten(byID(renderer, 'cross-chat-exchange-message-leg-surface')[0].props.style)
+    assert.equal(surface.alignSelf, incoming ? 'flex-end' : 'flex-start')
+    assert.equal(surface.backgroundColor, '#332444')
+    assert.equal(content(renderer), 'Legacy visible payload')
+    assert.doesNotMatch(visible(renderer), /Agent conversation/)
   } finally { await act(async () => renderer.unmount()) }
 })

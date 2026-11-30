@@ -1,3 +1,4 @@
+import { parseChatInboxDelete, parseChatInboxPage } from '../lib/chat-inbox'
 import type {
   AgentFile,
   AgentCrossChatRoutesSnapshot,
@@ -67,7 +68,7 @@ import type {
 import { normalizeServerURL } from '../lib/format'
 import { createUploadFormData } from '../lib/upload-form'
 import { teamNetworkRequestPath } from '../lib/team-network'
-import { isSideChatIdentifier, parseSyncedSideChat, validateSideQuestionInput, SIDE_CHAT_MAX_RESPONSE_BYTES, type SideQuestionInput, type SyncedSideChat } from '../lib/side-chat'
+import { isSideChatIdentifier, parseSyncedSideChat, parseSyncedSideChats, validateSideQuestionInput, SIDE_CHAT_MAX_RESPONSE_BYTES, type SideQuestionInput, type SyncedSideChat } from '../lib/side-chat'
 
 interface SessionResponse {
   session: Session
@@ -198,7 +199,7 @@ export class AgentServerClient {
   private configuration: ClientConfiguration
   private scopeController = new AbortController()
   private readonly transportStops = new Set<() => void>()
-  private readonly sideChatListeners = new Set<(sessionId: string, revision: number) => void>()
+  private readonly sideChatListeners = new Set<(sessionId: string, revision: number, sideChatId?: string) => void>()
   private readonly validationRequired: boolean
   private readonly onAuthorizationFailure?: (error: ServerError | WebSocketConnectionError) => void
   private readonly onServerError?: (error: ServerError) => void
@@ -274,43 +275,59 @@ export class AgentServerClient {
 
   health(timeoutMs = 30_000, signal?: AbortSignal): Promise<Health> { return this.request('/api/health', { redirect: 'error', signal }, timeoutMs, true) }
   /** Invalidation only: side progress must never advance the main history cursor. */
-  subscribeSideChatChanges(listener: (sessionId: string, revision: number) => void): () => void {
+  subscribeSideChatChanges(listener: (sessionId: string, revision: number, sideChatId?: string) => void): () => void {
     this.assertActive()
     this.sideChatListeners.add(listener)
     return () => { this.sideChatListeners.delete(listener) }
   }
-  readSyncedSideChat(sessionId: string): Promise<SyncedSideChat> {
-    return this.syncedSideChatRequest(sessionId, '', {}, 200)
+  async readSyncedSideChat(sessionId: string, sideChatId?: string): Promise<SyncedSideChat> {
+    if (sideChatId !== undefined && !isSideChatIdentifier(sideChatId)) throw new Error('side_question_invalid_request')
+    const suffix = sideChatId === undefined ? 'side-chat' : `side-chats/${encodeURIComponent(sideChatId)}`
+    const result = parseSyncedSideChat(await this.syncedSideChatRequest(sessionId, suffix, {}, 200), sessionId)
+    if (sideChatId !== undefined && result.side_chat_id !== sideChatId) throw new Error('side_question_invalid_response')
+    return result
+  }
+  async listSyncedSideChats(sessionId: string): Promise<SyncedSideChat[]> {
+    return parseSyncedSideChats(await this.syncedSideChatRequest(sessionId, 'side-chats', {}, 200), sessionId)
+  }
+  async createSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
+    if (!isSideChatIdentifier(sideChatId)) throw new Error('side_question_invalid_request')
+    const result = parseSyncedSideChat(await this.syncedSideChatRequest(sessionId, 'side-chats', {
+      method: 'POST', body: JSON.stringify({ side_chat_id: sideChatId }),
+    }, 201), sessionId)
+    if (result.side_chat_id !== sideChatId) throw new Error('side_question_invalid_response')
+    return result
   }
   async submitSyncedSideChat(sessionId: string, input: SideQuestionInput): Promise<SyncedSideChat> {
     const body = validateSideQuestionInput(input)
-    const result = await this.syncedSideChatRequest(sessionId, '', { method: 'POST', body: JSON.stringify(body) }, 202)
+    const result = parseSyncedSideChat(await this.syncedSideChatRequest(sessionId, 'side-chat', { method: 'POST', body: JSON.stringify(body) }, 202), sessionId)
     if (result.side_chat_id !== body.side_chat_id
       || !result.exchanges.some(exchange => exchange.request_id === body.request_id && exchange.question === body.question)) {
       throw new Error('side_question_invalid_response')
     }
     return result
   }
-  async stopSyncedSideChat(sessionId: string, requestId: string): Promise<SyncedSideChat> {
-    if (!isSideChatIdentifier(requestId)) throw new Error('side_question_invalid_request')
-    const result = await this.syncedSideChatRequest(sessionId, `/requests/${encodeURIComponent(requestId)}`, { method: 'DELETE' }, 200)
-    if (result.exchanges.some(exchange => exchange.request_id === requestId && exchange.status === 'running')) {
+  async stopSyncedSideChat(sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat> {
+    if (!isSideChatIdentifier(requestId) || (sideChatId !== undefined && !isSideChatIdentifier(sideChatId))) throw new Error('side_question_invalid_request')
+    const query = sideChatId ? `?side_chat_id=${encodeURIComponent(sideChatId)}` : ''
+    const result = parseSyncedSideChat(await this.syncedSideChatRequest(sessionId, `side-chat/requests/${encodeURIComponent(requestId)}${query}`, { method: 'DELETE' }, 200), sessionId)
+    if ((sideChatId !== undefined && result.side_chat_id !== sideChatId)
+      || result.exchanges.some(exchange => exchange.request_id === requestId && exchange.status === 'running')) {
       throw new Error('side_question_invalid_response')
     }
     return result
   }
   async clearSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
     if (!isSideChatIdentifier(sideChatId)) throw new Error('side_question_invalid_request')
-    const result = await this.syncedSideChatRequest(sessionId, `/${encodeURIComponent(sideChatId)}`, { method: 'DELETE' }, 200)
+    const result = parseSyncedSideChat(await this.syncedSideChatRequest(sessionId, `side-chat/${encodeURIComponent(sideChatId)}`, { method: 'DELETE' }, 200), sessionId)
     if (result.side_chat_id === sideChatId) throw new Error('side_question_invalid_response')
     return result
   }
-  private async syncedSideChatRequest(sessionId: string, suffix: string, init: RequestInit, status: number): Promise<SyncedSideChat> {
+  private async syncedSideChatRequest(sessionId: string, suffix: string, init: RequestInit, status: number): Promise<unknown> {
     if (!isSideChatIdentifier(sessionId)) throw new Error('side_question_invalid_request')
-    const result = await this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/side-chat${suffix}`,
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/${suffix}`,
       { ...init, redirect: 'error', credentials: 'omit' }, 30_000, false, 'native-control', undefined,
       { status, maxBytes: SIDE_CHAT_MAX_RESPONSE_BYTES })
-    return parseSyncedSideChat(result, sessionId)
   }
   codexServerGoals(): Promise<CodexGoalsConfiguration> {
     return this.request('/api/admin/codex/goals', {}, 30_000, false, 'native-control')
@@ -722,6 +739,17 @@ export class AgentServerClient {
       ...(teamReferences ? { team_references: teamReferences.map(reference => ({ ...reference })) } : {}),
     })
   }
+  async chatInbox(sessionId: string, cursor: string | null = null, limit = 25) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 25 || cursor !== null && !/^\d+$/.test(cursor)) throw new Error('Invalid inbox page request.')
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (cursor !== null) query.set('cursor', cursor)
+    return parseChatInboxPage(await this.get<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/inbox?${query}`), sessionId, limit)
+  }
+
+  async deleteChatInboxMessage(sessionId: string, messageId: string) {
+    return parseChatInboxDelete(await this.delete<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/inbox/${encodeURIComponent(messageId)}`), sessionId, messageId)
+  }
+
   async crossChatHandoff(envelopeId: string): Promise<CrossChatHandoff> {
     return (await this.get<{ handoff: CrossChatHandoff }>(
       `/api/cross-chat/handoffs/${encodeURIComponent(envelopeId)}`,
@@ -910,10 +938,10 @@ export class AgentServerClient {
         try {
           const packet = JSON.parse(String(message.data)) as unknown
           if (packet && typeof packet === 'object' && 'type' in packet && packet.type === 'side_chat_updated') {
-            const update = packet as { session_id?: unknown; revision?: unknown }
+            const update = packet as { session_id?: unknown; revision?: unknown; side_chat_id?: unknown }
             if (update.session_id === sessionId && Number.isSafeInteger(update.revision) && (update.revision as number) >= 0) {
               for (const listener of this.sideChatListeners) {
-                try { listener(sessionId, update.revision as number) } catch { /* isolate observer failures */ }
+                try { listener(sessionId, update.revision as number, isSideChatIdentifier(update.side_chat_id) ? update.side_chat_id : undefined) } catch { /* isolate observer failures */ }
               }
             }
             return

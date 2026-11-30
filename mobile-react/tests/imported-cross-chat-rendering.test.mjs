@@ -18,6 +18,7 @@ fixture.client = new Proxy({}, { get: (_, method) => (...args) => {
   calls.push([method, args]); throw new Error(`Unexpected imported-delivery API: ${String(method)}`)
 } })
 const mocks = {
+  '../i18n': `export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
   './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: 'system' });`,
   'react-native': `import { createElement } from 'react';
     export const View = 'View', ActivityIndicator = 'ActivityIndicator';
@@ -26,7 +27,7 @@ const mocks = {
     export const useColorScheme = () => globalThis.__importedDeliveryFixture.theme;
     export const AccessibilityInfo = { announceForAccessibility() {} };`,
   '@shopify/flash-list': `import { useEffect, useState } from 'react'; export function useRecyclingState(initial, deps) { const [value, setValue] = useState(initial); useEffect(() => setValue(initial), deps); return [value, setValue]; }`,
-  'lucide-react-native': `export const AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
+  'lucide-react-native': `export const Inbox='Inbox', Trash2='Trash2', AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
   'react-native-svg': `export default 'Svg'; export const Defs='Defs', LinearGradient='LinearGradient', Rect='Rect', Stop='Stop';`,
   'expo-clipboard': `export async function setStringAsync(value) { globalThis.__importedDeliveryFixture.copied = value; }`,
   'expo-haptics': `export const NotificationFeedbackType = { Success: 'success', Error: 'error' }; export async function notificationAsync() {}`,
@@ -76,7 +77,7 @@ for (const backend of ['codex', 'claude']) for (const theme of ['dark', 'light']
   const renderer = await render(rows([event({ backend })])[0])
   try {
     assert.equal(byID(renderer, 'imported-cross-chat-delivery-1').length, 1)
-    assert.match(visible(renderer), /Agent conversation/)
+    assert.doesNotMatch(visible(renderer), /Agent conversation/)
     assert.match(visible(renderer), /AgentsDock Sept/)
     assert.doesNotMatch(visible(renderer), /^You$|\[AgentsDock delivery|\[Source user instruction|provider-authority|\[End delivery\]/m)
     assert.ok(!visible(renderer).includes(source), 'Source is not mounted until explicitly disclosed')
@@ -84,8 +85,11 @@ for (const backend of ['codex', 'claude']) for (const theme of ['dark', 'light']
     assert.equal(markdown.props.value, body)
     assert.equal(markdown.props.compact, true)
     assert.equal(markdown.props.fontScale, 1.4)
-    assert.equal(markdown.props.color, (theme === 'dark' ? CROSS_CHAT_CONVERSATION_DARK : CROSS_CHAT_CONVERSATION_LIGHT).body)
-    assert.equal(renderer.root.findAllByType('LinearGradient').length, 1)
+    const surface = flatten(byID(renderer, 'imported-cross-chat-delivery-1-surface')[0].props.style)
+    assert.equal(surface.alignSelf, 'flex-end')
+    assert.equal(surface.backgroundColor, theme === 'dark' ? '#332444' : '#eee5fb')
+    assert.equal(surface.borderColor, theme === 'dark' ? '#685080' : '#bca5dc')
+    assert.equal(renderer.root.findAllByType('LinearGradient').length, 0)
     const buttons = renderer.root.findAllByType('Pressable')
     assert.equal(buttons.length, 1, 'Historical sender is not a navigation/reply/cancel action')
     assert.equal(buttons[0].props.accessibilityLabel, 'Show source request')

@@ -97,3 +97,36 @@ assert.equal(cancelledAfterStart[0].kind === 'system' && cancelledAfterStart[0].
 const replacement = active.map(value => value.seq === 1 ? { ...value, handoff_preview: 'Updated retained preview' } : value)
 assert.notEqual(reuseStableTimelineRows(rows, projectTimeline(replacement, []))[0], rows[0], 'an earlier lifecycle replacement must refresh the current card')
 console.log('async cross-chat timeline regressions passed')
+
+const mailbox = (seq: number, status: string, patch: Partial<Event> = {}) => message(seq, status, {
+  delivery_mode: 'mailbox', handoff_status: 'stored', inbox_state: 'unread', received_at: '2026-10-05T11:00:00Z', ...patch,
+})
+const arrival = mailbox(2, 'received')
+const read = mailbox(4, 'read', { inbox_state: 'read' })
+const ordinaryTurn: Event = { id: 'mobile-prompt', seq: 3, session_id: 'recipient', ts: arrival.ts, type: 'turn_started', run_id: 'mobile-post', prompt: '@Research agent please review' }
+const peerReply = mailbox(5, 'registered', { source_session_id: 'recipient', target_session_id: 'sender', message_id: 'response', cross_chat_envelope_id: 'response', handoff_id: 'response' })
+for (const packets of [
+  [arrival], [arrival, ordinaryTurn], [arrival, ordinaryTurn, read], [arrival, ordinaryTurn, read, peerReply],
+]) {
+  const live = projectTimeline(packets, [])
+  const restored: Event[] = JSON.parse(JSON.stringify(packets.map(sanitizeTimelineEvent)))
+  assert.deepEqual(projectTimeline(historicalTimelineEvents(restored), []), live)
+  const first = live[0]
+  assert.ok(first?.kind === 'system' && first.crossChatMessage && first.seq === 2 && first.anchorTs === arrival.received_at)
+  if (packets.includes(ordinaryTurn)) assert.ok(live[1]?.kind === 'message' && live[1].role === 'user')
+  if (packets.includes(peerReply)) assert.ok(live[2]?.kind === 'system' && live[2].key === 'cross-chat:handoff:response')
+  assert.equal(live.filter(value => value.key === first.key).length, 1)
+}
+assert.equal(projectTimeline([mailbox(8, 'mailbox_migrated')], []).length, 1)
+assert.deepEqual(projectTimeline([arrival, read, mailbox(6, 'deleted', { inbox_state: 'deleted' }), mailbox(7, 'received')], []), [])
+assert.equal(isAsyncCrossChatMessage(message(1, 'read')), false)
+assert.equal(isAsyncCrossChatMessage(mailbox(1, 'deleted', { conversation_mode: undefined })), false)
+const legacyLeg = (seq: number, id: string, incoming: boolean) => message(seq, 'delivered', {
+  type: 'cross_chat_exchange_leg_delivered', conversation_mode: undefined, exchange_id: 'exchange',
+  exchange_leg_id: id, exchange_leg_kind: incoming ? 'reply' : 'request', exchange_leg_status: 'delivered',
+  source_session_id: incoming ? 'sender' : 'recipient', target_session_id: incoming ? 'recipient' : 'sender',
+})
+const legacyPackets = [legacyLeg(2, 'sent', false), ordinaryTurn, legacyLeg(4, 'reply', true)]
+const legRows = projectTimeline(legacyPackets, [])
+assert.deepEqual(legRows.map(value => value.kind === 'system' ? value.crossChatLegId : value.kind), ['sent', 'message', 'reply'])
+assert.equal(timelineTargetRowIndex(legRows, { eventId: legacyPackets[2].id, seq: 4 }), 2)

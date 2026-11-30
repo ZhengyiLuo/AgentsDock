@@ -21,6 +21,11 @@ export const dark = {
   yellow: '#e2bd38',
   user: '#193629',
   queued: '#3a3214',
+  crossChat: '#332444',
+  crossChatBorder: '#685080',
+  crossChatLink: '#c9b1eb',
+  mentionBackground: '#292344',
+  mentionText: '#d8cffc',
 } as const
 
 export const light = {
@@ -43,6 +48,11 @@ export const light = {
   yellow: '#8d7200',
   user: '#e4f3e9',
   queued: '#fff6cf',
+  crossChat: '#eee5fb',
+  crossChatBorder: '#bca5dc',
+  crossChatLink: '#664185',
+  mentionBackground: '#f0ecff',
+  mentionText: '#5c4a91',
 } as const
 
 export type Palette = { [K in keyof typeof dark]: string }

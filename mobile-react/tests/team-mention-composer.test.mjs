@@ -95,7 +95,7 @@ function reset(patch = {}) {
 }
 async function render(props={}) {
   let renderer
-  await act(async()=>{renderer=TestRenderer.create(React.createElement(Composer,{sessionId:'chat',keyboardVisible:true,onSent(){},onOpenMcp(){},...props}),{createNodeMock:()=>({focus(){fixture.nativeFocuses++},blur(){fixture.nativeBlurs++},clear(){fixture.nativeClears++},setNativeProps(){}})})})
+  await act(async()=>{renderer=TestRenderer.create(React.createElement(Composer,{sessionId:'chat',keyboardVisible:true,onSent(){},onOpenMcp(){},...props}),{createNodeMock:()=>({focus(){fixture.nativeFocuses++},blur(){fixture.nativeBlurs++},clear(){fixture.nativeClears++},setSelection(){},setNativeProps(){}})})})
   return renderer
 }
 const byID=(renderer,id)=>renderer.root.findAll(node=>typeof node.type==='string'&&node.props.testID===id)
@@ -412,15 +412,18 @@ test('typing @@ opens the server picker, selection creates exact draft spans, an
   try{
     await type(renderer,'@')
     await type(renderer,'@@')
-    assert.match(texts(renderer),/Team Network recipient/)
-    assert.equal(renderer.root.findAllByType('Modal').length,1)
+    assert.equal(byID(renderer,'team-target-inline').length,1)
+    assert.equal(renderer.root.findAllByType('Modal').length,0)
     assert.ok(recipient(renderer))
     await act(async()=>{const select=recipient(renderer).props.onPress;select();select()})
     assert.equal(store.getState().drafts.chat,'@@Mac Studio ')
     const references=store.getState().teamReferencesBySession.chat
     assert.deepEqual(references,[{kind:'recipient',recipient_kind:'server',team_id:'team',target_id:'remote-node',display_name_snapshot:'Mac Studio',source_text_start:0,source_text_end:12,grant_intent:true}])
     assert.deepEqual(store.getState().chatReferencesBySession.chat,[])
-    assert.equal(byID(renderer,'composer-team-references').length,1)
+    assert.equal(byID(renderer,'composer-team-references').length,0)
+    const input = byID(renderer,'chat-composer-input')[0]
+    assert.ok(input.findAllByType('Text').some(node => node.children.includes('@@Mac Studio') && node.props.style?.backgroundColor))
+    assert.equal(fixture.keyboardDismisses,0)
     assert.equal(renderer.root.findAllByType('Modal').length,0)
     await type(renderer,'@@Mac Studio Please check the renderer.')
     await click(renderer,'chat-send')
@@ -431,18 +434,18 @@ test('typing @@ opens the server picker, selection creates exact draft spans, an
   }finally{await act(async()=>renderer.unmount())}
 })
 
-test('removing a server recipient revokes its structured grant but leaves the literal draft intact',async()=>{
+test('backspace at a recipient boundary removes the complete token and its grant',async()=>{
   reset()
   const renderer=await render()
   try{
-    await type(renderer,'@@')
+    await type(renderer,'ask @@')
     await act(async()=>recipient(renderer).props.onPress())
-    const remove=renderer.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Remove reference to Mac Studio')
-    assert.ok(remove)
-    await act(async()=>remove.props.onPress())
+    assert.equal(store.getState().drafts.chat,'ask @@Mac Studio ')
+    const input=byID(renderer,'chat-composer-input')[0]
+    await act(async()=>input.props.onSelectionChange({nativeEvent:{selection:{start:16,end:16}}}))
+    await type(renderer,'ask @@Mac Studi ')
     assert.deepEqual(store.getState().teamReferencesBySession.chat,[])
-    assert.equal(store.getState().drafts.chat,'@@Mac Studio ')
-    assert.equal(byID(renderer,'composer-team-references').length,0)
+    assert.equal(store.getState().drafts.chat,'ask ')
     await click(renderer,'chat-send')
     assert.deepEqual(fixture.sends[0][3].teamReferences,[])
   }finally{await act(async()=>renderer.unmount())}
@@ -481,37 +484,44 @@ function withLocalChats(){
   return value
 }
 
-test('fast @@ wins over the single-@ picker even when local chat routing is enabled',async()=>{
+for(const entry of ['button','second @'])test(`local picker switches to Team Network via ${entry} within the same composer`,async()=>{
   reset({health:withLocalChats()})
   const renderer=await render()
   try{
     await type(renderer,'@')
-    assert.equal(renderer.root.findAllByType('Modal').length,0)
-    await type(renderer,'@@')
-    await act(async()=>new Promise(resolve=>setTimeout(resolve,280)))
-    assert.equal(byID(renderer,'team-target-search').length,1)
+    assert.equal(byID(renderer,'chat-target-inline').length,1)
     assert.equal(byID(renderer,'chat-target-search').length,0)
-    assert.equal(renderer.root.findAllByType('Modal').length,1)
-  }finally{await act(async()=>renderer.unmount())}
-})
-
-for(const entry of ['button','second @'])test(`local chat picker switches to servers via ${entry} only after its iOS sheet dismisses`,async()=>{
-  reset({health:withLocalChats()})
-  const renderer=await render()
-  try{
-    await type(renderer,'@')
-    await act(async()=>new Promise(resolve=>setTimeout(resolve,280)))
-    assert.equal(byID(renderer,'chat-target-search').length,1)
-    const dismiss=renderer.root.findByType('Modal').props.onDismiss
     if(entry==='button')await click(renderer,'chat-target-team-network')
-    else await act(async()=>byID(renderer,'chat-target-search')[0].props.onChangeText('@Mac'))
-    assert.equal(renderer.root.findAllByType('Modal').length,0,'Two native sheets must not compete')
-    await act(async()=>dismiss())
-    assert.equal(byID(renderer,'team-target-search').length,1)
+    else await type(renderer,'@@Mac')
+    assert.equal(renderer.root.findAllByType('Modal').length,0)
+    assert.equal(byID(renderer,'team-target-inline').length,1)
+    assert.equal(byID(renderer,'team-target-search').length,0)
     assert.ok(recipient(renderer))
     await act(async()=>recipient(renderer).props.onPress())
     assert.equal(store.getState().drafts.chat,'@@Mac Studio ')
     assert.equal(store.getState().teamReferencesBySession.chat.length,1)
+    assert.equal(fixture.keyboardDismisses,0)
+  }finally{await act(async()=>renderer.unmount())}
+})
+
+test('selected @ remains inline between emoji and suffix and sends exact UTF-16 offsets',async()=>{
+  resetRoutes()
+  const renderer=await render()
+  try{
+    await type(renderer,'🧭  tail')
+    const input=()=>byID(renderer,'chat-composer-input')[0]
+    await act(async()=>input().props.onSelectionChange({nativeEvent:{selection:{start:3,end:3}}}))
+    await type(renderer,'🧭 @tar tail')
+    await click(renderer,'chat-target-target')
+    const expected='🧭 @Chat target tail'
+    assert.equal(store.getState().drafts.chat,expected)
+    assert.equal(byID(renderer,'chat-target-inline').length,0)
+    assert.equal(byID(renderer,'composer-chat-references').length,0)
+    assert.ok(input().findAllByType('Text').some(n=>n.children.includes('@Chat target') && n.props.style?.backgroundColor))
+    await type(renderer,'Here: '+expected)
+    await click(renderer,'chat-send')
+    assert.deepEqual(fixture.sends[0][3].chatReferences,[{session_id:'target',display_title_snapshot:'Chat target',source_text_start:9,source_text_end:21,action:'route',grant_intent:true}])
+    assert.equal(fixture.sends[0][3].admittedDraft,'Here: '+expected)
   }finally{await act(async()=>renderer.unmount())}
 })
 
@@ -717,6 +727,62 @@ test('same-tick queued Save submits once and reconnect preserves unsaved editor 
     assert.equal(updates.length,1)
     await act(async()=>pending.resolve(true))
   }finally{await act(async()=>renderer.unmount())}
+})
+
+test('queue editor picks a granted chat and @@ inbox inline, keeps keyboard and preserves UTF-16 spans on Save', async () => {
+  const turn = { queued_id: 'user', session_id: 'chat', prompt: 'Old text', file_ids: [] }
+  const updates = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } }, updateQueued: async (...args) => { updates.push(args); return true } })
+  const { renderer } = await renderQueue()
+  const input = () => byID(renderer, 'queued-editor-user')[0]
+  try {
+    const edit = renderer.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === 'Edit queued message')
+    await act(async () => edit.props.onPress())
+    await act(async () => input().props.onChangeText('  🚀 @'))
+    assert.equal(byID(renderer, 'chat-target-inline').length, 1)
+    assert.equal(byID(renderer, 'chat-target-search').length, 0)
+    assert.equal(byID(renderer, 'chat-target-new').length, 0)
+    await click(renderer, 'chat-target-target')
+    assert.equal(byID(renderer, 'chat-target-inline').length, 0)
+    assert.match(texts(renderer), /@Chat target/)
+    // Ordinary route mentions no longer duplicate their inline title in a shelf.
+    assert.equal(byID(renderer, 'queued-chat-references-user').length, 0)
+    await act(async () => input().props.onChangeText('  🚀 @Chat target @@Mac'))
+    assert.equal(renderer.root.findAllByType('Modal').length, 0)
+    await act(async () => recipient(renderer).props.onPress())
+    await click(renderer, 'queued-save-user')
+    assert.equal(fixture.keyboardDismisses, 0)
+    assert.equal(updates.length, 1)
+    const [session, queued, prompt, chats, generation, teams] = updates[0]
+    assert.deepEqual([session, queued, generation], ['chat', 'user', 1])
+    assert.equal(prompt, '🚀 @Chat target @@Mac Studio')
+    assert.deepEqual(chats.map(r => [r.session_id, r.action, r.grant_intent, prompt.slice(r.source_text_start,r.source_text_end)]),
+      [['target', 'route', true, '@Chat target']])
+    assert.deepEqual(teams.map(r => [r.target_id, prompt.slice(r.source_text_start, r.source_text_end)]), [['remote-node', '@@Mac Studio']])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('queue editing rejects a revoked grant at selection and rechecks a newly selected route at Save', async () => {
+  const turn = { queued_id: 'user', session_id: 'chat', prompt: 'Old text', file_ids: [] }
+  const updates = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } }, updateQueued: async (...args) => { updates.push(args); return true } })
+  const { renderer } = await renderQueue()
+  try {
+    const edit = renderer.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === 'Edit queued message')
+    await act(async () => edit.props.onPress())
+    await act(async () => byID(renderer, 'queued-editor-user')[0].props.onChangeText('Ask @'))
+    const stale = byID(renderer, 'chat-target-target')[0].props.onPress
+    await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [], max_routes: 2 } } }))
+    await act(async () => stale())
+    assert.equal(byID(renderer, 'queued-editor-user')[0].props.value, 'Ask @')
+    await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [route()], max_routes: 2 } } }))
+    await click(renderer, 'chat-target-target')
+    await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [], max_routes: 2 } } }))
+    await click(renderer, 'queued-save-user')
+    assert.equal(updates.length, 0)
+    assert.equal(fixture.alerts.at(-1)?.[0], 'Chat access changed')
+    assert.equal(byID(renderer, 'queued-editor-user').length, 1)
+  } finally { await act(async () => renderer.unmount()) }
 })
 
 test('offline remote server inbox remains selectable and its offline state is explained',async()=>{

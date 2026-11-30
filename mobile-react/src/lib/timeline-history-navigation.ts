@@ -152,7 +152,7 @@ function representedTimelineTargetRowIndex(
     // min/max range can span events that the bounded page did not load, so a
     // target sequence must be represented by an actual event in that card.
     if (row.kind === 'job') return row.events.some(event => event.seq === target.seq)
-    if (row.kind === 'system') return row.event.seq === target.seq
+    if (row.kind === 'system') return row.event.seq === target.seq || Boolean(row.representedEventSeqs?.includes(target.seq))
     return row.files.some(file => file.seq === target.seq)
   })
 }
