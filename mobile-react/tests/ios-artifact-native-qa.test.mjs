@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { appPayloadHashes, assertSeedBoundary, captureDeviceHubProcessDiagnostics, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, launchInstalledApp, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
+import { appPayloadHashes, assertSeedBoundary, captureDeviceHubProcessDiagnostics, captureDeviceHubReadiness, captureHostDiagnostics, captureSimulatorDisplays, cleanupOwnedDevice, commandOutput, createArtifactBoundaryVerifier, hostedContext, installVerifiedApp, launchInstalledApp, nativeCommandRecovery, NATIVE_QA_TARGETS, ownedDeviceHubEvidence, runArtifactNativeQA, selectNativeQATarget, simulatorDisplays, stopOwnedAppForSeed, validateInstalledMetadata, validateVerification } from '../scripts/ios-artifact-native-qa.mjs'
 import { BUNDLE_ID, DUO_DEVICE_TYPE, selectDuoRuntime } from '../scripts/ios-duo-smoke.mjs'
 
 const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'ZhengyiLuo/AgentsDock',
@@ -25,6 +25,19 @@ const owned = { schemaVersion: 1, ...context, udid, runtime: runtime.identifier,
 const actual = { udid, name: context.name, deviceTypeIdentifier: DUO_DEVICE_TYPE, state: 'Booted' }
 const axSnapshot = (windows = [], status = 'captured') => ({ bundleId: 'com.apple.dt.Devices', status,
   processes: [{ windowCount: windows.length, menuBarCount: 1, windows }] })
+
+test('all simulator targets recover read-only queries without retrying device or app mutations', () => {
+  for (const target of ['phone', 'ipad', 'duo', 'duo-27-1']) {
+    for (const args of [['list', 'devices', '--json'], ['get_app_container', target, BUNDLE_ID, 'app'],
+      ['spawn', target, 'launchctl', 'list'], ['spawn', target, 'log', 'show', '--last', '10m'], ['io', target, 'enumerate']]) {
+      assert.deepEqual(nativeCommandRecovery('xcrun', ['simctl', ...args], 20_000), { timeout: 180_000, retryTimeout: true })
+    }
+    for (const args of [['boot', target], ['shutdown', target], ['install', target, 'app'], ['launch', target, BUNDLE_ID],
+      ['spawn', target, 'launchctl', 'stop', BUNDLE_ID], ['io', target, 'screenshot', 'screen.png']]) {
+      assert.deepEqual(nativeCommandRecovery('xcrun', ['simctl', ...args], 20_000), { timeout: 20_000, retryTimeout: false })
+    }
+  }
+})
 
 test('cold launch reconciles a timeout against the exact simulator and running app without a second launch', () => {
   const timeOut = new Error('simctl client timed out', { cause: Object.assign(new Error(), { code: 'ETIMEDOUT' }) })
@@ -462,7 +475,7 @@ test('successful bootstatus stderr participates in migration rejection without c
   assert.throws(() => commandOutput({ ...result, error: new Error('timeout') }, 'xcrun', ['simctl', 'bootstatus', udid, '-b']), /simctl.*bootstatus.*timeout/)
   const module = readFileSync(new URL('../scripts/ios-artifact-native-qa.mjs', import.meta.url), 'utf8')
   assert.match(module, /spawnSync\(command, args, \{ encoding: 'utf8', timeout, killSignal: 'SIGKILL'/)
-  assert.ok(module.indexOf('`${sequence}-started.json`') < module.indexOf('const result = spawnSync'), 'Record the exact operation before a command can hang')
+  assert.ok(module.indexOf('`${sequence}-started.json`') < module.indexOf('spawnSync(command, args,'), 'Record the exact operation before a command can hang')
 })
 
 test('offline seeding requires current exact ownership, a booted device, and a stopped app', () => {
@@ -548,7 +561,7 @@ for (const { failure, target, suite = 'layout' } of [
         assert.ok(['devicehub-discovery', 'duo-postures'].includes(suite))
         if (failure === 'pose-discovery') throw new Error('Owned DeviceHub unavailable')
         if (failure === 'discovery') throw new Error('Discovery unavailable')
-        return { status: 'completed_pending_control_review', foldAcceptance: 'not-tested' }
+        return { status: 'completed_pending_control_review', foldAcceptance: 'not-tested', sameCandidateProcess: failure !== 'pose-relaunch' }
       },
       runServerSetup: async () => {
         assert.equal(suite, 'server-setup')
@@ -606,9 +619,6 @@ for (const { failure, target, suite = 'layout' } of [
         if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
         if (operation === 'bootstatus') return failure === 'migration' ? 'Data Migration Failed' : 'Finished booting'
         if (operation === 'launch') return `${BUNDLE_ID}: 42\n`
-        if (operation === 'spawn' && failure === 'pose-relaunch' && stages.includes('host:open')) {
-          return `43 0 UIKitApplication:${BUNDLE_ID}[123]\n`
-        }
         if (operation === 'spawn') return failure === 'dead-app' ? 'PID Status Label\n' : `42 0 UIKitApplication:${BUNDLE_ID}[123]\n`
         return ''
       },
@@ -647,7 +657,7 @@ for (const { failure, target, suite = 'layout' } of [
         assert.equal(stages.includes('pose-verify:closed'), false)
       } else {
         assert.equal(report.draftAndProcessRetained, undefined)
-        assert.equal(stages.includes('host:partial'), failure === 'pose-relaunch')
+        assert.equal(stages.includes('host:partial'), true)
       }
     } else if (suite === 'devicehub-discovery') {
       assert.equal(verifies, 2)

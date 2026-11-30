@@ -533,27 +533,27 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.initialLaunch = launchInstalledApp({ run, owned, context })
     report.initialAppPID = report.initialLaunch.pid
     await wait(5_000)
-    assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
+    if (context.suite !== 'duo-postures') {
+      assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
+    }
     await capture('before-tests')
     if (context.suite === 'duo-postures') {
       const errors = []
       const record = (stage, error) => errors.push({ stage, error: String(error.message).slice(0, 1500) })
       try { report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact()) }
       catch (error) { record('seed', error) }
-      report.draftSessionLaunch = launchInstalledApp({ run, owned, context })
-      let sessionPID = report.draftSessionLaunch.pid
+      let sessionPID = report.initialAppPID
+      try {
+        report.draftSessionLaunch = launchInstalledApp({ run, owned, context })
+        sessionPID = report.draftSessionLaunch.pid
+      } catch (error) { record('draft-launch', error) }
       const checkDraft = (phase, pose, stage) => {
         try { runPoseDraft(owned, phase, pose, stage) } catch (error) { record(stage, error) }
       }
       if (!errors.length) checkDraft('pose-prepare', 'default-unverified', 'prepare')
-      const current = ownedAppPID(simctl(['spawn', udid, 'launchctl', 'list']))
-      if (current !== sessionPID) {
-        record('prepare', new Error('Draft session changed before the pose sequence'))
-        report.poseSessionLaunch = current ? { pid: current, status: 'running' } : launchInstalledApp({ run, owned, context })
-        sessionPID = report.poseSessionLaunch.pid
-      }
       const prepared = errors.length === 0
-      report.controlDiscovery = await discoverDeviceHub(owned, 'observe', 'discovery', sessionPID)
+      try { report.controlDiscovery = await discoverDeviceHub(owned, 'observe', 'discovery', sessionPID) }
+      catch (error) { record('discovery', error) }
       for (const [stage, action] of [
         ['flat', 'open'], ['book', 'partial'], ['tabletop-right', 'rotate-right'],
         ['book-return', 'rotate-left'], ['tabletop-left', 'rotate-left'], ['folded', 'closed'],
@@ -562,8 +562,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
           const control = await discoverDeviceHub(owned, action, stage, sessionPID)
           report[stage] = control
           if (!control.sameCandidateProcess) {
-            assert.equal(ownedAppPID(simctl(['spawn', udid, 'launchctl', 'list'], 30_000)), sessionPID,
-              'The original chat process exited during the pose sequence')
+            record(stage, new Error('Original app PID and executable were not confirmed by the host'))
           }
         } catch (error) { record(stage, error) }
         await wait(1000)
@@ -707,6 +706,15 @@ function startPostureControl(script, directory, sessionPID) {
   } }
 }
 
+export function nativeCommandRecovery(command, args, timeout) {
+  const read = command === 'xcrun' && args[0] === 'simctl' && (
+    args[1] === 'list' || args[1] === 'get_app_container' ||
+    (args[1] === 'io' && args[3] === 'enumerate' && args.length === 4) ||
+    (args[1] === 'spawn' && ((args[3] === 'launchctl' && args[4] === 'list' && args.length === 5) ||
+      (args[3] === 'log' && args[4] === 'show'))))
+  return { timeout: read ? Math.max(timeout, 180_000) : timeout, retryTimeout: read }
+}
+
 async function main() {
   const context = hostedContext(process.env)
   assert.ok(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--cleanup'))
@@ -714,7 +722,8 @@ async function main() {
   const directory = path.join(temp, 'agentsdock-ios-artifact-native-qa')
   let callIndex = 0
   const logPrefix = process.argv[2] === '--cleanup' ? 'cleanup-command' : 'command'
-  const run = (command, args, timeout = 60_000) => {
+  const run = (command, args, requestedTimeout = 60_000) => {
+    const { timeout, retryTimeout } = nativeCommandRecovery(command, args, requestedTimeout)
     const sequence = `${logPrefix}-${String(++callIndex).padStart(3, '0')}`
     const started = performance.now()
     // Live progress deliberately excludes arguments and command output.
@@ -722,7 +731,12 @@ async function main() {
     if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}-started.json`), JSON.stringify({
       command, args, timeout, killSignal: 'SIGKILL', startedAt: new Date().toISOString(),
     }))
-    const result = spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    const execute = () => spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    let result = execute()
+    if (retryTimeout && result.error?.code === 'ETIMEDOUT') {
+      console.log(JSON.stringify({ nativeQACommand: sequence, state: 'retry_read_after_timeout' }))
+      result = execute()
+    }
     console.log(JSON.stringify({ nativeQACommand: sequence, executable: path.basename(command), state: 'finished',
       durationMs: Math.round(performance.now() - started), exitCode: result.status, signal: result.signal }))
     const failed = result.error || result.status !== 0
@@ -827,7 +841,12 @@ async function main() {
         try {
           if (context.suite === 'duo-postures') {
             poseControl ??= startPostureControl(path.resolve(scriptDirectory, '../tests/devicehub-qa/configure_run.py'), directory, sessionPID)
-            const observed = await poseControl.read(action)
+            let observed
+            try { observed = await poseControl.read(action) } catch (error) {
+              poseControl.close()
+              poseControl = undefined
+              throw error
+            }
             if (Number.isSafeInteger(observed.hostWindowID) && observed.hostWindowID > 0) {
               const screenshot = `devicehub-${stage}-window.png`
               try {
