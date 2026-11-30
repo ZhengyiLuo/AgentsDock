@@ -78,6 +78,9 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   const active = useAppStore(state => state.activeSessionIds)
   const folderOrder = useAppStore(state => state.folderOrder)
   const collapsedFolders = useAppStore(state => state.collapsedFolders)
+  const groupUnreadChats = useAppStore(state => state.groupUnreadChats !== false)
+  const groupRunningChats = useAppStore(state => state.groupRunningChats !== false)
+  const grouping = useMemo(() => ({ groupUnreadChats, groupRunningChats }), [groupUnreadChats, groupRunningChats])
   const profileGeneration = useAppStore(state => state.profileGeneration)
   const workspaceAdopting = useAppStore(state => state.workspaceAdopting)
   const searchResults = useAppStore(state => state.searchResults)
@@ -192,7 +195,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
       ? sessions.filter(session => !isWelcomeSession(session.id) && (session.title.toLowerCase().includes(clean) || matchedByContent.has(session.id)))
           .sort((a, b) => Number(b.title.toLowerCase().includes(clean)) - Number(a.title.toLowerCase().includes(clean)))
       : sessions.filter(session => !isWelcomeSession(session.id))
-    return sidebarSessionSections(filtered, active, folderOrder, !clean).flatMap<Row>(section => {
+    return sidebarSessionSections(filtered, active, folderOrder, !clean, grouping).flatMap<Row>(section => {
       const folder = section.id
       const values = section.sessions
       const isCollapsed = section.status ? collapsedStatuses.has(section.status) : collapsed.has(folder)
@@ -211,7 +214,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
         })))),
       ]
     })
-  }, [active, collapsed, collapsedStatuses, folderOrder, needsServerSetup, query, searchResults, sessions])
+  }, [active, collapsed, collapsedStatuses, folderOrder, grouping, needsServerSetup, query, searchResults, sessions])
   const openSessionRow = useCallback((session: Session, result?: TimelineSearchResult) => {
     if (!sessionScopeIsCurrent(profileScope, session.id) || openingSearchResult.current) return
     dismissSearchKeyboard()
@@ -283,7 +286,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   const reorderNeighbors = useMemo(() => {
     const groups = new Map<string, Session[]>()
     for (const session of sessions) {
-      if (sidebarSessionStatus(session, active)) continue
+      if (sidebarSessionStatus(session, active, grouping)) continue
       const section = sessionSection(session)
       groups.set(section, [...(groups.get(section) ?? []), session])
     }
@@ -295,7 +298,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
       }))
     }
     return result
-  }, [active, sessions])
+  }, [active, grouping, sessions])
   const folders = useMemo(() => {
     const values = new Set(['General', ...folderOrder])
     for (const session of sessions) {

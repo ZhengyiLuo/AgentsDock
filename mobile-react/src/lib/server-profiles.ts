@@ -256,6 +256,8 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
     selectedSessionId,
     folderOrder: cleanStringList(parsed.folderOrder),
     collapsedFolders: cleanStringList(parsed.collapsedFolders),
+    ...(typeof parsed.groupUnreadChats === 'boolean' ? { groupUnreadChats: parsed.groupUnreadChats } : {}),
+    ...(typeof parsed.groupRunningChats === 'boolean' ? { groupRunningChats: parsed.groupRunningChats } : {}),
     drafts,
     ...(Object.keys(chatReferencesBySession).length ? { chatReferencesBySession } : {}),
     ...(Object.keys(teamReferencesBySession).length ? { teamReferencesBySession } : {}),

@@ -37,6 +37,7 @@ import type {
   UpdateServerProfileInput,
   UpdateJobInput,
   UploadRef,
+  SidebarGroupingPreferences,
   WorkspacePreferences,
 } from '../types'
 import { AgentServerClient, AgentServerClientDisposedError, AgentServerClientUnvalidatedError, AgentServerRequestTimeoutError, AgentServerRequestInterruptedError, AgentServerTurnAcceptedError, ServerError, WebSocketConnectionError } from '../api/AgentServerClient'
@@ -453,7 +454,7 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: true }),
 })
 
-interface AppState {
+interface AppState extends SidebarGroupingPreferences {
   initialized: boolean
   profiles: PublicServerProfile[]
   activeProfileId: string | null
@@ -564,6 +565,7 @@ interface AppState {
   markRead(sessionId: string, expectedGeneration?: number): Promise<void>
   markUnread(sessionId: string, expectedGeneration?: number): Promise<void>
   acknowledgeEmergency(sessionId: string, alertId: string, expectedGeneration?: number): Promise<boolean>
+  setSidebarGrouping(key: keyof SidebarGroupingPreferences, value: boolean, expectedGeneration: number): void
   setFolderOrder(order: string[], expectedGeneration?: number): void
   setCollapsedFolders(folders: string[], expectedGeneration?: number): void
   setFontScale(value: number): void
@@ -692,6 +694,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           syncStatus: selected ? 'cached' : 'idle',
           folderOrder: workspace.folderOrder,
           collapsedFolders: workspace.collapsedFolders,
+          groupUnreadChats: workspace.groupUnreadChats,
+          groupRunningChats: workspace.groupRunningChats,
           chatDefaults: workspace.chatDefaults ?? DEFAULT_CHAT_DEFAULTS,
           fontScale: settings.fontScale,
         })
@@ -2938,6 +2942,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       return false
     }
   },
+  setSidebarGrouping(key, value, expectedGeneration) {
+    const state = get()
+    if (!state.activeProfileId || state.profileGeneration !== expectedGeneration || state.switchingProfileId || state.workspaceAdopting || captureConnection().namespaceAdopting) return
+    if (state[key] === value) return
+    set({ [key]: value })
+    void saveCurrentWorkspace(get).catch(error => {
+      if (get().profileGeneration === expectedGeneration && get()[key] === value) set({ error: errorMessage(error) })
+    })
+  },
   setFolderOrder(order, expectedGeneration) {
     if (captureConnection().namespaceAdopting) return
     if (expectedGeneration !== undefined && expectedGeneration !== get().profileGeneration) return
@@ -3792,6 +3805,8 @@ async function prepareServerProfileActivation(
       pins,
       folderOrder: workspace.folderOrder,
       collapsedFolders: workspace.collapsedFolders,
+      groupUnreadChats: workspace.groupUnreadChats,
+      groupRunningChats: workspace.groupRunningChats,
       chatDefaults: workspace.chatDefaults ?? DEFAULT_CHAT_DEFAULTS,
       searchResults: [],
       searchBusy: false,
@@ -3984,6 +3999,8 @@ async function acceptHealthIdentity(
         teamReferencesBySession: workspace.teamReferencesBySession ?? {},
         folderOrder: workspace.folderOrder,
         collapsedFolders: workspace.collapsedFolders,
+        groupUnreadChats: workspace.groupUnreadChats,
+        groupRunningChats: workspace.groupRunningChats,
         chatDefaults: workspace.chatDefaults ?? DEFAULT_CHAT_DEFAULTS,
         selectedSessionId: selected,
         snapshots: selected && snapshot ? { [selected]: snapshot } : {},
@@ -4252,6 +4269,8 @@ function currentWorkspacePreferences(state: AppState): WorkspacePreferences {
     selectedSessionId: isWelcomeSession(state.selectedSessionId) ? null : state.selectedSessionId,
     folderOrder: state.folderOrder,
     collapsedFolders: state.collapsedFolders,
+    groupUnreadChats: state.groupUnreadChats,
+    groupRunningChats: state.groupRunningChats,
     drafts: withoutWelcomeRecord(state.drafts),
     chatReferencesBySession: withoutWelcomeRecord(state.chatReferencesBySession),
     teamReferencesBySession: withoutWelcomeRecord(state.teamReferencesBySession),

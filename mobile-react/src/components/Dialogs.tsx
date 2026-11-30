@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, Sty
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { DateTimePicker } from '@expo/ui/community/datetime-picker'
 import * as Clipboard from 'expo-clipboard'
-import { ArrowLeft, Calendar, Check, ChevronDown, ChevronRight, Clock, Copy, Download, ExternalLink, KeyRound, Languages, MessageSquare, Minus, Monitor, Moon, Network, Plus, Search, Server, ShieldCheck, SquareTerminal, Sun, SunMoon, type LucideIcon } from 'lucide-react-native'
+import { ArrowLeft, Calendar, Check, ChevronDown, ChevronRight, Clock, Copy, Download, ExternalLink, KeyRound, Languages, MessageSquare, Minus, Monitor, Moon, Network, Plus, Search, Server, Settings2, ShieldCheck, SquareTerminal, Sun, SunMoon, type LucideIcon } from 'lucide-react-native'
 import type { AgentServerClient } from '../api/AgentServerClient'
 import { defaultScheduleWallTime, effectiveScheduleKind, formatScheduleWallTime, JOB_INTERVAL_PRESETS_SECONDS, jobLoopsForever, jobNextRunUpdatePatch, jobScheduleFields, jobScheduleUpdatePatch, mergeScheduleWallTimePickerValue, parseScheduleWallTime, scheduleWallTimeAndroidDatePickerDate, scheduleWallTimePickerDate, type JobStartMode, validateJobNextRun, validateJobSchedule } from '../lib/job-schedule'
 import { AGENTS_SERVER_REPOSITORY_URL } from '../lib/server-setup'
@@ -98,6 +98,10 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
   const chatDefaults = useAppStore(state => state.chatDefaults)
   const profileGeneration = useAppStore(state => state.profileGeneration)
   const setChatDefaults = useAppStore(state => state.setChatDefaults)
+  const groupUnreadChats = useAppStore(state => state.groupUnreadChats !== false)
+  const groupRunningChats = useAppStore(state => state.groupRunningChats !== false)
+  const groupingDisabled = useAppStore(state => !state.activeProfileId || Boolean(state.switchingProfileId) || state.workspaceAdopting)
+  const setSidebarGrouping = useAppStore(state => state.setSidebarGrouping)
   const themePreference = useAppearanceStore(state => state.preference)
   const setThemePreference = useAppearanceStore(state => state.setPreference)
   const themeError = useAppearanceStore(state => state.error)
@@ -131,6 +135,7 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
       <View>
         <SettingsHeading title="App" />
         <SettingsRow testID="settings-open-appearance" icon={SunMoon} title="Appearance" value={t(themeLabels[themePreference])} onPress={() => setPage('appearance')} />
+        <SettingsRow testID="settings-open-preferences" icon={Settings2} title="Preferences" onPress={() => setPage('preferences')} />
         <SettingsRow testID="settings-open-language" icon={Languages} title="Language" value={languagePreference === 'system' ? t('System') : languagePreference === 'en' ? 'English' : '简体中文'} onPress={() => setPage('language')} />
         <SettingsRow testID="settings-open-updates" icon={Download} title="App updates" onPress={() => setPage('updates')} />
         <SettingsRow testID="settings-open-chats" icon={MessageSquare} title="New chat defaults" onPress={() => setPage('chats')} />
@@ -154,6 +159,12 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
       </View>
       <Text testID="settings-build" style={[styles.build, { color: colors.muted }]} localize>AgentsDock {appConfig.expo.version} · build {Platform.OS === 'android' ? appConfig.expo.android.versionCode : appConfig.expo.ios.buildNumber}</Text>
     </View> : null}
+    {page === 'preferences' ? <>
+      <SettingsSwitch testID="settings-group-unread-chats" title="Unread chats at the top" help="Show unread chats in a separate section above your folders."
+        value={groupUnreadChats} disabled={groupingDisabled} onChange={value => setSidebarGrouping('groupUnreadChats', value, profileGeneration)} />
+      <SettingsSwitch testID="settings-group-running-chats" title="Show Running section" help="Show active chats in a separate section above your folders."
+        value={groupRunningChats} disabled={groupingDisabled} onChange={value => setSidebarGrouping('groupRunningChats', value, profileGeneration)} />
+    </> : null}
     {page === 'appearance' ? <>
     <Label text="Theme" />
     <View accessibilityRole="tablist" style={[styles.themeOptions, { backgroundColor: colors.raised }]}>
@@ -213,8 +224,8 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
   </Sheet>
 }
 
-type SettingsPage = 'home' | 'appearance' | 'language' | 'chats' | 'agents' | 'analytics' | 'updates'
-const settingsTitles: Record<SettingsPage, string> = { home: 'Settings', appearance: 'Appearance', language: 'Language', chats: 'New chat defaults', agents: 'My agents', analytics: 'Usage analytics', updates: 'App updates' }
+type SettingsPage = 'home' | 'preferences' | 'appearance' | 'language' | 'chats' | 'agents' | 'analytics' | 'updates'
+const settingsTitles: Record<SettingsPage, string> = { home: 'Settings', preferences: 'Preferences', appearance: 'Appearance', language: 'Language', chats: 'New chat defaults', agents: 'My agents', analytics: 'Usage analytics', updates: 'App updates' }
 const themeLabels: Record<ThemePreference, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 const themeOptions: { value: ThemePreference; icon: LucideIcon }[] = [{ value: 'system', icon: Monitor }, { value: 'light', icon: Sun }, { value: 'dark', icon: Moon }]
 const languageOptions: { value: LanguagePreference; label: string }[] = [{ value: 'system', label: 'System' }, { value: 'en', label: 'English' }, { value: 'zh-CN', label: '简体中文' }]
@@ -222,6 +233,23 @@ const languageOptions: { value: LanguagePreference; label: string }[] = [{ value
 function SettingsHeading({ title }: { title: string }) {
   const colors = usePalette()
   return <Text accessibilityRole="header" style={[styles.settingsHeading, { color: colors.muted }]}>{t(title)}</Text>
+}
+
+function SettingsSwitch({ testID, title, help, value, disabled, onChange }: {
+  testID: string; title: string; help: string; value: boolean; disabled: boolean; onChange: (value: boolean) => void
+}) {
+  const colors = usePalette()
+  return <Pressable testID={testID} accessibilityRole="switch" accessibilityLabel={t(title)} accessibilityHint={t(help)}
+    accessibilityState={{ checked: value, disabled }} disabled={disabled} onPress={() => onChange(!value)}
+    style={({ pressed }) => [styles.settingsRow, { borderColor: colors.border, backgroundColor: pressed ? colors.raised : 'transparent', opacity: disabled ? 0.55 : 1 }]}>
+    <View style={styles.settingsNetworkCopy}>
+      <Text style={[typography.body, { color: colors.text }]}>{t(title)}</Text>
+      <Text style={[typography.caption, { color: colors.muted }]}>{t(help)}</Text>
+    </View>
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Switch accessible={false} value={value} disabled={disabled} />
+    </View>
+  </Pressable>
 }
 
 function SettingsRow({ icon: Icon, title, value, onPress, testID, external = false }: { icon: LucideIcon; title: string; value?: string; onPress: () => void; testID: string; external?: boolean }) {

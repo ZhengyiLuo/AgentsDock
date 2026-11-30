@@ -150,6 +150,8 @@ export function mergeWorkspacePreferences(
     drafts: { ...source.drafts, ...target.drafts },
     ...(Object.keys(chatReferencesBySession).length ? { chatReferencesBySession } : {}),
     ...(Object.keys(teamReferencesBySession).length ? { teamReferencesBySession } : {}),
+    groupUnreadChats: target.groupUnreadChats ?? source.groupUnreadChats,
+    groupRunningChats: target.groupRunningChats ?? source.groupRunningChats,
     chatDefaults: target.chatDefaults ?? source.chatDefaults,
   })
 }

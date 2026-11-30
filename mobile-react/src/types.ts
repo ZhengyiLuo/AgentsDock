@@ -350,7 +350,12 @@ export interface ChatDefaults {
   cwd: string
 }
 
-export interface WorkspacePreferences {
+export interface SidebarGroupingPreferences {
+  groupUnreadChats?: boolean
+  groupRunningChats?: boolean
+}
+
+export interface WorkspacePreferences extends SidebarGroupingPreferences {
   selectedSessionId: string | null
   folderOrder: string[]
   collapsedFolders: string[]
