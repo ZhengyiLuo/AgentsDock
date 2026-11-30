@@ -42,9 +42,11 @@
   added the profile, and rejected an incorrect token with Save disabled.
   Clearing the incorrect entry reused the saved credential. The renamed profile
   authenticated again after closing and reopening the editor.
-- The chat composer still loses its software keyboard during rotation on phone
-  and iPad. The unsent draft survives. iPhone Duo posture verification and
-  TestFlight availability for 0.1.4 (199) are pending.
+- Keep the chat pane in the same native view order during rotation so UIKit
+  preserves the focused composer. On iPhone and iPad simulators, tapping
+  software keys in both landscapes and again in portrait added each letter
+  to the original draft without refocusing. Switching chats and returning
+  restored the complete edited draft.
 
 ## 2026-11-28 — Keep workspace tab dragging within the tab strip
 

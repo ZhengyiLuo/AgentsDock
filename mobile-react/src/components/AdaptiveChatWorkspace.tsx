@@ -21,11 +21,13 @@ export function AdaptiveChatWorkspace({ compact, chatOpen, sidebarVisible, sideb
 }) {
   const hideSidebar = !compact && !sidebarVisible
   const hideChat = compact && !chatOpen
-  return <View testID="adaptive-chat-workspace" style={styles.workspace} onLayout={onLayout}>
+  // Keep each pane in a fixed native slot. Fabric removes a focused subtree
+  // from its window while reordering it, which makes UIKit dismiss the keyboard.
+  return <View testID="adaptive-chat-workspace" collapsable={false} collapsableChildren={false} style={styles.workspace} onLayout={onLayout}>
     <View testID="workspace-sidebar" style={[regionFrames ? positionedFrame(regionFrames.sidebar) : compact ? styles.fill : { width: sidebarWidth }, hideSidebar && styles.hidden]}
       pointerEvents={hideSidebar || (compact && chatOpen) ? 'none' : 'auto'}
       accessibilityElementsHidden={hideSidebar || (compact && chatOpen)} importantForAccessibility={hideSidebar || (compact && chatOpen) ? 'no-hide-descendants' : 'auto'}>{sidebar}</View>
-    <View testID="workspace-chat" style={[styles.chat, regionFrames ? positionedFrame(regionFrames.chat) : compact && styles.overlay, compact && styles.front, hideChat && styles.hidden]}
+    <View testID="workspace-chat" style={[styles.chat, regionFrames ? positionedFrame(regionFrames.chat) : compact && styles.overlay, hideChat && styles.hidden]}
       pointerEvents={hideChat ? 'none' : 'auto'} accessibilityElementsHidden={hideChat} importantForAccessibility={hideChat ? 'no-hide-descendants' : 'auto'}>{hideChat ? null : chat}</View>
     <View testID="workspace-inspector" style={[{ width: inspectorWidth }, (!inspector || compact || regionFrames) && styles.hidden]}>{regionFrames ? null : inspector}</View>
     {geometryObserver}
@@ -41,6 +43,5 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   chat: { flex: 1, minWidth: 0 },
   overlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
-  front: { zIndex: 2 },
   hidden: { display: 'none' },
 })

@@ -35,6 +35,10 @@ test('resize preserves the chat draft; deliberate compact Back releases the chat
     const sidebar = tree.root.findAll(node => node.type === 'View' && node.props.testID === 'workspace-sidebar')[0]
     const chat = tree.root.findAll(node => node.type === 'View' && node.props.testID === 'workspace-chat')[0]
     const compact = chatWorkspaceLayout(width, height).compact
+    const workspace = tree.root.findAll(node => node.type === 'View' && node.props.testID === 'adaptive-chat-workspace')[0]!
+    assert.equal(workspace.props.collapsable, false)
+    assert.equal(workspace.props.collapsableChildren, false)
+    assert.equal(StyleSheet.flatten(chat.props.style)?.zIndex, undefined, 'source order keeps the compact chat above its sidebar without moving its native view')
     assert.equal(StyleSheet.flatten(sidebar.props.style)?.display === 'none', !compact && !sidebarVisible)
     assert.equal(chat.props.pointerEvents, compact && !chatOpen ? 'none' : 'auto')
     assert.equal(sidebar.props.accessibilityElementsHidden, (!compact && !sidebarVisible) || (compact && chatOpen))
@@ -83,6 +87,7 @@ test('system region changes retain chat and draft while slots avoid the fold', a
     for (const visible of [true, false, true]) {
       await act(async () => tree.update(render(951, 669, book, visible)))
       const frame = StyleSheet.flatten(slot('workspace-chat').props.style)
+      assert.equal(slot('adaptive-chat-workspace').props.collapsableChildren, false)
       assert.equal(frame?.left, 450)
       assert.equal(frame?.width, 501)
       assert.equal(frame?.overflow, 'hidden')

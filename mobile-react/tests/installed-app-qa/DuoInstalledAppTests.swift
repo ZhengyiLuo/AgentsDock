@@ -186,7 +186,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try require(fieldIsBlank(item("chat-composer-input")), "Claude fixture must start with an empty draft")
         try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
 
-        let draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"
+        var draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"
         stage = "offline-chat-type-draft"
         try tap(item("chat-composer-input"))
         try waitForTypingReadiness(item("chat-composer-input"))
@@ -220,7 +220,8 @@ final class DuoInstalledAppTests: XCTestCase {
             if isDuoTarget || orientation != .portraitUpsideDown || requestAndAxisObserved {
                 try checkRequestedRotation(orientation, actual: actual, axisObserved: requestAndAxisObserved)
             }
-            try expectComposerClear(stage, draft: draft, afterLayoutChange: true)
+            draft = try expectComposerClear(stage, draft: draft, afterLayoutChange: true,
+                                            verifyTyping: orientation == .landscapeLeft)
             if try exerciseSidebarIfAvailable(stage, draft: draft) { sidebarCycles += 1 }
         }
         observations.append(["stage": "offline-sidebar-coverage", "completedHideShowCycles": sidebarCycles,
@@ -268,7 +269,7 @@ final class DuoInstalledAppTests: XCTestCase {
         try waitForStableFrame(input)
         input.typeText(postureDraft)
         try expectDraft(postureDraft)
-        try checkPostureComposer()
+        try checkPostureComposer(draft: postureDraft)
         stage = "posture-draft-prepared"
     }
 
@@ -278,12 +279,18 @@ final class DuoInstalledAppTests: XCTestCase {
         // again would hide a remount or draft loss during the host's action.
         try expectDraft(postureDraft)
         try require(selectedChatReply(offlineCodexID) != nil, "Posture transition lost the active fixture chat")
-        let keyboardWasVisible = visibleAlphabeticKey(in: ownedKeyboardFrames()) != nil
+        // Let the owned keyboard finish transitioning to the cover display
+        // before classifying the interaction as needing a manual refocus.
+        let keyboardWasVisible = (try? waitForPostureKeyboard()) != nil
         observations.append(["stage": "after-posture-before-refocus", "exactDraftRetained": true,
                              "keyboardVisibleBeforeRefocus": keyboardWasVisible])
-        if !keyboardWasVisible { try tap(item("chat-composer-input")) }
-        try waitForPostureKeyboard()
-        try checkPostureComposer()
+        if !keyboardWasVisible {
+            try tap(item("chat-composer-input"))
+            try waitForPostureKeyboard()
+        }
+        let draft = try insertSoftwareLetter(into: postureDraft, afterRefocus: !keyboardWasVisible)
+        try checkPostureComposer(draft: draft)
+        try require(keyboardWasVisible, "Closing the Duo dismissed the keyboard; typing required a manual refocus")
         stage = "posture-draft-verified"
     }
 
@@ -314,7 +321,7 @@ final class DuoInstalledAppTests: XCTestCase {
         }
     }
 
-    private func checkPostureComposer() throws {
+    private func checkPostureComposer(draft: String) throws {
         let input = item("chat-composer-input"), dock = item("chat-composer-dock")
         let chat = item("workspace-chat"), toolbar = item("chat-composer-toolbar"), send = item("chat-send")
         try waitForStableFrame(input)
@@ -351,7 +358,7 @@ final class DuoInstalledAppTests: XCTestCase {
         let inputFrame = input.frame
         try reveal([toolbar, send], inputEnd: false)
         try require(!send.isEnabled, "Offline posture fixture unexpectedly allows sending")
-        try expectDraft(postureDraft)
+        try expectDraft(draft)
         observations.append(["stage": "posture-composer", "window": rect(window.frame), "chat": rect(chat.frame),
                              "dock": rect(dock.frame), "input": rect(inputFrame), "toolbar": rect(toolbar.frame),
                              "send": rect(send.frame), "keyboards": ownedKeyboardFrames().map(rect),
@@ -674,7 +681,37 @@ final class DuoInstalledAppTests: XCTestCase {
         return true
     }
 
-    private func expectComposerClear(_ label: String, draft: String, afterLayoutChange: Bool = false) throws {
+    /// A key tap targets the keyboard without focusing the composer. Its exact
+    /// edit proves the retained responder still accepts input after a resize.
+    private func insertSoftwareLetter(into draft: String, afterRefocus: Bool = false) throws -> String {
+        let frames = phase == "pose-verify" ? ownedKeyboardFrames() : visibleKeyboardFrames()
+        let key = try XCTUnwrap(visibleAlphabeticKey(in: frames), "Software letter key is missing")
+        let letter = key.label
+        try require(["a", "A", "q", "Q", "w", "W"].contains(letter), "Unexpected software letter key")
+        var expected = [draft + letter]
+        if afterRefocus {
+            // A recovery tap can place the caret in the middle. Require the
+            // complete original draft with exactly the tapped letter inserted.
+            expected += draft.indices.map { String(draft[..<$0]) + letter + String(draft[$0...]) }
+        }
+        try tap(key)
+        let input = item("chat-composer-input")
+        var edited: String?
+        try wait("Tapping the software key did not make the exact expected edit to the draft") {
+            guard let value = input.value as? String, expected.contains(value) else { return false }
+            edited = value
+            return true
+        }
+        observations.append(["stage": stage + "-software-key-edit", "tappedLetter": letter,
+                             "manualRefocus": afterRefocus, "exactEditedDraftObserved": true])
+        return try XCTUnwrap(edited)
+    }
+
+    @discardableResult
+    private func expectComposerClear(_ label: String, draft originalDraft: String, afterLayoutChange: Bool = false,
+                                     verifyTyping: Bool = false) throws -> String {
+        var draft = originalDraft
+        var keyboardRetained = true
         try expectDraft(draft)
         do {
             try wait("Chat needs a full software keyboard, not only an accessory bar") {
@@ -682,6 +719,7 @@ final class DuoInstalledAppTests: XCTestCase {
             }
         } catch {
             guard afterLayoutChange else { throw error }
+            keyboardRetained = false
             // Keep the regression as a test failure even if tapping restores the
             // keyboard. Continue to measure navigation and per-chat draft ownership.
             unexpectedKeyboardDismissals.append(label)
@@ -694,6 +732,9 @@ final class DuoInstalledAppTests: XCTestCase {
         }
         try waitForStableFrame(item("chat-composer-input"))
         try waitForStableFrame(item("chat-composer-toolbar"))
+        if verifyTyping && keyboardRetained {
+            draft = try insertSoftwareLetter(into: draft)
+        }
         let window = mainWindowFrame()
         let frames = visibleKeyboardFrames()
         let keyboardTop = frames.map(\.minY).min() ?? 0
@@ -735,11 +776,12 @@ final class DuoInstalledAppTests: XCTestCase {
             // Each control must still be fully reachable above the keyboard;
             // this is not a waiver for an ordinary-height clipped composer.
             try expectTinyComposerReachable(label, draft: draft, dock: dock)
-            return
+            return draft
         }
         try require(clear && item("chat-composer-input").isHittable && visibleAlphabeticKey() != nil,
                     "Composer input, toolbar or Send is clipped/covered by the actual keyboard")
         try require(!item("chat-send").isEnabled, "Offline Send unexpectedly became enabled")
+        return draft
     }
 
     private func expectTinyComposerReachable(_ label: String, draft: String, dock: XCUIElement) throws {
