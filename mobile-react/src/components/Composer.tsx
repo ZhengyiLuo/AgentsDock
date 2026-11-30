@@ -178,6 +178,8 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   const admitting = useAppStore(state => Boolean(state.turnAdmissionTokens[sessionId]))
   const admissionPreflight = admitting && !sending
   const stopping = useAppStore(state => state.stoppingSessionIds.has(sessionId))
+  const [preparingImages, setPreparingImages] = useState(0)
+  const preparingImagesRef = useRef(0)
   const [pickingAttachment, setPickingAttachment] = useState(false)
   const [providerReloading, setProviderReloading] = useState(false)
   const [attachmentSendGuarded, setAttachmentSendGuarded] = useState(false)
@@ -234,9 +236,9 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   const mcpCommand = !welcome && isClaudeMcpCommand(draft)
   const mailCommandSuggested = !welcome && isTeamMailCommandCandidate(draft)
   const mcpCommandLabel = backend === 'claude' ? 'Open Claude MCP servers' : 'Run /mcp command'
-  const sendDisabled = welcome ? false : (networkDisabled || pending.length > 0 || failed.length > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
+  const sendDisabled = welcome ? false : (networkDisabled || pending.length > 0 || failed.length > 0 || preparingImages > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
   const effectiveSendDisabled = mcpCommand ? switching || admitting : sendDisabled
-  const effectiveSendBusy = !mcpCommand && (sending || admitting)
+  const effectiveSendBusy = !mcpCommand && (sending || admitting || preparingImages > 0)
   const attachmentDisabled = networkDisabled || pickingAttachment || admissionPreflight
   const quickMessageDisabled = networkDisabled || sending || admitting
   const providerReloadDisabled = networkDisabled || active || sending || admitting || stopping || providerReloading || (backend !== 'codex' && backend !== 'claude')
@@ -295,6 +297,9 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     }
   }, [draft.length])
   useEffect(() => {
+    preparingImagesRef.current = 0
+    setPreparingImages(0)
+    setPickingAttachment(false)
     attachmentSendGuardedRef.current = false
     setAttachmentSendGuarded(false)
     if (attachmentSendGuardTimer.current) clearTimeout(attachmentSendGuardTimer.current)
@@ -535,6 +540,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
       || currentState.sendingSessionIds.has(sessionId)
       || Boolean(currentState.turnAdmissionTokens[sessionId])
       || attachmentSendGuardedRef.current
+      || preparingImagesRef.current > 0
       || !currentReferencesSupported
       || (currentTeamReferences.length > 0 && !teamMessagesAvailable(currentState.health))
     if (consumeComposer && (currentSendDisabled || !currentHasReadyContent)) return
@@ -667,13 +673,18 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
       if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) setPickingAttachment(false)
     }
   }
+  const imagePreparationChanged = (started: boolean) => {
+    if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    preparingImagesRef.current = Math.max(0, preparingImagesRef.current + (started ? 1 : -1))
+    setPreparingImages(preparingImagesRef.current)
+  }
   const attachPastedImages = (images: UploadRef[]) => {
     if (welcome || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
     if (images.length) void attachFiles(images, profileGeneration, sessionId)
   }
   const pasteImage = async () => {
-    if (attachmentDisabled || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-    setPickingAttachment(true)
+    if (attachmentDisabled || preparingImagesRef.current > 0 || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    imagePreparationChanged(true)
     try {
       const images = await readClipboardImages()
       if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
@@ -682,7 +693,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     } catch (error) {
       if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), pickerError(error))
     } finally {
-      if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) setPickingAttachment(false)
+      imagePreparationChanged(false)
     }
   }
   const attachmentActions = [
@@ -823,6 +834,9 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
 
   return (
     <View testID="chat-composer" style={[styles.shell, { backgroundColor: colors.background }]}>
+      {preparingImages > 0 ? <View testID="composer-image-preparing" style={styles.preparingImage} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.muted} /><Text style={{ color: colors.muted }} localize>Preparing image…</Text>
+      </View> : null}
       {!pickerTrigger && (hasAuxiliaryContent || hasCodexGoal) ? <ScrollView
         testID="composer-auxiliary-scroll"
         style={[styles.auxiliaryScroll, { maxHeight: viewportLimits.auxiliaryMaxHeight }, viewportLimits.auxiliaryMaxHeight === 0 && { display: 'none' }]}
@@ -908,7 +922,8 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           onClose={closeTargetPicker}
         />
         <ComposerImagePaste key={JSON.stringify([activeProfileId, profileGeneration, sessionId])}
-          enabled={!welcome && !attachmentDisabled}
+          enabled={!welcome && !networkDisabled && !admissionPreflight}
+          onPreparing={imagePreparationChanged}
           onImagePaste={file => attachPastedImages([file])}
           onError={message => { if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), message) }}
         >
@@ -1787,6 +1802,7 @@ const styles = StyleSheet.create({
   referenceWarning: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4 },
   referenceWarningText: { minWidth: 0, flex: 1, fontSize: 10.5, lineHeight: 14, fontWeight: '600' },
   composer: { maxHeight: COMPOSER_CARD_MAX_HEIGHT, minHeight: COMPOSER_EMPTY_CARD_MIN_HEIGHT, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  preparingImage: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
   attachmentMenuTrigger: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   input: { ...typography.body, minHeight: COMPOSER_INPUT_MIN_HEIGHT, maxHeight: COMPOSER_INPUT_MAX_HEIGHT, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   toolbar: { minHeight: 48, flexShrink: 0, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

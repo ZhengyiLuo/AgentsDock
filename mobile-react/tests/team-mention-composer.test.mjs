@@ -26,6 +26,7 @@ const mocks = {
     export const Alert={alert:(...args)=>fixture.alerts.push(args)}; export const ActionSheetIOS={showActionSheetWithOptions:(options,callback)=>fixture.actionSheet={options,callback}};`,
   'react-native-safe-area-context': `export const SafeAreaView='SafeAreaView'; export const useSafeAreaInsets=()=>({top:0,bottom:0,left:0,right:0});`,
   'expo-image': `export const Image='Image';`,
+  './ComposerImagePaste': `import {createElement} from 'react'; export const ComposerImagePaste=props=>createElement('ComposerImagePaste',props,props.children); export const readClipboardImages=()=>globalThis.__teamComposerFixture.readClipboard();`,
   'expo-document-picker': `export async function getDocumentAsync(){return {canceled:true}}`,
   'expo-image-picker': `export async function requestMediaLibraryPermissionsAsync(){return {granted:true}} export async function launchImageLibraryAsync(){return {canceled:true}}`,
   '@expo/ui/community/menu': `export const MenuView='MenuView';`,
@@ -523,6 +524,57 @@ test('selected @ remains inline between emoji and suffix and sends exact UTF-16 
     assert.deepEqual(fixture.sends[0][3].chatReferences,[{session_id:'target',display_title_snapshot:'Chat target',source_text_start:9,source_text_end:21,action:'route',grant_intent:true}])
     assert.equal(fixture.sends[0][3].admittedDraft,'Here: '+expected)
   }finally{await act(async()=>renderer.unmount())}
+})
+
+test('native image paste stages once for this chat, preserves its text, and prevents a partial send',async()=>{
+  const uploads=[]
+  reset({drafts:{chat:'Keep this note'}, attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  try{
+    const receiver=renderer.root.findByType('ComposerImagePaste')
+    assert.equal(receiver.props.enabled,true)
+    const pasted={uri:'file:///private/tmp/example.png',name:'Pasted image.png',type:'image/png',size:530}
+    await act(async()=>receiver.props.onPreparing(true))
+    assert.equal(byID(renderer,'composer-image-preparing').length,1)
+    assert.equal(byID(renderer,'chat-send')[0].props.disabled,true)
+    await act(async()=>{receiver.props.onImagePaste(pasted);receiver.props.onPreparing(false)})
+    assert.deepEqual(uploads,[[[pasted],1,'chat']])
+    assert.equal(store.getState().drafts.chat,'Keep this note')
+    assert.equal(fixture.sends.length,0)
+    assert.equal(fixture.nativeClears,0)
+    assert.equal(byID(renderer,'composer-image-preparing').length,0)
+    await act(async()=>store.setState({selectedSessionId:'another'}))
+    await act(async()=>receiver.props.onImagePaste(pasted))
+    assert.equal(uploads.length,1)
+  }finally{await act(async()=>renderer.unmount())}
+})
+
+test('Paste image from Add uses the same attachment path and ignores a stale clipboard read',async()=>{
+  const uploads=[]
+  reset({attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  const image={uri:'file:///private/tmp/photo.jpg',name:'Pasted image.jpeg',type:'image/jpeg',size:1536}
+  const invoke=async()=>{
+    await click(renderer,'chat-attach')
+    const options=fixture.actionSheet.options.options
+    assert.ok(options.includes('Paste image'))
+    await act(async()=>fixture.actionSheet.callback(options.indexOf('Paste image')))
+  }
+  try{
+    fixture.readClipboard=async()=>[image]
+    await invoke()
+    assert.deepEqual(uploads,[[[image],1,'chat']])
+    fixture.readClipboard=async()=>[]
+    await invoke()
+    assert.match(JSON.stringify(fixture.alerts),/No image on the clipboard/)
+    let resolve
+    fixture.readClipboard=()=>new Promise(accept=>{resolve=accept})
+    await invoke()
+    await act(async()=>store.setState({profileGeneration:2}))
+    await act(async()=>resolve([image]))
+    assert.equal(uploads.length,1)
+    assert.deepEqual(fixture.sends,[])
+  }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
 })
 
 test('Add menu exposes a direct server recipient picker without requiring typed sigils',async()=>{

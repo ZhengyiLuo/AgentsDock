@@ -4,6 +4,7 @@ import type { UploadRef } from '../types'
 export interface ComposerImagePasteProps {
   children: ReactNode
   enabled: boolean
+  onPreparing: (started: boolean) => void
   onImagePaste: (file: UploadRef) => void
   onError: (message: string) => void
 }

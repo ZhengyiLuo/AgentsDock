@@ -157,9 +157,11 @@ final class ComposerImagePasteView: ExpoView, UITextPasteDelegate {
       return
     }
     item.setNoResult()
+    onImagePaste(["preparing": true])
     let owner = generation
     let prior = pending
     pending = Task { @MainActor [weak self] in
+      defer { self?.onImagePaste(["preparing": false]) }
       await prior?.value
       guard self?.generation == owner, self?.window != nil else { return }
       do {
