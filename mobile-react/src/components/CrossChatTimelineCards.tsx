@@ -385,7 +385,7 @@ function CrossChatMessageCardScoped({
         {time ? <Text style={[styles.conversationTime, { color: colors.muted }]}>{time}</Text> : null}
       </View>
       {edited ? <Text style={[styles.note, { color: colors.muted }]} localize>Edited by you</Text> : null}
-      {text ? <MarkdownContent value={text} compact fontScale={fontScale} color={colors.text} />
+      {text ? <MarkdownContent fitContent value={text} compact fontScale={fontScale} color={colors.text} />
         : <Text style={[styles.note, { color: colors.muted }]} localize>Message body available on demand.</Text>}
       {moreBodyAvailable || longBody ? <Pressable
         testID={`${identity}-toggle`}
@@ -607,7 +607,7 @@ function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneratio
       </View>
       {hasDetail ? open ? <ChevronDown size={15} color={colors.muted} /> : <ChevronRight size={15} color={colors.muted} /> : null}
     </Pressable>
-    {preview && !open ? <MarkdownContent value={crossChatCollapsedText(preview)} compact color={colors.text} fontScale={fontScale} /> : null}
+    {preview && !open ? <MarkdownContent fitContent value={crossChatCollapsedText(preview)} compact color={colors.text} fontScale={fontScale} /> : null}
     {open ? <View style={[styles.detail, { borderTopColor: colors.crossChatBorder }]}>
       {detail && detail !== title ? <Text selectable style={[styles.detailText, { color: colors.text }]}>{boundedInlineText(detail)}</Text> : null}
       {body || preview ? <BoundedBody identity={`${envelopeId}:${event.handoff_body_sha256 || body.length}`} text={body || preview} /> : null}
@@ -949,7 +949,7 @@ function CrossChatExchangeCardScoped({ event, events, rowKey, sessionId, profile
           onPress={() => openTargetSession(peerId, sessionId, profileGeneration, setOpenError)}>{headerText}</Pressable> : headerText}
         <Text style={[styles.conversationTime, { color: conversationPalette.participants }]}>{formatCrossChatTime(anchorTs || leg.created_at)}</Text>
       </View>
-      {leg.body ? <MarkdownContent value={open || !long ? leg.body : crossChatCollapsedText(leg.body)} fontScale={fontScale} compact color={conversationPalette.body} /> : null}
+      {leg.body ? <MarkdownContent fitContent value={open || !long ? leg.body : crossChatCollapsedText(leg.body)} fontScale={fontScale} compact color={conversationPalette.body} /> : null}
       {!leg.body ? <Text style={[styles.note, { color: conversationPalette.placeholder }]} localize>Message body available on demand.</Text> : null}
       {more || long || open || loadError ? <ConversationControl testID={`cross-chat-message-toggle-${legId}`} palette={conversationPalette}
         label={loading ? 'Loading messages…' : loadError ? 'Retry loading' : open ? 'Show less' : 'View message'} expanded={open}
@@ -1424,7 +1424,7 @@ function ConversationLeg({
       <Text style={[styles.conversationLegTime, { color: palette.participants }]}>{formatCrossChatTime(leg.updated_at || leg.created_at)}</Text>
     </View>
     {leg.body ? conversationExpanded || expanded
-      ? <MarkdownContent value={`${visibleBody}${locallyHidden ? '…' : ''}`} compact color={palette.body} fontScale={fontScale} />
+      ? <MarkdownContent fitContent value={`${visibleBody}${locallyHidden ? '…' : ''}`} compact color={palette.body} fontScale={fontScale} />
       : <Text selectable style={[styles.conversationBody, { color: palette.body }]} localize>{visibleBody}{locallyHidden ? '…' : ''}</Text>
       : null}
     {!leg.body && mayHaveMoreBody ? <Text style={[styles.conversationPlaceholder, { color: palette.placeholder }]} localize>Message body available on demand.</Text> : null}

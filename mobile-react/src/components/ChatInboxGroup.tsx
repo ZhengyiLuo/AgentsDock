@@ -180,7 +180,7 @@ function Mailbox({ row, sessionId, layoutWidth, fontScale }: Props) {
           </View>
           {reply ? <Text style={[styles.meta, { color: colors.muted }]}>{t('Reply to {id}', { id: reply.slice(-12) })}</Text> : null}
           {event.message_edited_by_user ? <Text style={[styles.meta, { color: colors.muted }]} localize>Edited by you</Text> : null}
-          <MarkdownContent value={full ? body : body.slice(0, 800)} fontScale={fontScale} compact color={colors.text} />
+          <MarkdownContent fitContent value={full ? body : body.slice(0, 800)} fontScale={fontScale} compact color={colors.text} />
           {(needsFetch || body.length > 800) && (!needsFetch || available)
             ? link(full ? 'Show less' : 'View message', `cross-chat-inbox-expand-${id}`, () => needsFetch && !full ? void messageAction(event, 'expand') : toggleBody(key), Boolean(busy)) : null}
           {available && (state === 'unread' || state === 'read') ? link('Edit and send', `cross-chat-inbox-edit-${id}`, () => void messageAction(event, 'draft'), Boolean(busy)) : null}

@@ -66,7 +66,7 @@ function DeliveryMarkdown({ identity, value, fontScale, color, controlColor }: {
   const fold = useMemo(() => foldMarkdownSource(value, PREVIEW_CHARACTERS), [value])
   const [expanded, setExpanded] = useRecyclingState(false, [identity, value])
   return <View testID={identity} style={styles.markdown}>
-    <MarkdownContent value={fold.folded && !expanded ? `${fold.visible.trimEnd()}\n\n…` : value} fontScale={fontScale} compact color={color} />
+    <MarkdownContent fitContent value={fold.folded && !expanded ? `${fold.visible.trimEnd()}\n\n…` : value} fontScale={fontScale} compact color={color} />
     {fold.folded ? <Pressable
       testID={`${identity}-toggle`}
       accessibilityRole="button"
