@@ -33,8 +33,13 @@ def run(debugger):
             emit("attached", pid=process.GetProcessID(),
                  locations={name: target.FindBreakpointByID(key).GetNumLocations() for key, name in points.items()})
             debugger.SetAsync(True)
-            process.Continue()
+            resumed = process.Continue()
+            if not resumed.Success():
+                emit("resume_failed", code=resumed.GetError())
+                return
+            emit("armed")
             counts = {}
+            receiver_ids = {}
             deadline = time.monotonic() + 600
             while time.monotonic() < deadline and not (directory / "keyboard-trace-finished").exists():
                 event = lldb.SBEvent()
@@ -60,7 +65,11 @@ def run(debugger):
                         frame = thread.GetFrameAtIndex(i)
                         frames.append({"image": frame.GetModule().GetFileSpec().GetFilename(),
                                        "symbol": frame.GetFunctionName() or frame.GetDisplayFunctionName()})
-                    emit("breakpoint", name=points[key], frames=frames)
+                    # arm64's Objective-C receiver register is used only to
+                    # correlate instance identity; never read object contents.
+                    receiver = thread.GetFrameAtIndex(0).FindRegister("x0").GetValueAsUnsigned()
+                    ordinal = receiver_ids.setdefault(receiver, len(receiver_ids) + 1) if receiver else None
+                    emit("breakpoint", name=points[key], receiverOrdinal=ordinal, frames=frames)
                     if counts[key] >= 100:
                         target.FindBreakpointByID(key).SetEnabled(False)
                 process.Continue()

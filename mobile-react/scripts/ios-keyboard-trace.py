@@ -10,6 +10,7 @@ import time
 
 
 BUNDLE = "com.zhengyiluo.ZenithDock"
+RUNNER_BUNDLE = "local.agentsdock.duoqa.DuoInstalledAppTests.xctrunner"
 CATEGORIES = ("KeyboardSceneDelegate", "UIPeripheralHost", "InputWindowController",
               "KeyboardSignposts", "KeyboardTrackingCoordinator", "KeyboardArbiterClientLog",
               "Window", "UIResponder", "AppLifecycle")
@@ -55,6 +56,28 @@ def capture_logs(directory, udid, pid, start):
     return {"exit": response.returncode, "categoryCounts": counts}
 
 
+def await_focused_draft(udid, source, test):
+    deadline = time.monotonic() + 520
+    caches = None
+    while time.monotonic() < deadline:
+        if test.poll() is not None:
+            raise RuntimeError("XCTest ended before it prepared the draft")
+        if caches is None:
+            response = read_state(["xcrun", "simctl", "get_app_container", udid, RUNNER_BUNDLE, "data"])
+            if response.returncode == 0:
+                data = Path(response.stdout.strip()).resolve(strict=True)
+                assert f"/Devices/{udid}/data/Containers/Data/Application/" in str(data)
+                caches = data / "Library/Caches"
+                assert caches.resolve() == caches
+        if caches:
+            ready = caches / "agentsdock-rotation-ready"
+            if ready.exists():
+                assert not ready.is_symlink() and ready.read_text() == source
+                return caches / "agentsdock-rotation-armed"
+        time.sleep(1)
+    raise RuntimeError("No exact owned runner draft-ready marker")
+
+
 def run():
     directory, udid, expected_hash = sys.argv[1:4]
     directory = Path(directory).resolve(strict=True)
@@ -74,31 +97,20 @@ def run():
     pid = None
     test = None
     try:
-        # Seed preparation has stopped the candidate. Let LLDB finish its
-        # first symbol load before XCTest interacts with any views.
-        candidate = None
-        try:
-            launch = subprocess.run(["xcrun", "simctl", "launch", udid, BUNDLE],
-                                    capture_output=True, text=True, timeout=180, check=True)
-            match = re.fullmatch(re.escape(BUNDLE) + r":\s*([1-9]\d*)", launch.stdout.strip())
-            if match:
-                candidate = int(match.group(1))
-        except subprocess.TimeoutExpired:
-            pass  # A timed-out launch can still have started the installed app.
+        test = subprocess.Popen(["xcodebuild", *sys.argv[4:]])
+        ack = await_focused_draft(udid, owned["source"], test)
+        summary["unobservedDraftReadyEpoch"] = time.time()
         for _ in range(20):
-            if candidate is None:
-                probe = read_state(["xcrun", "simctl", "spawn", udid, "launchctl", "list"])
-                service = re.search(r"^\s*([1-9]\d*)\s+\S+\s+UIKitApplication:" + re.escape(BUNDLE) + r"\[",
-                                    probe.stdout, flags=re.M)
-                if service:
-                    candidate = int(service.group(1))
-            if candidate is not None:
+            probe = read_state(["xcrun", "simctl", "spawn", udid, "launchctl", "list"])
+            service = re.search(r"^\s*([1-9]\d*)\s+\S+\s+UIKitApplication:" + re.escape(BUNDLE) + r"\[",
+                                probe.stdout, flags=re.M)
+            if service:
+                candidate = int(service.group(1))
                 process = read_state(["ps", "-ww", "-p", str(candidate), "-o", "comm="])
                 if process.returncode == 0 and Path(process.stdout.strip()).resolve() == binary:
                     pid = candidate
                     summary["pid"] = pid
                     break
-                candidate = None
             time.sleep(1)
         if pid:
             module = Path(__file__).with_name("ios_keyboard_lldb.py").resolve()
@@ -109,15 +121,16 @@ def run():
                  "-o", "script ios_keyboard_lldb.run(lldb.debugger)"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
             stack_file = directory / "keyboard-responder-stacks.jsonl"
-            deadline = time.monotonic() + 150
+            deadline = time.monotonic() + 240
             while observer.poll() is None and time.monotonic() < deadline:
-                if stack_file.exists() and '"event": "attached"' in stack_file.read_text():
-                    summary["attachedBeforeTest"] = True
+                if stack_file.exists() and '"event": "armed"' in stack_file.read_text():
+                    summary["armedAfterDraftEpoch"] = time.time()
+                    with ack.open("x") as out:
+                        out.write(owned["source"])
                     break
                 time.sleep(1)
-        else:
-            summary["attachBoundary"] = "exact_live_installed_executable_not_observed"
-        test = subprocess.Popen(["xcodebuild", *sys.argv[4:]])
+        if "armedAfterDraftEpoch" not in summary:
+            raise RuntimeError("The responder observer could not arm on the exact focused app")
         result = test.wait(timeout=600)
     finally:
         (directory / "keyboard-trace-finished").touch()

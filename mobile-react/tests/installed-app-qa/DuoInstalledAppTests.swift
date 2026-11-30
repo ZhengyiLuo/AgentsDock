@@ -261,9 +261,8 @@ final class DuoInstalledAppTests: XCTestCase {
 
     private func traceKeyboardRotation() throws {
         try require(deviceTarget == "phone", "Keyboard diagnostic requires its owned offline phone")
-        try require([.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(app.state),
-                    "Expected the prelaunched, observed fixture app")
-        app.activate()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
         stage = "trace-select-chat"
         let row = app.buttons["chat-row-" + offlineCodexID].firstMatch
         try wait("Diagnostic fixture row did not become tappable", timeout: 90) { row.exists && row.isHittable }
@@ -282,6 +281,17 @@ final class DuoInstalledAppTests: XCTestCase {
         try wait("Diagnostic did not enter the exact multiline draft", timeout: 90) { input.value as? String == draft }
         try require(visibleAlphabeticKey() != nil && app.frame.height > app.frame.width,
                     "Diagnostic must begin with a focused draft in portrait")
+        stage = "trace-wait-for-observer"
+        let source = try XCTUnwrap(ProcessInfo.processInfo.environment["DUO_QA_SOURCE"])
+        let caches = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+        let marker = caches.appendingPathComponent("agentsdock-rotation-ready")
+        let ack = caches.appendingPathComponent("agentsdock-rotation-armed")
+        try Data(source.utf8).write(to: marker, options: .withoutOverwriting)
+        try wait("Host did not arm the responder observer", timeout: 480) {
+            (try? String(contentsOf: ack, encoding: .utf8)) == source
+        }
+        try require(input.value as? String == draft && visibleAlphabeticKey() != nil,
+                    "Debugger attachment changed the pre-rotation draft or keyboard")
         stage = "trace-rotation"
         observations.append(["stage": "trace-before-rotation", "epoch": Date().timeIntervalSince1970])
         XCUIDevice.shared.orientation = .landscapeLeft
