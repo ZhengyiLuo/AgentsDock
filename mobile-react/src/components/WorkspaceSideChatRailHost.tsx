@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
+import { AppState, Keyboard, type KeyboardEvent, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MessageSquareText } from 'lucide-react-native'
 import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
 import { t } from '../i18n'
 import { sideChatSupported } from '../lib/side-chat'
 import { isWelcomeSession } from '../lib/welcome-session'
+import type { LayoutRect } from '../lib/layout-geometry'
 import { workspaceSideRailFrame } from '../lib/workspace-side-rail'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
@@ -30,6 +31,22 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   eligibility.current = { scope, supported, visibleChat, covered }
   const frame = Platform.OS === 'ios' && !Platform.isPad
     ? workspaceSideRailFrame(width, height, insets, geometry) : null
+  const hasRail = Boolean(frame)
+  const [keyboard, setKeyboard] = useState<LayoutRect>()
+  useEffect(() => {
+    if (!hasRail) return
+    const update = (metrics: KeyboardEvent['endCoordinates'] | undefined) => {
+      setKeyboard(metrics && { x: metrics.screenX, y: metrics.screenY, width: metrics.width, height: metrics.height })
+    }
+    update(Keyboard.metrics())
+    const change = Keyboard.addListener('keyboardWillChangeFrame', event => update(event.endCoordinates))
+    const show = Keyboard.addListener('keyboardWillShow', event => update(event.endCoordinates))
+    const hide = Keyboard.addListener('keyboardWillHide', () => update(undefined))
+    const app = AppState.addEventListener('change', state => update(state === 'active' ? Keyboard.metrics() : undefined))
+    return () => { change.remove(); show.remove(); hide.remove(); app.remove() }
+  }, [hasRail, width, height])
+  // Keep the open pane and both drafts mounted even if the keyboard covers the entire rail.
+  const button = frame && keyboard ? workspaceSideRailFrame(width, height, insets, geometry, keyboard) : frame
   const open = Boolean(scope && openScope === scope)
   const available = Boolean(frame && visibleChat && (supported || open))
   useEffect(() => { setOpenScope(current => current === scope ? current : null) }, [scope])
@@ -51,14 +68,14 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
         <View style={styles.root}>
           {children}
           {Platform.OS === 'ios' && !Platform.isPad ? <LayoutGeometryObserver testID="workspace-rail-geometry" onGeometryChange={setGeometry} /> : null}
-          {available && !covered && frame ? <Pressable
+          {available && !covered && button ? <Pressable
             testID="workspace-side-chat-rail-button" accessibilityRole="button" accessibilityLabel={t('Side chat')}
             accessibilityState={{ expanded: open }} onPress={toggle}
-            style={({ pressed }) => [styles.button, { left: frame.x, top: frame.y, width: frame.width, height: frame.height,
-              backgroundColor: open ? colors.blue : colors.raised, borderColor: open ? colors.blue : colors.border,
+            style={({ pressed }) => [styles.button, { left: button.x, top: button.y, width: button.width, height: button.height,
+              backgroundColor: open ? colors.blue + '20' : colors.surface, borderColor: open ? colors.blue : colors.border,
               opacity: pressed ? 0.7 : 1 }]}>
-            <MessageSquareText size={20} color={open ? '#ffffff' : colors.text} />
-            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, { color: open ? '#ffffff' : colors.text }]} localize>Side chat</Text>
+            <MessageSquareText size={20} color={open ? colors.blue : colors.text} />
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, { color: open ? colors.blue : colors.text }]} localize>Side chat</Text>
           </Pressable> : null}
         </View>
       </WorkspaceSideChatRailContext.Provider>
@@ -68,6 +85,6 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  button: { position: 'absolute', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 3 },
+  button: { position: 'absolute', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sheet, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 3 },
   label: { fontSize: 11, fontWeight: '600' },
 })

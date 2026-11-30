@@ -42,19 +42,7 @@ useAppStore.setState({
   error: null,
 })
 
-await assert.rejects(
-  useAppStore.getState().switchServerProfile('profile-b'),
-  /message is still sending/i,
-  'switching profiles must be rejected while an optimistic send owns the active connection',
-)
 let state = useAppStore.getState()
-assert.equal(state.activeProfileId, 'uninitialized')
-assert.equal(state.profileGeneration, 0)
-assert.equal(state.switchingProfileId, null)
-assert.equal(client, originalClient, 'a rejected switch must preserve the active connection object')
-assert.equal(state.profiles.find(value => value.id === 'profile-b')?.connectionState, 'cached', 'a local send guard must not mark the target server offline')
-assert.match(state.error ?? '', /message is still sending/i)
-
 await assert.rejects(
   useAppStore.getState().updateServerProfile('uninitialized', { serverURL: 'http://127.0.0.1:7999' }),
   /message is still sending/i,
@@ -249,5 +237,29 @@ try {
 } finally {
   originalClient.runJob = originalRunJob
 }
+
+// A profile switch can be requested during admission/POST. The old client
+// remains validated until the last acknowledgement is reconciled.
+useAppStore.setState({ reconnect: async () => {}, error: null, sendingSessionIds: new Set(['a', 'b']) })
+const switching = useAppStore.getState().switchServerProfile('profile-b')
+await new Promise(resolve => setTimeout(resolve, 0))
+assert.equal(useAppStore.getState().error, null)
+assert.equal(useAppStore.getState().activeProfileId, 'uninitialized')
+assert.equal(client, originalClient)
+useAppStore.setState({ sendingSessionIds: new Set(['b']) })
+await Promise.resolve()
+assert.equal(client, originalClient)
+useAppStore.setState({ sendingSessionIds: new Set() })
+assert.equal(await switching, true)
+assert.equal(useAppStore.getState().activeProfileId, 'profile-b')
+const retryFile = { id: 'file-b', filename: 'notes.txt' }
+useAppStore.setState({ drafts: { shared: 'Retry in B' }, uploads: { shared: [retryFile] }, sendErrorsBySession: { shared: 'Send failed in B' } })
+assert.equal(await useAppStore.getState().switchServerProfile('uninitialized'), true)
+assert.deepEqual(useAppStore.getState().sendErrorsBySession, {})
+assert.deepEqual(useAppStore.getState().uploads, {})
+assert.equal(await useAppStore.getState().switchServerProfile('profile-b'), true)
+assert.equal(useAppStore.getState().sendErrorsBySession.shared, 'Send failed in B')
+assert.deepEqual(useAppStore.getState().uploads.shared, [retryFile])
+assert.equal(useAppStore.getState().drafts.shared, 'Retry in B')
 
 console.log('store send/profile and job-refresh mutation hardening regressions passed')

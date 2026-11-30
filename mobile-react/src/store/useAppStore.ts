@@ -185,7 +185,16 @@ const olderPageInFlight = new Map<string, Promise<number>>()
 const filePageInFlight = new Map<string, Promise<void>>()
 const sessionMutations = new SessionMutationReconciler()
 
-const SEND_IN_FLIGHT_SERVER_MUTATION_MESSAGE = 'A message is still sending. Wait for it to finish before switching or changing the active server.'
+// Uploaded draft files and send errors belong to the originating server, even
+// when a user leaves while its turn request is being acknowledged.
+const inactiveComposers = new Map<string, {
+  namespace: string
+  credentialVersion: number
+  uploads: AppState['uploads']
+  sendErrorsBySession: AppState['sendErrorsBySession']
+}>()
+
+const SEND_IN_FLIGHT_SERVER_MUTATION_MESSAGE = 'A message is still sending. Wait for it to finish before editing the active server connection.'
 const SERVER_MUTATION_IN_FLIGHT_SEND_MESSAGE = 'The active server is being changed. Wait for it to finish before sending.'
 const TIMELINE_INTERNAL_EVENT_TYPES = new Set([
   'turn_queued',
@@ -477,6 +486,7 @@ interface AppState {
   activeSessionIds: Set<string>
   turnAdmissionTokens: Record<string, string>
   sendingSessionIds: Set<string>
+  sendErrorsBySession: Record<string, string>
   stoppingSessionIds: Set<string>
   pendingQueuedRunIds: Set<string>
   pendingJobRunIds: Set<string>
@@ -610,6 +620,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeSessionIds: new Set(),
   turnAdmissionTokens: {},
   sendingSessionIds: new Set(),
+  sendErrorsBySession: {},
   stoppingSessionIds: new Set(),
   pendingQueuedRunIds: new Set(),
   pendingJobRunIds: new Set(),
@@ -837,6 +848,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ profiles })
         void updateBadge(get())
       }
+      inactiveComposers.delete(profileId)
       await deleteProfileToken(profileId, removed.credentialVersion).catch(() => undefined)
     })
     if (activation && get().activeProfileId) await completeServerProfileActivation(activation, set, get)
@@ -856,9 +868,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async switchServerProfile(profileId) {
-    if (profileId !== get().activeProfileId || get().switchingProfileId) {
-      assertNoSendInFlightForServerMutation(set, get)
-    }
     return activateServerProfile(profileId, false, set, get)
   },
 
@@ -868,6 +877,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (reconnectInFlight?.scope === requestedScope) return reconnectInFlight.promise
     const operation = (async () => {
       if (NativeAppState.currentState !== 'active' || get().connecting) return
+      while (connectionIsCurrent(requestedScope) && hasPendingSend(get())) await nextSendSettlement()
+      if (!connectionIsCurrent(requestedScope) || NativeAppState.currentState !== 'active') return
       let scope = requestedScope
       scope.client.revokeValidation()
       set(emptyAgentRouteState())
@@ -2128,7 +2139,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   beginTurnAdmission(sessionId) {
     const current = get()
     if (
-      current.switchingProfileId
+      activeConnectionMutationDepth > 0
+      || current.switchingProfileId
       || current.workspaceAdopting
       || current.turnAdmissionTokens[sessionId]
       || current.sendingSessionIds.has(sessionId)
@@ -2164,7 +2176,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const sessionId = expectedSessionId ?? get().selectedSessionId
     if (!sessionId) return false
-    if (get().selectedSessionId !== sessionId) return false
+    if (get().selectedSessionId !== sessionId
+      && (!options?.admissionToken || get().turnAdmissionTokens[sessionId] !== options.admissionToken)) return false
     const consumeComposer = options?.consumeComposer !== false
     const hasAdmissionSnapshot = options?.admittedDraft !== undefined && options?.admittedFiles !== undefined
     if (consumeComposer && !hasAdmissionSnapshot && (get().uploadPending[sessionId]?.length ?? 0) > 0) return false
@@ -2177,7 +2190,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!session) return false
     const selectionError = providerSelectionError(get().health, get().runtime, session)
     if (selectionError) {
-      set({ error: selectionError })
+      set(state => sendErrorPatch(state, sessionId, selectionError))
       return false
     }
     const rawPrompt = options?.promptOverride ?? originalDraft
@@ -2199,25 +2212,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     }))
     const teamReferences = validTeamReferences(prompt, requestedTeamReferences, chatReferences)
     if (teamReferences.length !== requestedTeamReferences.length) {
-      set({ error: 'A Team Network reference was edited or is no longer valid. Remove it and select the recipient again.' })
+      set(state => sendErrorPatch(state, sessionId, 'A Team Network reference was edited or is no longer valid. Remove it and select the recipient again.'))
       return false
     }
     if (teamReferences.length && !teamMessagesAvailable(get().health)) {
-      set({ error: 'Connect the active server to a Team Network that supports @@ messages, or remove the recipient reference.' })
+      set(state => sendErrorPatch(state, sessionId, 'Connect the active server to a Team Network that supports @@ messages, or remove the recipient reference.'))
       return false
     }
     if (chatReferences.length !== requestedReferences.length) {
-      set({ error: 'A chat reference was edited or is no longer valid. Remove it and select the chat again.' })
+      set(state => sendErrorPatch(state, sessionId, 'A chat reference was edited or is no longer valid. Remove it and select the chat again.'))
       return false
     }
     const capacityError = agentRouteCapacityError(get().agentRoutesBySession[sessionId], chatReferences)
-    if (capacityError) { set({ error: capacityError }); return false }
+    if (capacityError) { set(state => sendErrorPatch(state, sessionId, capacityError)); return false }
     if ([...get().revokingAgentRouteIds].some(key => key.startsWith(`${sessionId}:`))) {
-      set({ error: 'Wait for the current route removal before sending.' })
+      set(state => sendErrorPatch(state, sessionId, 'Wait for the current route removal before sending.'))
       return false
     }
     if (chatReferences.length && !routeHintMentionsAvailable(get().health)) {
-      set({ error: 'Inline @Chat routes require the complete v7 default-deny contract. Update AgentsServer and select the chat again.' })
+      set(state => sendErrorPatch(state, sessionId, 'Inline @Chat routes require the complete v7 default-deny contract. Update AgentsServer and select the chat again.'))
       return false
     }
     if (chatReferences.length) {
@@ -2232,7 +2245,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           || (reference.action === 'request_reply' && (!session || !targetBackends.includes(session.backend)))
       })
       if (unsupported) {
-        set({ error: 'This cross-chat action is not supported by the active server or one of the selected chats. Change or remove it and try again.' })
+        set(state => sendErrorPatch(state, sessionId, 'This cross-chat action is not supported by the active server or one of the selected chats. Change or remove it and try again.'))
         return false
       }
     }
@@ -2246,7 +2259,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           () => guard() && teamReferences.every(reference => teamReferenceContractSupported(get().health, reference)))
         if (!guard()) return false
       } catch (error) {
-        if (guard()) set({ error: errorMessage(error) })
+        if (guard()) set(state => sendErrorPatch(state, sessionId, errorMessage(error)))
         return false
       }
     }
@@ -2258,7 +2271,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     sendPromptInFlight.add(inFlightKey)
     // Sending returns the selected chat to its live edge. Invalidate even a
     // first older-page request that has not published a history window yet.
-    historyPagingEpoch += 1
+    if (get().selectedSessionId === sessionId) historyPagingEpoch += 1
     let consumedDraft = false
     set(state => {
       const sendingSessionIds = new Set(state.sendingSessionIds)
@@ -2274,6 +2287,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         drafts = { ...state.drafts, [sessionId]: '' }
       }
       return {
+        ...sendErrorPatch(state, sessionId, null),
         sendingSessionIds,
         drafts,
         chatReferencesBySession: consumedDraft
@@ -2331,7 +2345,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         pendingServerUpdate: pendingServerUpdateMatchesScope(state.pendingServerUpdate, scope)
           ? null
           : state.pendingServerUpdate,
-        error: null,
       }))
       if (consumeComposer) void saveCurrentWorkspace(get)
       if (response.event && response.event.seq > locallyObservedSeq) applyLiveEvent(scope, response.event, set, get)
@@ -2349,27 +2362,27 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (!ran && connectionIsCurrent(scope) && get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
         } catch (error) {
           if (!connectionIsCurrent(scope)) return false
-          set({ error: errorMessage(error) })
+          set(state => sendErrorPatch(state, sessionId, errorMessage(error)))
         }
       }
-      void get().syncSelectedSession('recovery')
+      if (get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
       return true
     } catch (error) {
       if (turnAccepted || error instanceof AgentServerTurnAcceptedError) {
         const current = get()
         if (connectionIsCurrent(scope) && current.activeProfileId === scope.profileId
           && current.profileGeneration === scope.generation && !current.workspaceAdopting
-          && current.selectedSessionId === sessionId && admittedServerIdentity
+          && admittedServerIdentity
           && current.health?.server_identity === admittedServerIdentity) {
           const admittedFiles = new Set(files)
           set(state => ({
             uploads: consumeComposer ? { ...state.uploads,
               [sessionId]: (state.uploads[sessionId] ?? []).filter(file => !admittedFiles.has(file)),
             } : state.uploads,
-            error: new AgentServerTurnAcceptedError(error).message,
+            ...sendErrorPatch(state, sessionId, new AgentServerTurnAcceptedError(error).message),
           }))
           if (consumeComposer) void saveCurrentWorkspace(get)
-          if (scope.client.isValidated && current.connected && !current.connecting && !current.switchingProfileId) {
+          if (current.selectedSessionId === sessionId && scope.client.isValidated && current.connected && !current.connecting && !current.switchingProfileId) {
             void get().syncSelectedSession('recovery')
           }
         }
@@ -2403,7 +2416,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (isStaleConnectionError(error, scope)) return false
       const updatePending = serverUpdatePendingError(error)
       set(state => ({
-        error: errorMessage(error),
+        ...sendErrorPatch(state, sessionId, errorMessage(error)),
         pendingServerUpdate: updatePending
           ? serverUpdateNotice(scope, state.health)
           : pendingServerUpdateMatchesScope(state.pendingServerUpdate, scope)
@@ -2829,6 +2842,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         const uploads = { ...state.uploads }
         const uploadPending = { ...state.uploadPending }
         const uploadFailed = { ...state.uploadFailed }
+        const sendErrorsBySession = { ...state.sendErrorsBySession }
+        delete sendErrorsBySession[sessionId]
         delete snapshots[sessionId]
         delete drafts[sessionId]
         delete uploads[sessionId]
@@ -2837,6 +2852,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return {
           sessions,
           snapshots,
+          sendErrorsBySession,
           drafts,
           chatReferencesBySession,
           teamReferencesBySession,
@@ -3492,7 +3508,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async inspectProcesses(sessionId = get().selectedSessionId ?? undefined) { const scope = captureConnection(); if (sessionId) try { const value = await scope.client.processes(sessionId); if (connectionIsCurrent(scope)) set(state => ({ processes: { ...state.processes, [sessionId]: value } })) } catch (error) { if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) }) } },
   async inspectTmux(sessionId = get().selectedSessionId ?? undefined, includeAll = false) { const scope = captureConnection(); if (sessionId) try { const value = await scope.client.tmux(sessionId, includeAll); if (connectionIsCurrent(scope)) set(state => ({ tmuxPanes: { ...state.tmuxPanes, [sessionId]: value } })) } catch (error) { if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) }) } },
-  clearError() { set({ error: null, pendingServerUpdate: null }) },
+  clearError() {
+    set(state => ({
+      ...(state.selectedSessionId && (!state.error || state.error === state.sendErrorsBySession[state.selectedSessionId])
+        ? sendErrorPatch(state, state.selectedSessionId, null) : { error: null }),
+      pendingServerUpdate: null,
+    }))
+  },
 }))
 
 async function persistPins(
@@ -3602,11 +3624,10 @@ async function activateServerProfile(
   if (!force && profileId === get().activeProfileId && !get().switchingProfileId) return true
   let activation: { intent: number; scope: ConnectionScope } | null = null
   try {
-    activation = await withProfileMutation(() => withActiveConnectionMutation(
-      set,
-      get,
-      () => prepareServerProfileActivation(profileId, force, set, get),
-    ))
+    activation = await withProfileMutation(async () => {
+      while (hasPendingSend(get())) await nextSendSettlement()
+      return withActiveConnectionMutation(set, get, () => prepareServerProfileActivation(profileId, force, set, get))
+    })
     if (!activation) return true
     return completeServerProfileActivation(activation, set, get)
   } catch (error) {
@@ -3709,6 +3730,15 @@ async function prepareServerProfileActivation(
     readReceiptTimer = null
     healthFailureCount = 0
     activeSessionRevision += 1
+    const previous = get()
+    const previousProfile = previous.profiles.find(item => item.id === previousScope.profileId)
+    if (previousProfile && !force && (Object.values(previous.uploads).some(files => files.length) || Object.keys(previous.sendErrorsBySession).length)) {
+      inactiveComposers.set(previousScope.profileId, { namespace: previousScope.namespace,
+        credentialVersion: previousProfile.credentialVersion, uploads: previous.uploads, sendErrorsBySession: previous.sendErrorsBySession })
+    }
+    const saved = profileId ? inactiveComposers.get(profileId) : undefined
+    const composer = saved?.namespace === namespace && saved.credentialVersion === profile?.credentialVersion ? saved : undefined
+    if (profileId) inactiveComposers.delete(profileId)
     const scope = installConnection(profileId ?? 'unconfigured', profile?.serverURL ?? DEFAULT_SERVER_URL, token, namespace, set)
     const previousUnread = unreadCount(get().sessions)
     set(state => ({
@@ -3747,7 +3777,8 @@ async function prepareServerProfileActivation(
       drafts: workspace.drafts,
       chatReferencesBySession: workspace.chatReferencesBySession ?? {},
       teamReferencesBySession: workspace.teamReferencesBySession ?? {},
-      uploads: {},
+      uploads: composer?.uploads ?? {},
+      sendErrorsBySession: composer?.sendErrorsBySession ?? {},
       uploadPending: {},
       uploadFailed: {},
       pins,
@@ -4251,15 +4282,34 @@ function serverProfileConnectionChanges(
   )
 }
 
+function hasPendingSend(state: AppState): boolean {
+  return state.sendingSessionIds.size > 0 || Object.keys(state.turnAdmissionTokens).length > 0
+}
+
+// Completions update the originating chat before releasing its admission. Wait
+// for those store notifications without revoking its client or polling.
+function nextSendSettlement(): Promise<void> {
+  return new Promise(resolve => {
+    const unsubscribe = useAppStore.subscribe(state => {
+      if (hasPendingSend(state)) return
+      unsubscribe()
+      resolve()
+    })
+  })
+}
+
+function sendErrorPatch(state: AppState, sessionId: string, message: string | null) {
+  const sendErrorsBySession = { ...state.sendErrorsBySession }
+  if (message) sendErrorsBySession[sessionId] = message
+  else delete sendErrorsBySession[sessionId]
+  return { sendErrorsBySession, error: state.selectedSessionId === sessionId ? message : state.error }
+}
+
 function assertNoSendInFlightForServerMutation(
   set: (value: Partial<AppState>) => void,
   get: () => AppState,
 ): void {
-  if (
-    sendPromptInFlight.size === 0
-    && get().sendingSessionIds.size === 0
-    && Object.keys(get().turnAdmissionTokens).length === 0
-  ) return
+  if (!hasPendingSend(get())) return
   const error = new SendInFlightServerMutationError()
   set({ error: error.message })
   throw error

@@ -31,7 +31,7 @@ function reset() {
     sessions: [session], health, runtime: null, drafts: { [session.id]: 'Submitted message' },
     uploads: { [session.id]: [admittedFile] }, uploadPending: {}, uploadFailed: {},
     chatReferencesBySession: {}, teamReferencesBySession: {}, snapshots: {}, historyWindow: null,
-    sendingSessionIds: new Set(), turnAdmissionTokens: {}, error: null,
+    sendingSessionIds: new Set(), sendErrorsBySession: {}, turnAdmissionTokens: {}, error: null,
     syncSelectedSession: async () => { syncs += 1 },
   })
 }
@@ -103,6 +103,33 @@ try {
       assert.equal(useAppStore.getState().error, 'Keep replacement status')
       assert.equal(requests.length, 1)
       assert.equal(syncs, 0)
+    })
+  }
+
+  for (const accepted of [true, false]) {
+    await test(`switching chat during a delayed ${accepted ? 'success' : 'failure'} keeps delivery in its origin`, async () => {
+      reset()
+      const finish = deferred<void>()
+      respond = async () => { await finish.promise; return accepted ? json({ session }) : json({ detail: 'Retry this message' }, 409) }
+      const token = useAppStore.getState().beginTurnAdmission(session.id)!
+      await useAppStore.getState().selectSession('other', 0)
+      useAppStore.setState({ drafts: { ...useAppStore.getState().drafts, other: 'Other draft' }, error: 'Other status' })
+      assert.equal(await useAppStore.getState().sendPrompt(false, 0, session.id), false, 'stale callbacks cannot send')
+      const sending = useAppStore.getState().sendPrompt(false, 0, session.id, { admissionToken: token })
+      assert.equal(requests.length, 1, 'an already admitted send survives navigation during preflight')
+      finish.resolve()
+      assert.equal(await sending, accepted)
+      const state = useAppStore.getState()
+      assert.equal(state.selectedSessionId, 'other')
+      assert.equal(state.error, 'Other status')
+      assert.equal(state.drafts.other, 'Other draft')
+      assert.equal(state.drafts[session.id], accepted ? '' : 'Submitted message')
+      assert.equal(Boolean(state.sendErrorsBySession[session.id]), !accepted)
+      assert.deepEqual(state.uploads[session.id], accepted ? [] : [admittedFile])
+      assert.equal(syncs, 1, 'completion cannot reload the destination chat')
+      await state.selectSession(session.id, 0)
+      useAppStore.getState().clearError()
+      assert.equal(useAppStore.getState().sendErrorsBySession[session.id], undefined)
     })
   }
 

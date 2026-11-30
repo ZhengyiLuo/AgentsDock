@@ -610,6 +610,12 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     if (!admissionToken) return
     const admittedDraft = consumeComposer ? currentDraft : undefined
     const admittedFiles = consumeComposer ? currentUploads : undefined
+    const admissionIsCurrent = () => {
+      const state = useAppStore.getState()
+      return state.activeProfileId === activeProfileId && state.profileGeneration === profileGeneration
+        && state.turnAdmissionTokens[sessionId] === admissionToken && !state.switchingProfileId && !state.workspaceAdopting
+        && state.connected && !state.connecting && client.isValidated && state.sessions.some(chat => chat.id === sessionId)
+    }
     try {
       if (backend === 'codex' && activeProfileId) {
         try {
@@ -620,7 +626,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           }
           return
         }
-        if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+        if (!admissionIsCurrent()) return
       }
       if (backend === 'claude' && activeProfileId) {
         try {
@@ -631,7 +637,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           }
           return
         }
-        if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+        if (!admissionIsCurrent()) return
       }
       if ((backend === 'cursor' || backend === 'opencode' || backend === 'gemini') && activeProfileId) {
         try {
@@ -643,7 +649,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           }
           return
         }
-        if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+        if (!admissionIsCurrent()) return
       }
       let nativeAdmissionObserved = false
       const beforeConsumption = useAppStore.getState()

@@ -44,13 +44,13 @@ test('Codex app-server controls are mounted in the active mobile chat', () => {
   assert.match(chatScreen, /<CodexInteractionShelf \/>/)
   // Navigation mode and header density are separate: a split-view chat can be
   // narrower than the full phone screen, but retains the same provider controls.
-  assert.match(chatScreen, /<ChatHeader[^>]*contentWidth=\{contentWidth\}/)
+  assert.match(chatScreen, /<ChatHeader[^>]*contentWidth=\{mainWidth\}/)
   assert.match(chatHeader, /const dense = compact \|\| \(contentWidth != null && contentWidth < 600\)/)
-  assert.match(chatHeader, /<CodexStatusButton compact=\{dense\} \/>/)
-  assert.match(chatHeader, /<CodexContextIndicator \/>/)
+  assert.match(chatHeader, /<CodexStatusButton compact=\{dense\} onInspect=\{onInspectCodexControls\} \/>/)
+  assert.match(chatHeader, /<CodexContextIndicator onInspect=\{onInspectCodexControls\} \/>/)
   assert.match(controls, /testID="codex-status"/)
   assert.match(controls, /testID="codex-context-usage"/)
-  assert.match(controls, /onPress=\{\(\) => \{ setOpen\(true\); requestAnimationFrame\(dismissAppKeyboard\) \}\}/)
+  assert.match(controls, /onInspect\?\.\(\)\s+setOpen\(true\)\s+requestAnimationFrame\(dismissAppKeyboard\)/)
   assert.match(controls, /Codex thread controls/)
 })
 

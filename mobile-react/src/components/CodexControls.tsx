@@ -63,7 +63,7 @@ import { IconButton, SheetCloseButton } from './ui'
 type NoticeTone = 'success' | 'warning'
 type ChoiceOption = RuntimeOption & { disabled?: boolean }
 
-export function CodexStatusButton({ compact }: { compact: boolean }) {
+export function CodexStatusButton({ compact, onInspect }: { compact: boolean; onInspect?: () => void }) {
   const colors = usePalette()
   const { supported, loading, runtime, session, error, scopeKey } = useCodexRuntime()
   const lifecycleActive = useAppStore(state => session ? state.activeSessionIds.has(session.id) : false)
@@ -85,7 +85,11 @@ export function CodexStatusButton({ compact }: { compact: boolean }) {
         testID="codex-status"
         accessibilityRole="button"
         accessibilityLabel={`Codex controls: ${label}`}
-        onPress={() => { setOpen(true); requestAnimationFrame(dismissAppKeyboard) }}
+        onPress={() => {
+          onInspect?.()
+          setOpen(true)
+          requestAnimationFrame(dismissAppKeyboard)
+        }}
         style={({ pressed }) => [
           styles.statusButton,
           compact && styles.statusButtonCompact,
@@ -102,7 +106,7 @@ export function CodexStatusButton({ compact }: { compact: boolean }) {
 }
 
 /** Always-visible, neutral context accounting for the selected Codex chat. */
-export function CodexContextIndicator() {
+export function CodexContextIndicator({ onInspect }: { onInspect?: () => void }) {
   const colors = usePalette()
   const { supported, runtime, session, scopeKey } = useCodexRuntime()
   const [open, setOpen] = useState(false)
@@ -131,7 +135,11 @@ export function CodexContextIndicator() {
         ? { text: 'Not available' }
         : { min: 0, max: 100, now: Math.round(percent), text: label }}
       testID="codex-context-usage"
-      onPress={() => { setOpen(true); requestAnimationFrame(dismissAppKeyboard) }}
+      onPress={() => {
+        onInspect?.()
+        setOpen(true)
+        requestAnimationFrame(dismissAppKeyboard)
+      }}
       style={({ pressed }) => [styles.contextIndicator, { opacity: pressed ? 0.62 : 1 }]}
     >
       <Svg width={22} height={22} viewBox="0 0 22 22">

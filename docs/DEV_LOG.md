@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-11-29 — Mobile chat navigation and Side chat placement
+
+- The open Duo has its Side chat button at the bottom of the right rail. The
+  button moves clear of the keyboard when typing.
+- Opening Codex Running and receiving status updates preserve the current
+  reading position. An earlier send no longer scrolls later messages into view.
+- A pending send follows its original chat. Switching chats keeps any failure
+  and retry draft there. A requested server switch proceeds after outstanding
+  sends settle, without a warning or a second tap.
+
 ## 2026-11-29 — Resizable Side chat on the open Duo
 
 - Open a contextual Side chat from the right edge of a fully open iPhone Duo

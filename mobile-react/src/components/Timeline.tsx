@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Keyboard, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react-native'
@@ -22,7 +22,7 @@ const TIMELINE_DRAW_DISTANCE = 250
 const MAX_RECYCLED_TIMELINE_ITEMS = 18
 const TIMELINE_BOTTOM_PADDING = 68
 
-export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { sessionId: string; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
+export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { holdPosition: RefObject<boolean>; sessionId: string; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
   const colors = usePalette()
   const liveSnapshot = useAppStore(state => state.snapshots[sessionId])
   const selectedSession = useAppStore(state => state.sessions.find(session => session.id === sessionId))
@@ -90,6 +90,9 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     return next
   }, [projectedRows])
   const latestLiveSeq = liveSnapshot?.latestSeq ?? liveSnapshot?.events.at(-1)?.seq ?? 0
+  const visibleTail = rows.at(-1)
+  const lastObservedTail = useRef(visibleTail)
+  const consumedSendRequest = useRef(0)
   const lastSession = useRef(sessionId)
   const lastKeyboardVisible = useRef(keyboardVisible)
   const keyboardBottomAnchor = useRef(false)
@@ -118,8 +121,8 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     if (lastKeyboardVisible.current === keyboardVisible) return
     lastKeyboardVisible.current = keyboardVisible
     keyboardAnchorToken.current += 1
-    keyboardBottomAnchor.current = !userScrolling.current && nearBottomRef.current
-  }, [keyboardVisible])
+    keyboardBottomAnchor.current = !userScrolling.current && nearBottomRef.current && !holdPosition.current
+  }, [keyboardVisible, holdPosition])
 
   useEffect(() => {
     if (lastSession.current !== sessionId) {
@@ -153,18 +156,24 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     // follow new progress/final output, but only while the user is already at
     // the bottom and has not taken control of the scroll.
     const previousLiveSeq = lastObservedLiveSeq.current
+    const previousTail = lastObservedTail.current
+    lastObservedTail.current = visibleTail
     lastObservedLiveSeq.current = latestLiveSeq
     if (
       activeHistoryWindow?.detached
       || loadingOlder
       || olderRequestInFlight.current
+      || holdPosition.current
+      || !visibleTail || visibleTail === previousTail
+      || consumedSendRequest.current !== scrollRequest
       || !liveTimelineAdvanced(previousLiveSeq, latestLiveSeq)
       || !nearBottomRef.current
       || userScrolling.current
     ) return
     const frame = requestAnimationFrame(() => {
       if (
-        !loadingOlder
+        !holdPosition.current
+        && !loadingOlder
         && !olderRequestInFlight.current
         && nearBottomRef.current
         && !userScrolling.current
@@ -173,14 +182,26 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeHistoryWindow, latestLiveSeq, loadingOlder])
+  }, [activeHistoryWindow, holdPosition, latestLiveSeq, loadingOlder, scrollRequest, visibleTail])
   useEffect(() => {
     if (matchingHistoryWindow && !loadingOlder && !projectedHistoryRows) exitHistory()
   }, [exitHistory, loadingOlder, matchingHistoryWindow, projectedHistoryRows])
+  // A send is a one-time navigation request. A later status packet, trace,
+  // or history page may change the list length while the reader is elsewhere.
+  const hasRows = rows.length > 0
   useEffect(() => {
-    if (!scrollRequest || !rows.length) return
-    requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }))
-  }, [rows.length, scrollRequest])
+    if (!hasRows || consumedSendRequest.current === scrollRequest) return
+    consumedSendRequest.current = scrollRequest
+    holdPosition.current = false
+    const interaction = scrollInteractionToken.current
+    const host = list.current
+    const frame = requestAnimationFrame(() => {
+      if (host === list.current && !holdPosition.current && interaction === scrollInteractionToken.current) {
+        host?.scrollToEnd({ animated: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [hasRows, holdPosition, scrollRequest])
   useEffect(() => {
     if (activeHistoryWindow?.detached) {
       // The search sheet's keyboard can finish hiding after the detached
@@ -196,14 +217,14 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     let secondFrame: number | null = null
     const firstFrame = requestAnimationFrame(() => {
       secondFrame = requestAnimationFrame(() => {
-        if (keyboardAnchorToken.current === anchorToken) list.current?.scrollToEnd({ animated: false })
+        if (keyboardAnchorToken.current === anchorToken && !holdPosition.current) list.current?.scrollToEnd({ animated: false })
       })
     })
     return () => {
       cancelAnimationFrame(firstFrame)
       if (secondFrame != null) cancelAnimationFrame(secondFrame)
     }
-  }, [activeHistoryWindow?.detached, keyboardSettleRequest])
+  }, [activeHistoryWindow?.detached, keyboardSettleRequest, holdPosition])
 
   const seekTargetIndex = activeHistoryWindow?.detached && activeHistoryWindow.anchorSeq != null
     ? timelineTargetRowIndex(rows, {
@@ -267,6 +288,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
   }, [canLoadOlder, loadOlder, loadingOlder, sessionId])
 
   const scrollToLatest = useCallback(() => {
+    holdPosition.current = false
     pendingResize.current = null
     reading.current = { scope: sessionId, position: { kind: 'latest' } }
     scrollInteractionToken.current += 1
@@ -288,7 +310,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       return
     }
     list.current?.scrollToEnd({ animated: true })
-  }, [activeHistoryWindow, exitHistory, sessionId])
+  }, [activeHistoryWindow, exitHistory, holdPosition, sessionId])
   const finishScrollInteraction = useCallback((interactionToken: number) => {
     if (interactionToken !== scrollInteractionToken.current) return
     momentumInteractionToken.current = null
@@ -306,14 +328,16 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       scrollSettleFrame.current = null
       if (
         interactionToken === scrollInteractionToken.current
+        && !holdPosition.current
         && nearBottomRef.current
         && !userScrolling.current
       ) {
         list.current?.scrollToEnd({ animated: false })
       }
     })
-  }, [requestOlder])
+  }, [holdPosition, requestOlder])
   const handleScrollBeginDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    holdPosition.current = false
     pendingResize.current = null
     // Timeline movement must not blur the composer. It also cancels a
     // pending post-keyboard anchor so the user's chosen position wins.
@@ -337,7 +361,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     if (offset <= TOP_LOAD_TRIGGER && topLoadArmed.current && canLoadOlder && !loadingOlder) {
       pendingAutomaticOlder.current = true
     }
-  }, [canLoadOlder, cancelSeekAlignment, keyboardVisible, loadingOlder])
+  }, [canLoadOlder, cancelSeekAlignment, holdPosition, keyboardVisible, loadingOlder])
   const handleScrollEndDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const finishKeyboardDismissal = Platform.OS === 'ios'
       && shouldFinishTimelineKeyboardDismissal(dragStartedWithKeyboard.current, event.nativeEvent.velocity?.y)
@@ -370,7 +394,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     if (userScrolling.current && offset <= TOP_LOAD_TRIGGER && topLoadArmed.current && canLoadOlder && !loadingOlder) {
       pendingAutomaticOlder.current = true
     }
-    const next = distanceFromBottom(event) < 120
+    const next = distanceFromBottom(event) <= 2
     const viewport = event.nativeEvent.layoutMeasurement
     const host = list.current
     if (host && !pendingResize.current && !searchTargetAlignmentLocked && Math.abs(viewport.width - measuredWidth.current) < 2) {

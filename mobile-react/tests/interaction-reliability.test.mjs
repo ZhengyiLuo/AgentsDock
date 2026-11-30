@@ -1049,7 +1049,7 @@ test('timeline preserves ordinary interaction and completes a quick keyboard pul
   assert.match(endDrag, /Platform\.OS === 'ios'[\s\S]*?shouldFinishTimelineKeyboardDismissal\(dragStartedWithKeyboard\.current, event\.nativeEvent\.velocity\?\.y\)[\s\S]*?Keyboard\.dismiss\(\)/)
   assert.match(timeline, /onScrollBeginDrag=\{handleScrollBeginDrag\}/)
   assert.match(timeline, /onScrollEndDrag=\{handleScrollEndDrag\}/)
-  assert.match(timeline, /\[activeHistoryWindow\?\.detached, keyboardSettleRequest\]/)
+  assert.match(timeline, /\[activeHistoryWindow\?\.detached, keyboardSettleRequest, holdPosition\]/)
   assert.match(timeline, /keyboardAnchorToken\.current === anchorToken[\s\S]*?scrollToEnd\(\{ animated: false \}\)/)
 
   assert.match(chatScreen, /Keyboard\.addListener\('keyboardDidShow',[\s\S]*?setKeyboardSettleRequest/)

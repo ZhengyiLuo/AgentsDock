@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, KeyboardController, useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import { runOnJS } from 'react-native-reanimated'
@@ -30,6 +30,8 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
   const { openWorkspace } = useFileViewer()
   const welcome = isWelcomeSession(sessionId)
   const [scrollRequest, setScrollRequest] = useState(0)
+  const holdTimelinePosition = useRef(false)
+  const inspectCodexControls = useCallback(() => { holdTimelinePosition.current = true }, [])
   const [nonIOSKeyboardVisible, setNonIOSKeyboardVisible] = useState(() => Platform.OS !== 'ios' && KeyboardController.isVisible())
   const [iosKeyboard, dispatchIOSKeyboard] = useReducer(reduceIOSKeyboardLifecycle, AppState.currentState === 'active', initialIOSKeyboardLifecycle)
   const keyboardVisible = Platform.OS === 'ios' ? iosKeyboard.visible : nonIOSKeyboardVisible
@@ -141,7 +143,7 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
   const main = (
     <View style={styles.root}>
       <View onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setHeaderHeight(current => current === value ? current : value) }}>
-      <ChatHeader sessionId={sessionId} compact={compact} contentWidth={mainWidth} sidebarVisible={sidebarVisible} onToggleSidebar={onToggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
+      <ChatHeader onInspectCodexControls={inspectCodexControls} sessionId={sessionId} compact={compact} contentWidth={mainWidth} sidebarVisible={sidebarVisible} onToggleSidebar={onToggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
       </View>
       <KeyboardAvoidingView
@@ -166,7 +168,7 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
               setBodySize(current => current?.width === next.width && current.height === next.height ? current : next)
             }}>
             <View style={styles.timeline}>
-              <Timeline sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
+              <Timeline holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
             </View>
             <ScrollView testID="chat-interaction-shelves" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
               onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setShelfHeight(current => current === value ? current : value) }}>

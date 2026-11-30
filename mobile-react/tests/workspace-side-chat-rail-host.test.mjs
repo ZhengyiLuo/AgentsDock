@@ -12,11 +12,12 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
   const capability = { side_questions: { available: true, version: 2, native_context: true, sync: true, backends: ['codex'] } }
   const state = { initialized: true, activeProfileId: 'profile', profileGeneration: 1, selectedSessionId: 'a',
     sessions: [{ id: 'a', backend: 'codex' }, { id: 'b', backend: 'codex' }], health: { capabilities: capability } }
+  globalThis.railKeyboard = {}
   globalThis.workspaceRailFixture = state
   const outfile = path.resolve('build/tmp', `workspace-side-chat-rail-${process.pid}.mjs`)
   await mkdir(path.dirname(outfile), { recursive: true })
   const mocks = {
-    'react-native': "export const Platform={OS:'ios',isPad:false},Pressable='Button',View='View',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>({width:951,height:669});",
+    'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},Pressable='Button',View='View',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>({width:951,height:669});",
     'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({top:0,bottom:34,left:0,right:84});',
     '../../modules/agentsdock-layout-geometry/src': "export const LayoutGeometryObserver='Geometry';",
     '../store/useAppStore': 'export const useAppStore=select=>select(globalThis.workspaceRailFixture);',
@@ -47,6 +48,12 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     assert.equal(status().available, true)
     const firstChatToggle = status().toggle
     await act(async () => { firstChatToggle(); status().setPreferredWidth(284) })
+    const keyboard = coords => act(async () => globalThis.railKeyboard.keyboardWillChangeFrame({ endCoordinates: coords }))
+    await keyboard({ screenX: 0, screenY: 100, width: 951, height: 569 })
+    assert.equal(tree.root.findAllByType('Button').length, 0)
+    assert.equal(status().open && status().available, true)
+    await act(async () => globalThis.railKeyboard.keyboardWillHide())
+    assert.equal(tree.root.findAllByType('Button').length, 1)
     await changeState({ health: null })
     assert.equal(status().open, true)
     assert.equal(status().available, true)
@@ -69,6 +76,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     assert.equal(status().preferredWidth, 284)
   } finally {
     if (tree) await act(async () => tree.unmount())
+    delete globalThis.railKeyboard
     delete globalThis.workspaceRailFixture
     await unlink(outfile)
   }

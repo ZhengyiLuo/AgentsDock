@@ -73,7 +73,7 @@ function AppShellContent() {
       effort: session.effort,
     } : null
   }))
-  const error = useAppStore(state => state.error)
+  const error = useAppStore(state => state.error ?? (state.selectedSessionId ? state.sendErrorsBySession?.[state.selectedSessionId] : null))
   const clearError = useAppStore(state => state.clearError)
   const pendingServerUpdate = useAppStore(state => state.pendingServerUpdate)
   const cancelingServerUpdate = useAppStore(state => state.cancelingServerUpdate)
