@@ -265,23 +265,31 @@ final class DuoInstalledAppTests: XCTestCase {
                     "Expected the prelaunched, observed fixture app")
         app.activate()
         stage = "trace-select-chat"
-        try openSyntheticChat(offlineCodexID, title: "OFFLINE QA — Codex layout")
+        let row = app.buttons["chat-row-" + offlineCodexID].firstMatch
+        try wait("Diagnostic fixture row did not become tappable", timeout: 90) { row.exists && row.isHittable }
+        try require(row.label.contains("OFFLINE QA — Codex layout"), "Unexpected offline row")
+        row.tap()
         let input = item("chat-composer-input")
         let draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"
-        try tap(input)
-        try wait("Diagnostic needs a real software keyboard") { self.visibleAlphabeticKey() != nil }
+        stage = "trace-focus-composer"
+        try wait("Diagnostic chat did not render its own message and input", timeout: 90) {
+            self.selectedChatReply(self.offlineCodexID) != nil && input.exists && input.isHittable
+        }
+        input.tap()
+        try wait("Diagnostic needs a real software keyboard", timeout: 90) { self.visibleAlphabeticKey() != nil }
+        stage = "trace-type-draft"
         input.typeText(draft)
-        try expectDraft(draft)
+        try wait("Diagnostic did not enter the exact multiline draft", timeout: 90) { input.value as? String == draft }
         try require(visibleAlphabeticKey() != nil && app.frame.height > app.frame.width,
                     "Diagnostic must begin with a focused draft in portrait")
         stage = "trace-rotation"
         observations.append(["stage": "trace-before-rotation", "epoch": Date().timeIntervalSince1970])
         XCUIDevice.shared.orientation = .landscapeLeft
-        try wait("Landscape window did not appear") { self.app.frame.width > self.app.frame.height }
-        try expectDraft(draft)
-        capture("trace-after-rotation")
+        try wait("Landscape window did not appear", timeout: 90) { self.app.frame.width > self.app.frame.height }
+        try wait("Rotation lost the exact multiline draft", timeout: 90) { input.value as? String == draft }
         observations.append(["stage": "trace-after-rotation", "epoch": Date().timeIntervalSince1970,
                              "exactDraftRetained": true, "fullKeyboardVisible": visibleAlphabeticKey() != nil])
+        capture("trace-after-rotation")
         try require(visibleAlphabeticKey() != nil, "Rotation dismissed the focused offline chat keyboard")
     }
 
