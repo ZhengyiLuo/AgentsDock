@@ -194,23 +194,27 @@ test('Preferences exposes independent switches and reflects saved values when re
   let tree
   fixture.app.setState({ groupUnreadChats: undefined, groupRunningChats: undefined })
   await act(async () => { tree = TestRenderer.create(React.createElement(SettingsDialog, { visible: true, onClose() {} })) })
-  const switches = () => [unread, running].map(id => tree.root.findAll(node => node.props.testID === id && node.props.accessibilityRole === 'switch')[0])
-  const checked = () => switches().map(row => row.props.accessibilityState.checked)
+  const switches = () => [unread, running].map(id => tree.root.findAll(node => node.type === 'Switch' && node.props.testID === id)[0])
+  const checked = () => switches().map(control => control.props.value)
   try {
     await press(tree, 'settings-open-preferences')
     assert.deepEqual(switches().map(row => row.props.accessibilityLabel), ['Unread chats at the top', 'Show Running section'])
     assert.deepEqual(checked(), [true, true])
-    await press(tree, unread)
+    // The label and native thumb have separate responders. A tap on the thumb
+    // must never bubble to a parent button that reverses the new value.
+    for (const control of switches()) {
+      for (let owner = control.parent; owner; owner = owner.parent) assert.notEqual(owner.type, 'Button')
+    }
+    await press(tree, `${unread}-label`)
     assert.deepEqual(checked(), [false, true])
-    await press(tree, running)
+    await act(async () => switches()[1].props.onValueChange(false))
     assert.deepEqual(checked(), [false, false])
     await press(tree, 'settings-back')
     await press(tree, 'settings-open-preferences')
     assert.deepEqual(checked(), [false, false])
-    await press(tree, unread)
+    await act(async () => switches()[0].props.onValueChange(true))
     assert.deepEqual(checked(), [true, false])
-    const thumb = switches()[1].findByType('Switch')
-    await act(async () => thumb.props.onValueChange(true))
+    await press(tree, `${running}-label`)
     assert.deepEqual(checked(), [true, true])
   } finally { await act(async () => tree.unmount()) }
 })
