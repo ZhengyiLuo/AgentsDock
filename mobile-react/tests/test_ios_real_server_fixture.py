@@ -107,6 +107,16 @@ class RealServerFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.sandbox_profile(home, self.root, self.root / "server", SCRIPT, home, self.root / "python")
 
+    def test_owner_lease_does_not_require_reading_a_process_command_in_the_sandbox(self):
+        for error, alive in [(None, True), (PermissionError(), True), (ProcessLookupError(), False)]:
+            def probe(pid, number):
+                self.assertEqual((pid, number), (12345, 0))
+                if error is not None:
+                    raise error
+            self.assertEqual(fixture.owner_is_alive(12345, probe), alive)
+        with self.assertRaises(ValueError):
+            fixture.owner_is_alive(1, lambda *_: self.fail("invalid owner PID"))
+
     def test_uv_version_symlink_allows_only_traversal_of_its_exact_home_components(self):
         home = self.root / "home"
         runtime = home / "job" / "venv"

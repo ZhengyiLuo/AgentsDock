@@ -214,6 +214,20 @@ def process_command(pid):
     return value.stdout.strip()
 
 
+def owner_is_alive(pid, probe=os.kill):
+    # Signal zero checks existence without delivering a signal. The hosted
+    # sandbox can decline inspection of a live process; the hard expiry still
+    # bounds the lease if the PID is inaccessible or later reused.
+    require(type(pid) is int and pid > 1)
+    try:
+        probe(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 def stop_process(receipt, kill=os.kill, command=process_command, wait=time.sleep):
     pid = receipt["pid"]
     require(isinstance(pid, int) and pid > 1)
@@ -279,11 +293,10 @@ def start(owned_file, env):
     require(parent_pid > 1)
     receipt = {**context, "privateDirectory": str(private), "tokenFile": str(private / "fixture-token"),
                "serverSourceTree": SERVER_TREE, "serverVersion": SERVER_VERSION, "serverRoot": str(repo / "server"),
-               "launcherNonce": nonce, "ownerPID": parent_pid, "ownerCommand": process_command(parent_pid),
+               "launcherNonce": nonce, "ownerPID": parent_pid,
                "createdAt": time.time(), "expiresAt": time.time() + TTL_SECONDS,
                "providerCredentialsCopied": False, "providerExecutionEnabled": False, "serviceInstalled": False,
                "ready": False}
-    require(bool(receipt["ownerCommand"]))
     # Bind once and pass the open socket: no release/rebind race.
     with socket.socket() as binding, (private / "server.log").open("x") as log:
         binding.bind(("127.0.0.1", 0))
@@ -399,7 +412,7 @@ def serve(private, nonce, env):
     def watchdog():
         try:
             while time.time() < receipt["expiresAt"]:
-                if process_command(receipt["ownerPID"]) != receipt["ownerCommand"]:
+                if not owner_is_alive(receipt["ownerPID"]):
                     break
                 time.sleep(1)
         except Exception:
