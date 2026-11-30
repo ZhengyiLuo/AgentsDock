@@ -553,7 +553,13 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       if (!errors.length) checkDraft('pose-prepare', 'default-unverified', 'prepare')
       const prepared = errors.length === 0
       try { report.controlDiscovery = await discoverDeviceHub(owned, 'observe', 'discovery', sessionPID) }
-      catch (error) { record('discovery', error) }
+      catch (error) {
+        // Each requested control independently verifies the selected device,
+        // action and app process. Preserve a slow initial observation as context.
+        if (error.code === 'ETIMEDOUT') {
+          report.controlDiscovery = { status: 'timed_out', warning: String(error.message).slice(0, 1500) }
+        } else { record('discovery', error) }
+      }
       for (const [stage, action] of [
         ['flat', 'open'], ['book', 'partial'], ['tabletop-right', 'rotate-right'],
         ['book-return', 'rotate-left'], ['tabletop-left', 'rotate-left'], ['folded', 'closed'],
@@ -571,7 +577,7 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
       }
       if (prepared) checkDraft('pose-verify', 'closed', 'folded-draft')
       report.draftVerificationErrors = errors
-      assert.equal(errors.length, 0, 'See individual pose and draft failures; all available captures were retained')
+      assert.ok(errors.length === 0, 'Duo verification failed at ' + errors.map(({ stage }) => stage).join(', '))
       report.draftAndProcessRetained = true
       report.status = 'passed_pending_pose_visual_review'
       return report
@@ -698,7 +704,10 @@ function startPostureControl(script, directory, sessionPID) {
     try {
       child.stdin.write(action + '\n')
       const result = await Promise.race([lines.next(), new Promise((_, reject) => {
-        timer = setTimeout(() => { close(); reject(new Error('Timed out waiting for Device Hub: ' + failure)) }, 300_000)
+        timer = setTimeout(() => {
+          close()
+          reject(Object.assign(new Error('Timed out waiting for Device Hub: ' + failure), { code: 'ETIMEDOUT' }))
+        }, 300_000)
       })])
       assert.ok(!result.done, 'Device Hub control ended: ' + failure)
       return JSON.parse(result.value)
@@ -932,6 +941,11 @@ async function main() {
     poseControl?.close()
     console.log(JSON.stringify({ status: report.status, evidence: directory,
       nativeAcceptance: report.nativeAcceptance, foldAcceptance: report.foldAcceptance }))
+    if (report.draftVerificationErrors?.length) {
+      // Only runner-defined stage names belong in the public Actions annotation.
+      const stages = report.draftVerificationErrors.map(({ stage }) => stage).join(', ')
+      console.error('::error title=Duo verification failed::Failed stages: ' + stages)
+    }
     if (report.status === 'failed') process.exitCode = 1
   } catch (error) {
     write('preflight-error.json', { status: 'failed', ...context, error: String(error.message).slice(0, 4000) })
