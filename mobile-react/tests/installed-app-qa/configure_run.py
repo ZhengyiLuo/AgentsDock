@@ -16,9 +16,12 @@ parser.add_argument('--pose', required=True, choices=['default-unverified', 'clo
 parser.add_argument('--source', required=True)
 parser.add_argument('--phase', choices=['form', 'offline-chat', 'real-server', 'pose-prepare', 'pose-verify'], default='form')
 parser.add_argument('--target', choices=['duo', 'duo-27-1', 'phone', 'ipad'], default='duo')
+parser.add_argument('--trace-keyboard', action='store_true')
 parser.add_argument('--fixture-receipt', type=Path)
 parser.add_argument('--fixture-token-file', type=Path)
 args = parser.parse_args()
+if args.trace_keyboard and (args.phase != 'offline-chat' or args.target != 'phone'):
+    parser.error('keyboard tracing requires the offline phone test')
 if (args.target in ['duo', 'duo-27-1']) == (args.pose == 'not-applicable-standard-device'):
     parser.error('phone/ipad require not-applicable-standard-device; duo requires a Duo pose label')
 if args.phase in ['pose-prepare', 'pose-verify'] and args.target not in ['duo', 'duo-27-1']:
@@ -93,8 +96,7 @@ def configure(value):
             environment.update(DUO_QA_DISPOSABLE='1', DUO_QA_POSE=args.pose, DUO_QA_SOURCE=args.source,
                                DUO_QA_PHASE=args.phase, DUO_QA_DEVICE_TARGET=args.target)
             environment.update(server_environment)
-            if (args.phase == 'offline-chat' and args.target == 'phone'
-                    and os.environ.get('GITHUB_REF') == 'refs/heads/release/ios-composer-keyboard-diagnostic-199'):
+            if args.trace_keyboard:
                 environment['DUO_QA_TRACE_ROTATION'] = '1'
             value['ParallelizationEnabled'] = False
             value['OnlyTestIdentifiers'] = [f'DuoInstalledAppTests/{method}']

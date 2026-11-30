@@ -596,15 +596,17 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
     write('offline-chat-fixture.json', report.offlineFixture)
     const chatConfiguration = path.join(products, `${context.target}-offline-chat.xctestrun`)
+    const traceRotation = process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
+      context.suite === 'offline-chat' && context.target === 'phone'
     run('python3', [configureScript, xctestrun, chatConfiguration, '--pose', pose,
-      '--source', context.source, '--target', context.target, '--phase', 'offline-chat'], 30_000)
+      '--source', context.source, '--target', context.target, '--phase', 'offline-chat',
+      ...(traceRotation ? ['--trace-keyboard'] : [])], 30_000)
     report.chatResultBundle = path.join(directory, `${context.target}-offline-chat.xcresult`)
     const chatArgs = ['test-without-building', '-xctestrun', chatConfiguration,
       '-destination', `platform=iOS Simulator,id=${udid}`, '-parallel-testing-enabled', 'NO',
       '-maximum-concurrent-test-simulator-destinations', '1', '-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/testOfflineChatSidebarDraftAndResizing',
       '-resultBundlePath', report.chatResultBundle]
-    if (process.env.GITHUB_REF === 'refs/heads/release/ios-composer-keyboard-diagnostic-199' &&
-        context.suite === 'offline-chat' && context.target === 'phone') {
+    if (traceRotation) {
       const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ios-keyboard-trace.py')
       run('python3', [script, directory, udid, report.installBoundaryVerification.executableSHA256, ...chatArgs], 720_000)
     } else {
