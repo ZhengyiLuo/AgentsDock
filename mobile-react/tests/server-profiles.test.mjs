@@ -92,9 +92,11 @@ test('server switching tracks resolved and thrown failures without swallowing th
   assert.match(switchCallback, /catch \(error\) \{[\s\S]*?trackEvent\('server_switched', \{ success: false \}\)[\s\S]*?throw error/)
 })
 
-test('new profiles stay gated on a successful connection test', () => {
-  assert.match(source, /if \(!draft\.profileId && !tested\?\.ok\)/)
-  assert.match(source, /\(!draft\.profileId && !tested\?\.ok\)/)
+test('only connections originating from a QR require successful verification before adding', () => {
+  assert.match(source, /qrTestMissing = Boolean\(!draft\?\.profileId && qrIdentity !== undefined && !tested\?\.ok\)/)
+  assert.match(source, /if \(qrTestMissing\)/)
+  assert.match(source, /disabled=\{mutationBusy \|\| !draft\.serverUrl\.trim\(\) \|\| qrTestMissing/)
+  assert.match(source, /setQrIdentity\(details\.serverIdentity\)/)
   assert.match(source, /did not report a stable server identity/)
   assert.match(source, /Already saved as/)
 })

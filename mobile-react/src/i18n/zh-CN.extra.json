@@ -431,5 +431,13 @@
   "No image on the clipboard": "剪贴板中没有图片",
   "Some images could not be pasted. Copy those images separately to retry.": "部分图片未能粘贴。请单独复制这些图片后重试。",
   "Could not paste image": "无法粘贴图片",
-  "Preparing image…": "正在准备图片…"
+  "Preparing image…": "正在准备图片…",
+  "Waiting for provider confirmation…": "等待提供方确认…",
+  "Message running": "消息运行中",
+  "Why is this goal blocked?": "为什么此目标被阻塞？",
+  "Agent report from the blocked turn": "目标被阻塞时的代理回复",
+  "Codex does not provide a separate blocked reason, and no response from the blocked turn is available here. Check the conversation for the agent’s explanation before resuming.": "Codex 不提供单独的阻塞原因，此处也没有该轮对话的回复。恢复目标前，请在对话中查看代理的说明。",
+  "Loading the blocked turn’s report…": "正在加载目标被阻塞时的回复…",
+  "Delivery unconfirmed — review before retrying": "送达尚未确认，请在重试前检查",
+  "Paused after Stop": "停止后已暂停"
 }

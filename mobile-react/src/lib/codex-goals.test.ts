@@ -1,6 +1,7 @@
 import {
   CODEX_GOAL_OBJECTIVE_MAX_LENGTH,
   buildCodexGoalInput,
+  blockedGoalReport,
   codexControlsPresentation,
   formatGoalBudget,
   formatGoalDuration,
@@ -10,7 +11,7 @@ import {
   mergeGoalSnapshot,
   parseGoalBudget,
 } from './codex-goals'
-import type { CodexGoal, CodexGoalStatus, CodexRuntimeSnapshot } from '../types'
+import type { CodexGoal, CodexGoalStatus, CodexRuntimeSnapshot, Event } from '../types'
 
 function assert(condition: unknown, message = 'Assertion failed'): asserts condition {
   if (!condition) throw new Error(message)
@@ -181,3 +182,17 @@ equal(codexControlsPresentation({ runtime: pendingRuntime, lifecycleActive: true
 equal(codexControlsPresentation({ runtime: pendingRuntime, lifecycleActive: true, error: 'Refresh failed' }).tone, 'error')
 
 console.log('codex goal helper tests passed')
+
+const blocked: CodexGoal = { threadId: 't', createdAt: 10, updatedAt: 20, objective: 'Specific goal', status: 'blocked', tokensUsed: 0, timeUsedSeconds: 1 }
+const turnEvent = (type: string, fields: Partial<Event> = {}): Event => ({ id: type, seq: 0, ts: '', session_id: 'chat', type, ...fields })
+const started = turnEvent('turn_started', { run_id: 'owner' })
+const block = turnEvent('codex_goal_updated', { goal: blocked })
+const final = turnEvent('assistant_text', { run_id: 'owner', phase: 'final_answer', text: 'Need an account.' })
+const finish = turnEvent('turn_finished', { run_id: 'owner', result_text: 'Please connect an account.' })
+equal(blockedGoalReport(blocked, [started, block, final, finish, { ...finish, run_id: 'other', result_text: 'Unrelated reply.' }], 'chat'), finish.result_text)
+equal(blockedGoalReport(blocked, [started, block, final], 'chat'), final.text)
+for (const fields of [{ imported: true }, { forked: true }, { metadata_only: true }, { session_id: 'other' }, { run_id: 'other' }, { phase: 'commentary' }]) {
+  equal(blockedGoalReport(blocked, [started, block, { ...final, ...fields }], 'chat'), null)
+}
+equal(blockedGoalReport(blocked, [started, block, final, finish, turnEvent('codex_goal_cleared'), block], 'chat'), null)
+equal(blockedGoalReport({ ...blocked, objective: 'New objective' }, [started, block, final], 'chat'), null)

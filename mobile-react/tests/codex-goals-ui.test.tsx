@@ -5,7 +5,7 @@ import { CodexGoalBar, CodexGoalEditor } from '../src/components/CodexGoalBar'
 import { CodexStatusButton } from '../src/components/CodexControls'
 import { CodexRuntimeProvider, useCodexRuntime } from '../src/components/CodexRuntimeContext'
 import { announceCodexGoalsConfigurationChanged } from '../src/lib/codex-goals-configuration'
-import type { CodexGoal, CodexGoalInput, CodexGoalSnapshot, CodexRuntimeSnapshot, Health, Session } from '../src/types'
+import type { CodexGoal, CodexGoalInput, CodexGoalSnapshot, CodexRuntimeSnapshot, Event, Health, Session, Snapshot, TimelinePage } from '../src/types'
 import { resetComponentStore, setTestClient, useAppStore } from './component-mocks/app-store'
 import { Alert } from './component-mocks/react-native'
 
@@ -332,3 +332,51 @@ test('a lifecycle start does not count the preceding idle interval as goal time'
     Date.now = originalNow
   }
 })
+
+const blocked = { ...goal, status: 'blocked' as const }
+const blockEvents: Event[] = [
+  { type: 'turn_started', run_id: 'owner' },
+  { type: 'codex_goal_updated', goal: blocked },
+  { type: 'turn_finished', run_id: 'owner', result_text: 'Connect the test device.' },
+  { type: 'turn_finished', run_id: 'different', result_text: 'Do not show this unrelated message.' },
+].map((event, i) => ({ ...event, id: String(i), seq: i, session_id: session.id, ts: '' }))
+
+test('blocked turn shows its own cached report on demand while a separate message is running', async () => {
+  useAppStore.setState({ profiles: [], snapshots: { [session.id]: { events: blockEvents } as Snapshot }, activeSessionIds: new Set([session.id]) })
+  let reads = 0
+  setTestClient({ codexRuntime: async () => runtime(blocked), codexPermissionProfiles: async () => [], sessionPage: async () => { reads++; throw Error('Unexpected fetch') } })
+  const tree = await mount('bar')
+  assert.equal(contents(node(tree, 'codex-goal-state')), 'Goal blocked')
+  assert.equal(contents(node(tree, 'codex-goal-message-activity')), 'Message running')
+  assert.equal(nodes(tree, 'codex-goal-blocked-report').length, 0)
+  await press(tree, 'codex-goal-why-blocked')
+  const report = contents(node(tree, 'codex-goal-blocked-report'))
+  assert.match(report, /Connect the test device/)
+  assert.doesNotMatch(report, /unrelated/)
+  await press(tree, 'codex-goal-why-blocked')
+  assert.equal(nodes(tree, 'codex-goal-blocked-report').length, 0)
+  assert.equal(reads, 0)
+})
+
+for (const scenario of ['match', 'different-goal', 'different-session', 'dismissed']) {
+  test(`explicit blocked report lookup handles ${scenario} without writing retrieved events into the timeline`, async () => {
+    useAppStore.setState({ profiles: [] })
+    const pending = deferred<TimelinePage>()
+    const reads: unknown[] = []
+    setTestClient({ codexRuntime: async () => runtime(blocked), codexPermissionProfiles: async () => [],
+      sessionPage: async (id, options) => { reads.push([id, options]); return pending.promise } })
+    const tree = await mount('editor')
+    assert.equal(reads.length, 0)
+    await press(tree, 'codex-goal-why-blocked')
+    assert.deepEqual(reads, [[session.id, { limit: 500, tail: true, visible: false, compact: false }]])
+    assert.match(contents(node(tree, 'codex-goal-blocked-report')), /Loading/)
+    if (scenario === 'dismissed') await press(tree, 'codex-goal-why-blocked')
+    await act(async () => { pending.resolve({ events: blockEvents, session: { ...session,
+      id: scenario === 'different-session' ? 'different' : session.id,
+      codex_goal: scenario === 'different-goal' ? { ...blocked, updatedAt: blocked.updatedAt + 1 } : blocked },
+      queued_turns: [], has_more: false }) })
+    if (scenario === 'dismissed') assert.equal(nodes(tree, 'codex-goal-blocked-report').length, 0)
+    else assert.match(contents(node(tree, 'codex-goal-blocked-report')), scenario === 'match' ? /Connect the test device/ : /no response from the blocked turn/)
+    assert.deepEqual(useAppStore.getState().snapshots, {})
+  })
+}

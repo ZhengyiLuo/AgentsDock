@@ -206,10 +206,11 @@ export function ServerProfilesManager({
     }
   }, [ensureFocusedFieldVisible])
   const [busy, setBusy] = useState<string | null>(null)
+  const mutationBusy = Boolean(busy && busy !== 'test')
   const [scanning, setScanning] = useState(false)
   const [entryMethod, setEntryMethod] = useState<'manual' | 'qr'>('manual')
   useEffect(() => { onScannerVisibilityChange?.(scanning) }, [onScannerVisibilityChange, scanning])
-  const [qrIdentity, setQrIdentity] = useState<string | null>(null)
+  const [qrIdentity, setQrIdentity] = useState<string | null>()
   const [tested, setTested] = useState<ServerConnectionTestResult | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'error' | 'success' | 'neutral'; message: string } | null>(null)
   const testLease = useRef(0)
@@ -265,6 +266,7 @@ export function ServerProfilesManager({
     || pendingUpdatePatch.accessToken !== undefined
     || pendingUpdatePatch.resetServerIdentity === true
   ))
+  const qrTestMissing = Boolean(!draft?.profileId && qrIdentity !== undefined && !tested?.ok)
   const updateTestMissing = Boolean(draft?.profileId && updateConnectionChanged && !tested?.server_identity?.trim())
   const identityResetUnconfirmed = Boolean(testedIdentityChanged && !draft?.resetServerIdentity)
 
@@ -281,24 +283,24 @@ export function ServerProfilesManager({
     setDraft(current => current ? { ...current, ...(patch.serverUrl !== undefined ? { serverUrls: undefined } : {}), ...patch } : current)
   }
   const openAdd = () => {
-    if (busy) return
+    if (mutationBusy) return
     invalidateTest()
-    setQrIdentity(null)
+    setQrIdentity(undefined)
     setEntryMethod('manual')
     setDraft(emptyServerProfileDraft())
   }
   const openEdit = (profile: ServerProfileListItem) => {
-    if (busy) return
+    if (mutationBusy) return
     invalidateTest()
-    setQrIdentity(null)
+    setQrIdentity(undefined)
     setEntryMethod('manual')
     setDraft(editServerProfileDraft(profile))
   }
   const closeEditor = () => {
-    if (busy) return
+    if (mutationBusy) return
     if (scanning) { setScanning(false); return }
     invalidateTest()
-    setQrIdentity(null)
+    setQrIdentity(undefined)
     setDraft(null)
     dismissAppKeyboard()
   }
@@ -376,9 +378,9 @@ export function ServerProfilesManager({
   }
 
   const save = async () => {
-    if (!draft?.serverUrl.trim() || busy) return
+    if (!draft?.serverUrl.trim() || mutationBusy) return
     cancelResultReveal()
-    if (!draft.profileId && !tested?.ok) {
+    if (qrTestMissing) {
       setFeedback({ tone: 'error', message: 'Test this connection successfully before adding the server.' })
       return
     }
@@ -394,16 +396,17 @@ export function ServerProfilesManager({
       setFeedback({ tone: 'error', message: 'Confirm the server identity reset before saving this replacement server.' })
       return
     }
+    if (busy === 'test') invalidateTest()
     setBusy('save')
     setFeedback(null)
     try {
+      let selected = false
       if (!draft.profileId && duplicateProfile) {
         if (draft.serverUrls) {
           // Reuse the saved credential; the store validates it before updating addresses.
           await onUpdateProfile(duplicateProfile.id, { serverUrl: draft.serverUrl, serverUrls: draft.serverUrls, serverIdentity: tested!.server_identity! })
         }
-        const switched = await onSwitchProfile(duplicateProfile.id)
-        if (switched === false) throw new Error(`Could not activate the existing “${duplicateProfile.name}” profile.`)
+        selected = (await onSwitchProfile(duplicateProfile.id)) !== false
       } else if (draft.profileId && editedProfile) {
         if (duplicateProfile) throw new Error(`This connection belongs to the existing “${duplicateProfile.name}” profile.`)
         const patch = buildUpdateServerProfileInput(editedProfile, draft, tested?.server_identity)
@@ -412,13 +415,12 @@ export function ServerProfilesManager({
         const created = await onCreateProfile(buildCreateServerProfileInput(draft, tested?.server_identity))
         const profileId = typeof created === 'string' ? created : created?.id
         if (!profileId) throw new Error('The server was saved without a profile identifier.')
-        const switched = await onSwitchProfile(profileId)
-        if (switched === false) throw new Error('The server was saved, but it could not be activated.')
+        selected = (await onSwitchProfile(profileId)) !== false
       }
       testLease.current += 1
       setTested(null)
       setDraft(null)
-      if (!draft.profileId && mounted.current) onSelected?.()
+      if (selected && mounted.current) onSelected?.()
     } catch (error) {
       setFeedback({ tone: 'error', message: errorMessage(error) })
     } finally {
@@ -482,7 +484,7 @@ export function ServerProfilesManager({
 
   return <>
     <View collapsable={false} style={[styles.sheetHeader, { borderColor: colors.border }]}>
-      {draft ? <IconButton icon={ArrowLeft} disabled={Boolean(busy)} onPress={closeEditor} label={scanning ? 'Back to add server' : 'Back to servers'} testID="server-editor-back" /> : null}
+      {draft ? <IconButton icon={ArrowLeft} disabled={mutationBusy} onPress={closeEditor} label={scanning ? 'Back to add server' : 'Back to servers'} testID="server-editor-back" /> : null}
       <View style={styles.sheetHeadingCopy}>
         <Text testID="server-management-title" accessibilityRole="header" style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={1}>{t(scanning ? 'Scan QR code' : draft ? draft.profileId ? 'Edit server' : 'Add server' : 'Servers')}</Text>
       </View>
@@ -561,7 +563,7 @@ export function ServerProfilesManager({
             accessibilityLabel="Server name (optional)"
             value={draft.name}
             onChangeText={name => updateDraft({ name })}
-            editable={!busy}
+            editable={!mutationBusy}
             placeholder="e.g. Home Mac"
             placeholderTextColor={colors.muted}
             returnKeyType="next"
@@ -579,7 +581,7 @@ export function ServerProfilesManager({
             accessibilityLabel="Server address"
             value={draft.serverUrl}
             onChangeText={serverUrl => updateDraft({ serverUrl }, true)}
-            editable={!busy}
+            editable={!mutationBusy}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -600,7 +602,7 @@ export function ServerProfilesManager({
             accessibilityLabel="Access token"
             value={draft.accessToken}
             onChangeText={accessToken => updateDraft({ accessToken }, true)}
-            editable={!busy && !draft.clearAccessToken}
+            editable={!mutationBusy && !draft.clearAccessToken}
             secureTextEntry
             returnKeyType="done"
             onSubmitEditing={dismissAppKeyboard}
@@ -654,7 +656,7 @@ export function ServerProfilesManager({
         </Text>
       </View> : null}
 
-      {!draft.profileId && !tested ? <Text style={[styles.help, { color: colors.muted }]} localize>A successful connection test is required before this server can be added.</Text> : null}
+      {qrTestMissing ? <Text style={[styles.help, { color: colors.muted }]} localize>A successful connection test is required before this server can be added.</Text> : null}
       {draft.profileId && updateTestMissing ? <Text style={[styles.help, { color: colors.orange }]} localize>Test this exact connection before saving address, access-token, or identity changes.</Text> : null}
 
       <View style={styles.editorActions}>
@@ -669,7 +671,7 @@ export function ServerProfilesManager({
         <View style={styles.actionSpacer} />
         <PrimaryButton
           label={busy === 'save' ? 'Saving…' : draft.profileId ? 'Save' : duplicateProfile ? t('Use {name}', { name: duplicateProfile.name }) : 'Add'}
-          disabled={Boolean(busy) || !draft.serverUrl.trim() || (!draft.profileId && !tested?.ok) || Boolean(draft.profileId && duplicateProfile) || updateTestMissing || identityResetUnconfirmed}
+          disabled={mutationBusy || !draft.serverUrl.trim() || qrTestMissing || Boolean(draft.profileId && duplicateProfile) || updateTestMissing || identityResetUnconfirmed}
           busy={busy === 'save'}
           onPress={() => { void save() }}
         />

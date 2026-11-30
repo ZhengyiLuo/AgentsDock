@@ -258,7 +258,7 @@ test('connection errors stay inside the editor near its test action and can be r
       const notice = editor.findByProps({ testID: 'server-profile-feedback' })
       assert.equal(notice.props.accessibilityRole, 'alert')
       assert.equal(notice.findByType('Text').props.children, 'Connection refused')
-      assert.equal(button(tree, 'Add').props.disabled, true)
+      assert.equal(button(tree, 'Add').props.disabled, false)
       assert.equal(input(tree, 'server-profile-test').props.disabled, false)
     }
     await act(async () => input(tree, 'server-profile-test').props.onPress())
@@ -528,26 +528,49 @@ test('manual add still authenticates the typed connection before saving and swit
   } finally { await act(async () => tree.unmount()) }
 })
 
-test('changing the connection invalidates its test; a rejected test cannot save', async () => {
-  let tree, reject = false, saved = 0
+test('manual edits clear the old pin and a failed optional test still allows saving the typed address', async () => {
+  let tree, reject = false, saved
   await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
     profiles: [], activeProfileId: null, initialMode: 'add', ...noActions,
     onTestConnection: async () => { if (reject) throw new Error('Connection rejected'); return { ok: true, server_identity: 'test-identity' } },
-    onCreateProfile: async () => { saved++; return 'created' },
+    onCreateProfile: async input => { saved = input; return 'created' },
   })) })
   try {
     await act(async () => input(tree, 'server-profile-url').props.onChangeText('http://127.0.0.1:7866'))
     await act(async () => button(tree, 'Test connection').props.onPress())
-    assert.equal(button(tree, 'Add').props.disabled, false)
     await act(async () => input(tree, 'server-profile-token').props.onChangeText('changed-token'))
-    assert.equal(button(tree, 'Add').props.disabled, true)
     reject = true
     await act(async () => button(tree, 'Test connection').props.onPress())
     assert.match(JSON.stringify(tree.toJSON()), /Connection rejected/)
-    assert.equal(button(tree, 'Add').props.disabled, true)
-    assert.equal(saved, 0)
+    assert.equal(button(tree, 'Add').props.disabled, false)
+    await act(async () => button(tree, 'Add').props.onPress())
+    assert.equal(saved.serverIdentity, null)
+    assert.equal(saved.accessToken, 'changed-token')
   } finally { await act(async () => tree.unmount()) }
 })
+
+for (const action of ['Add', 'Back']) {
+  test(`manual ${action} can finish during an optional test and ignores its late result`, async () => {
+    let tree, resolve, signal
+    const saved = []
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+      profiles: [], activeProfileId: null, initialMode: 'add', ...noActions,
+      onTestConnection: input => { signal = input.signal; return new Promise(done => { resolve = done }) },
+      onCreateProfile: async candidate => { saved.push(candidate); return 'created' },
+    })) })
+    try {
+      await act(async () => input(tree, 'server-profile-url').props.onChangeText('https://offline.example'))
+      await act(async () => { button(tree, 'Test connection').props.onPress() })
+      const control = action === 'Add' ? button(tree, 'Add') : input(tree, 'server-editor-back')
+      assert.equal(control.props.disabled, false)
+      await act(async () => control.props.onPress())
+      assert.ok(signal.aborted)
+      await act(async () => resolve({ ok: true, server_identity: 'stale' }))
+      assert.equal(tree.root.findAllByProps({ testID: 'server-profile-test-result' }).length, 0)
+      assert.deepEqual(saved.map(candidate => candidate.serverIdentity), action === 'Add' ? [null] : [])
+    } finally { await act(async () => tree.unmount()) }
+  })
+}
 
 test('QR scanning registers camera only, without microphone, image import or connection deep links', async () => {
   const app = JSON.parse(await fs.readFile('app.json', 'utf8')).expo

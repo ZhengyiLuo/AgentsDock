@@ -56,9 +56,20 @@ try {
   assert.equal(await useAppStore.getState().runQueuedNow(session.id, row.queued_id, 0), false)
   assert.equal(useAppStore.getState().queuedRunStatus[session.id]?.tone, 'error', 'a paused row must not hide an actual admission failure')
   authoritative = [{ ...held(row), pause_reason: 'delivery_uncertain' }, held(next)]
-  client.runQueuedNow = async () => { sends += 1; return { ok: true } }
-  assert.equal(await useAppStore.getState().runQueuedNow(session.id, row.queued_id, 0), false)
+  let finishSend!: (receipt: { ok: true }) => void
+  client.runQueuedNow = async () => { sends += 1; return new Promise(resolve => { finishSend = resolve }) }
+  const ownedSend = useAppStore.getState().runQueuedNow(session.id, row.queued_id, 0)
+  await flush()
+  receive(packet('turn_queue_delivery_fenced', { queued_id: row.queued_id }))
+  assert.ok(useAppStore.getState().pendingQueuedRunIds.has(row.queued_id))
+  assert.equal(useAppStore.getState().queuedRunStatus[session.id], undefined, 'a transient admission fence is not a retry warning during the request')
+  finishSend({ ok: true })
+  assert.equal(await ownedSend, false)
   assert.equal(useAppStore.getState().queuedRunStatus[session.id]?.tone, 'error', 'an uncertain delivery must not be reported as an ordinary Stop')
+  const confirmedError = useAppStore.getState().queuedRunStatus[session.id]
+  receive(packet('turn_queue_paused', { queued_ids: [row.queued_id] }))
+  receive(packet('turn_queue_delivery_fenced', { queued_id: row.queued_id }))
+  assert.equal(useAppStore.getState().queuedRunStatus[session.id], confirmedError, 'routine pause events must preserve an actionable delivery error')
   authoritative = [held(row), held(next)]
 
   let finishRead!: (rows: QueuedTurn[]) => void

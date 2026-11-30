@@ -9,6 +9,7 @@ const settingsKey = 'agentsdock.react.settings.v2'
 const servers: Server[] = []
 const requests: Array<{ server: number; method: string; path: string }> = []
 const routes = [{ online: true, holdSessions: false }, { online: true, holdSessions: false }]
+let reportDuplicateIdentity = false
 const pendingSessions: ServerResponse[] = []
 const originalInterval = globalThis.setInterval
 const originalSetItem = AsyncStorage.setItem
@@ -35,7 +36,7 @@ try {
       const status = routes[index].online ? 200 : 503
       response.writeHead(status, { 'Content-Type': 'application/json' })
       response.end(JSON.stringify(path === '/api/health'
-        ? { ok: status === 200, server_identity: `removal-server-${index}`, api_contract_version: 9, active_sessions: index === 0 ? ['running-chat'] : [], capabilities: {} }
+        ? { ok: status === 200, server_identity: `removal-server-${reportDuplicateIdentity ? 0 : index}`, api_contract_version: 9, active_sessions: index === 0 ? ['running-chat'] : [], capabilities: {} }
         : path.startsWith('/api/sessions') ? { sessions: [] } : path.startsWith('/api/jobs') ? { jobs: [] } : {}))
     })
     servers.push(server)
@@ -64,6 +65,34 @@ try {
   const first = await add(0)
   await get().reconnect()
   assert.equal(get().connected, true)
+  routes[1].online = false
+  const beforeSave = requests.length
+  const offlineProfile = await get().createServerProfile({
+    serverURL: urls[1], accessToken: 'removal-fixture-token', serverIdentity: null, setActive: false,
+  })
+  assert.equal(requests.length, beforeSave, 'manual Save performs no network request')
+  const unverified = get().profiles.find(profile => profile.id === offlineProfile)!
+  assert.equal(unverified.serverIdentity, null)
+  assert.equal(unverified.connectionState, 'cached')
+  assert.equal(unverified.lastConnectionCheckedAt, null)
+  assert.equal((await loadProfileSettings()).profiles.find(profile => profile.id === offlineProfile)?.serverURL, urls[1])
+  await assert.rejects(get().createServerProfile({ serverURL: urls[1], serverIdentity: null, setActive: false }), /already uses/)
+  await assert.rejects(get().createServerProfile({ serverURL: 'http://', serverIdentity: null, setActive: false }), /Invalid server address/)
+  await assert.rejects(get().createServerProfile({ serverURL: urls[0], serverIdentity: null, setActive: false }), /already uses/)
+  assert.equal(requests.length, beforeSave)
+  routes[1].online = true
+  reportDuplicateIdentity = true
+  await get().switchServerProfile(offlineProfile)
+  await until(() => !get().connecting && Boolean(get().error))
+  assert.match(get().error ?? '', /already belongs/)
+  assert.equal(get().connected, false)
+  assert.equal(get().profiles.find(profile => profile.id === offlineProfile)?.serverIdentity, null)
+  assert.equal(get().profiles.find(profile => profile.id === first)?.serverIdentity, 'removal-server-0')
+  assert.ok(requests.slice(beforeSave).filter(request => request.server === 1).every(request => request.path === '/api/health'), 'a duplicate identity cannot open a data route')
+  reportDuplicateIdentity = false
+  await get().switchServerProfile(first)
+  await until(() => get().connected)
+  await get().removeServerProfile(offlineProfile)
   const inactive = await add(1, false)
   const firstGeneration = get().profileGeneration
   await get().removeServerProfile(inactive)

@@ -888,6 +888,8 @@ export interface Event {
   type: string
   ts: string
   run_id?: string | null
+  forked?: boolean | null
+  metadata_only?: boolean | null
   /** True when AgentsServer replayed this event from a provider transcript. */
   imported?: boolean | null
   /** The provider-import source already removed generated-only prompt wrappers. */

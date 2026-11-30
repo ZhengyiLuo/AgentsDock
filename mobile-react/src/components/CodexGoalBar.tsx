@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { ChevronDown, ChevronUp, Goal, MoreHorizontal, Pause, Play, Trash2 } from 'lucide-react-native'
 import { t } from '../i18n'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
-import { buildCodexGoalInput, formatGoalBudget, goalElapsedSeconds, goalStatusLabel, goalViewState } from '../lib/codex-goals'
+import { blockedGoalReport, buildCodexGoalInput, formatGoalBudget, goalElapsedSeconds, goalStatusLabel, goalViewState } from '../lib/codex-goals'
+import { captureTimelineWorkspaceScope, timelineWorkspaceScopeCurrent } from '../lib/timeline-workspace-scope'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import type { CodexGoal, CodexGoalSnapshot, CodexGoalStatus } from '../types'
@@ -97,6 +98,7 @@ export function CodexGoalBar({ keyboardVisible = false, onInspect }: { keyboardV
       </View>
       {detailsVisible ? <>
         <Text testID="codex-goal-state" style={[styles.status, { color: accent }]}>{!goalsSupported ? 'Goals unavailable' : !goalsEnabled ? 'Goals disabled' : view.label}</Text>
+        {goal.status !== 'active' && lifecycleActive ? <Text testID="codex-goal-message-activity" style={[styles.help, { color: colors.muted }]}>{t('Message running')}</Text> : null}
         <Text testID="codex-goal-progress" style={[styles.progress, { color: colors.muted }]} localize>
           {formatGoalBudget(elapsed, runtime?.time_budget_seconds, true)} elapsed · {formatGoalBudget(goal.tokensUsed, goal.tokenBudget)} tokens
         </Text>
@@ -107,6 +109,7 @@ export function CodexGoalBar({ keyboardVisible = false, onInspect }: { keyboardV
             : !goalsEnabled
               ? 'Persistent goals are disabled server-wide. Enable them in Settings to edit or continue this goal.'
               : view.message}</Text>
+          {goal.status === 'blocked' ? <BlockedGoalDetails key={JSON.stringify([scopeKey, goal.threadId, goal.createdAt, goal.updatedAt, goal.objective])} sessionId={session.id} goal={goal} /> : null}
         </ScrollView>
         {error || actionError || clearError ? <Text testID="codex-goal-error" accessibilityRole="alert" style={[styles.help, { color: colors.red }]}>{actionError ?? clearError ?? error}</Text> : null}
         {goalsSupported && goalsEnabled ? <View style={styles.actions}>
@@ -154,6 +157,60 @@ export function CodexGoalBar({ keyboardVisible = false, onInspect }: { keyboardV
 }
 
 /** Shared by the direct composer editor and the full Codex controls sheet. */
+function BlockedGoalDetails({ sessionId, goal }: { sessionId: string; goal: CodexGoal }) {
+  const colors = usePalette()
+  const [open, setOpen] = useState(false)
+  const connected = useAppStore(state => state.connected)
+  const events = useAppStore(state => open ? state.snapshots[sessionId]?.events : undefined)
+  const localReport = useMemo(() => events && blockedGoalReport(goal, events, sessionId), [events, goal, sessionId])
+  const latestReportEvent = useMemo(() => {
+    if (!events) return null
+    for (let index = events.length - 1; index >= 0; index--) {
+      const event = events[index]
+      if (event.session_id === sessionId && !event.imported && !event.forked && !event.metadata_only
+        && (event.type === 'turn_finished' || event.type === 'assistant_text' && event.phase === 'final_answer')) return event.id
+    }
+    return null
+  }, [events, sessionId])
+  const serverInstance = useAppStore(state => state.health?.server_instance_id)
+  const [result, setResult] = useState<{ report?: string | null; error?: string } | null>(null)
+  useEffect(() => {
+    if (!open || localReport) return
+    const scope = captureTimelineWorkspaceScope(sessionId)
+    if (!connected || !scope.connection.isValidated || !timelineWorkspaceScopeCurrent(scope)) {
+      setResult({})
+      return
+    }
+    let cancelled = false
+    const current = () => !cancelled && timelineWorkspaceScopeCurrent(scope)
+    setResult(null)
+    void scope.connection.sessionPage(sessionId, { limit: 500, tail: true, visible: false, compact: false }).then(page => {
+      if (!current()) return
+      const saved = page.session.codex_goal
+      const matches = page.session.id === sessionId && saved?.status === 'blocked' && saved.threadId === goal.threadId
+        && saved.createdAt === goal.createdAt && saved.updatedAt === goal.updatedAt && saved.objective === goal.objective
+      setResult({ report: matches ? blockedGoalReport(goal, page.events, sessionId) : null })
+    }).catch(error => { if (current()) setResult({ error: errorMessage(error) }) })
+    return () => { cancelled = true }
+  }, [open, connected, serverInstance, localReport, latestReportEvent, sessionId, goal.threadId, goal.createdAt, goal.updatedAt, goal.objective])
+  const report = localReport || result?.report
+  return <View>
+    <Pressable testID="codex-goal-why-blocked" accessibilityRole="button" accessibilityState={{ expanded: open }}
+      style={styles.blockedTrigger} onPress={() => { setResult(null); setOpen(value => !value) }}>
+      <Text style={[styles.help, { color: colors.blue }]}>{t('Why is this goal blocked?')}</Text>
+      {open ? <ChevronUp size={14} color={colors.blue} /> : <ChevronDown size={14} color={colors.blue} />}
+    </Pressable>
+    {open ? <View testID="codex-goal-blocked-report">
+      {report ? <>
+        <Text style={[styles.status, { color: colors.text }]}>{t('Agent report from the blocked turn')}</Text>
+        <Text selectable style={[styles.help, { color: colors.text }]}>{report}</Text>
+      </> : <Text accessibilityLiveRegion="polite" style={[styles.help, { color: result?.error ? colors.red : colors.muted }]}>
+        {result?.error || (result ? t('Codex does not provide a separate blocked reason, and no response from the blocked turn is available here. Check the conversation for the agent’s explanation before resuming.') : t('Loading the blocked turn’s report…'))}
+      </Text>}
+    </View> : null}
+  </View>
+}
+
 export function CodexGoalEditor() {
   const colors = usePalette()
   const { runtime, session, goalsSupported, goalsEnabled, scopeKey, mutating, error, updateGoal } = useCodexRuntime()
@@ -243,6 +300,7 @@ export function CodexGoalEditor() {
       <Text style={[styles.grow, { color: colors.text }]}>{goalStatusLabel(draft.status)}</Text><ChevronDown size={16} color={colors.muted} />
     </Pressable>
     {statusOpen ? <View style={styles.statusOptions}>{GOAL_STATUSES.map(status => <Pressable key={status} testID={`codex-goal-status-${status}`} accessibilityRole="button" accessibilityState={{ selected: draft.status === status }} onPress={() => { edit({ status }); setStatusOpen(false) }} style={[styles.choice, { borderColor: colors.border, backgroundColor: draft.status === status ? colors.raised : colors.background }]}><Text style={{ color: colors.text }}>{goalStatusLabel(status)}</Text></Pressable>)}</View> : null}
+    {session && goal?.status === 'blocked' ? <BlockedGoalDetails key={JSON.stringify([scopeKey, goal.threadId, goal.createdAt, goal.updatedAt, goal.objective])} sessionId={session.id} goal={goal} /> : null}
     <View style={styles.budgets}>
       <View style={styles.grow}><Text style={[styles.fieldLabel, { color: colors.text }]} localize>Token budget</Text><TextInput testID="codex-goal-token-budget" accessibilityLabel="Goal token budget" value={draft.tokenBudget} onChangeText={tokenBudget => edit({ tokenBudget })} editable={available} keyboardType="number-pad" placeholder="No limit" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} /></View>
       <View style={styles.grow}><Text style={[styles.fieldLabel, { color: colors.text }]} localize>Time limit (seconds)</Text><TextInput testID="codex-goal-time-budget" accessibilityLabel="Goal time limit in seconds" value={draft.timeBudget} onChangeText={timeBudget => edit({ timeBudget })} editable={available} keyboardType="number-pad" placeholder="No limit" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} /></View>
@@ -322,6 +380,7 @@ function GoalAction({ label, accessibilityLabel = label, icon: Icon, disabled, b
 function errorMessage(cause: unknown) { return cause instanceof Error ? cause.message : String(cause) }
 const GOAL_STATUSES: CodexGoalStatus[] = ['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']
 const styles = StyleSheet.create({
+  blockedTrigger: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: 9, paddingVertical: 5, gap: 4, marginBottom: 7 },
   grow: { flex: 1, minWidth: 0 },
   summary: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
