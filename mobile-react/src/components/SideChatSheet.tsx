@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { ChevronDown, ChevronRight, RefreshCw, Send, Square, Trash2 } from 'lucide-react-native'
 import { useSideChat } from '../hooks/useSideChat'
 import { t } from '../i18n'
@@ -192,9 +192,11 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
       width={pane.width} minWidth={pane.minWidth} maxWidth={pane.maxWidth} onWidthChange={pane.onWidthChange} />
   </View>
   return <Modal visible animationType="slide" presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'} allowSwipeDismissal onRequestClose={close}>
-    <SafeAreaView testID="side-chat-sheet" accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
-      {content}
-    </SafeAreaView>
+    <SafeAreaProvider>
+      <SafeAreaView testID="side-chat-sheet" accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom', 'left', 'right']}>
+        {content}
+      </SafeAreaView>
+    </SafeAreaProvider>
   </Modal>
 }
 

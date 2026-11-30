@@ -275,7 +275,7 @@ test('resizing and folding an open side chat retain the draft and the same send 
     assert.equal(node(tree, 'side-chat-question').props.value, 'Keep this draft when I fold the phone')
   }
   await act(async () => { tree.update(content()) })
-  assert.equal(nodes(tree, 'side-chat-sheet').length, 1)
+  assert.deepEqual(node(tree, 'side-chat-sheet').props.edges, ['top', 'bottom', 'left', 'right'])
   await press(tree, 'side-chat-send')
   assert.deepEqual(questions, ['Keep this draft when I fold the phone'])
 })
