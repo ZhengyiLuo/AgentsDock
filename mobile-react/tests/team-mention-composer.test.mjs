@@ -561,20 +561,59 @@ test('Paste image from Add uses the same attachment path and ignores a stale cli
     await act(async()=>fixture.actionSheet.callback(options.indexOf('Paste image')))
   }
   try{
-    fixture.readClipboard=async()=>[image]
+    fixture.readClipboard=async()=>({files:[image],failures:0})
     await invoke()
     assert.deepEqual(uploads,[[[image],1,'chat']])
-    fixture.readClipboard=async()=>[]
+    fixture.readClipboard=async()=>({files:[],failures:0})
     await invoke()
     assert.match(JSON.stringify(fixture.alerts),/No image on the clipboard/)
     let resolve
     fixture.readClipboard=()=>new Promise(accept=>{resolve=accept})
     await invoke()
     await act(async()=>store.setState({profileGeneration:2}))
-    await act(async()=>resolve([image]))
+    await act(async()=>resolve({files:[image],failures:0}))
     assert.equal(uploads.length,1)
     assert.deepEqual(fixture.sends,[])
   }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
+})
+
+test('a mixed clipboard batch keeps the readable images and reports the failed image',async()=>{
+  const uploads=[]
+  reset({attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  try{
+    const image={uri:'file:///ok.jpg',name:'Pasted image.jpg',type:'image/jpeg'}
+    fixture.readClipboard=async()=>({files:[image],failures:1})
+    await click(renderer,'chat-attach')
+    await act(async()=>fixture.actionSheet.callback(fixture.actionSheet.options.options.indexOf('Paste image')))
+    assert.deepEqual(uploads,[[[image],1,'chat']])
+    assert.match(JSON.stringify(fixture.alerts),/Could not paste image/)
+    assert.equal(fixture.sends.length,0)
+  }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
+})
+
+test('a pending paste releases its Send guard during a failed switch and cannot land on a remounted composer',async()=>{
+  const uploads=[]
+  reset({drafts:{chat:'A draft'},attachFiles:(...args)=>uploads.push(args)})
+  const first=await render()
+  let second
+  try{
+    const receiver=first.root.findByType('ComposerImagePaste')
+    await act(async()=>receiver.props.onPreparing(true))
+    await act(async()=>store.setState({switchingProfileId:'other'}))
+    await act(async()=>receiver.props.onPreparing(false))
+    await act(async()=>store.setState({switchingProfileId:null}))
+    assert.equal(byID(first,'chat-send')[0].props.disabled,false)
+    let resolve
+    fixture.readClipboard=()=>new Promise(accept=>{resolve=accept})
+    await click(first,'chat-attach')
+    await act(async()=>fixture.actionSheet.callback(fixture.actionSheet.options.options.indexOf('Paste image')))
+    await act(async()=>first.unmount())
+    second=await render()
+    await act(async()=>resolve({files:[{uri:'file:///old.png',name:'old.png'}],failures:0}))
+    assert.deepEqual(uploads,[])
+    assert.equal(byID(second,'chat-send')[0].props.disabled,false)
+  }finally{delete fixture.readClipboard;if(second)await act(async()=>second.unmount());else await act(async()=>first.unmount())}
 })
 
 test('Add menu exposes a direct server recipient picker without requiring typed sigils',async()=>{

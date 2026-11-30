@@ -180,6 +180,12 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   const stopping = useAppStore(state => state.stoppingSessionIds.has(sessionId))
   const [preparingImages, setPreparingImages] = useState(0)
   const preparingImagesRef = useRef(0)
+  const pasteOwner = useMemo(() => Symbol('composer'), [activeProfileId, profileGeneration, sessionId])
+  const activePasteOwner = useRef<symbol | null>(pasteOwner)
+  useEffect(() => {
+    activePasteOwner.current = pasteOwner
+    return () => { activePasteOwner.current = null }
+  }, [pasteOwner])
   const [pickingAttachment, setPickingAttachment] = useState(false)
   const [providerReloading, setProviderReloading] = useState(false)
   const [attachmentSendGuarded, setAttachmentSendGuarded] = useState(false)
@@ -674,24 +680,25 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
     }
   }
   const imagePreparationChanged = (started: boolean) => {
-    if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    if (activePasteOwner.current !== pasteOwner || (started && !composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId))) return
     preparingImagesRef.current = Math.max(0, preparingImagesRef.current + (started ? 1 : -1))
     setPreparingImages(preparingImagesRef.current)
   }
   const attachPastedImages = (images: UploadRef[]) => {
-    if (welcome || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    if (activePasteOwner.current !== pasteOwner || welcome || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
     if (images.length) void attachFiles(images, profileGeneration, sessionId)
   }
   const pasteImage = async () => {
     if (attachmentDisabled || preparingImagesRef.current > 0 || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
     imagePreparationChanged(true)
     try {
-      const images = await readClipboardImages()
-      if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-      if (images.length) attachPastedImages(images)
-      else Alert.alert(translate('No image on the clipboard', locale))
+      const { files, failures } = await readClipboardImages()
+      if (activePasteOwner.current !== pasteOwner || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+      if (files.length) attachPastedImages(files)
+      if (failures) Alert.alert(translate('Could not paste image', locale))
+      else if (!files.length) Alert.alert(translate('No image on the clipboard', locale))
     } catch (error) {
-      if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), pickerError(error))
+      if (activePasteOwner.current === pasteOwner && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), pickerError(error))
     } finally {
       imagePreparationChanged(false)
     }
@@ -925,7 +932,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           enabled={!welcome && !networkDisabled && !admissionPreflight}
           onPreparing={imagePreparationChanged}
           onImagePaste={file => attachPastedImages([file])}
-          onError={message => { if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), message) }}
+          onError={message => { if (activePasteOwner.current === pasteOwner && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), message) }}
         >
           <MentionTextInput
             ref={inputRef}

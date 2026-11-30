@@ -1,7 +1,7 @@
 import { requireNativeModule, requireNativeViewManager } from 'expo-modules-core'
 import type { NativeSyntheticEvent, ViewProps } from 'react-native'
 import type { UploadRef } from '../types'
-import type { ComposerImagePasteProps } from './ComposerImagePaste'
+import type { ClipboardImageBatch, ComposerImagePasteProps } from './ComposerImagePaste'
 
 const Receiver = requireNativeViewManager<ViewProps & {
   enabled: boolean
@@ -16,6 +16,6 @@ export function ComposerImagePaste({ children, enabled, onPreparing, onImagePast
   }}>{children}</Receiver>
 }
 
-export function readClipboardImages(): Promise<UploadRef[]> {
-  return requireNativeModule<{ readImages: () => Promise<UploadRef[]> }>('AgentsDockImagePaste').readImages()
+export function readClipboardImages(): Promise<ClipboardImageBatch> {
+  return requireNativeModule<{ readImages: () => Promise<ClipboardImageBatch> }>('AgentsDockImagePaste').readImages()
 }

@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-11-30 — Image paste and the unfolded Duo toolbar
+
+- Paste a copied image in the iOS message box with the system Paste command or
+  Command-V. Images enter the same attachment tray as photos and files. The
+  draft stays editable and Send waits for the upload. The Add menu also
+  offers **Paste image**.
+- The unfolded Duo moves Refresh, Find, Files, context usage, provider status
+  and Live to the right rail. Side chat stays at the bottom. The header takes
+  the actions back when folding or the keyboard leaves insufficient space.
+
 ## 2026-11-29 — Mobile cross-chat messages and saved Side chats
 
 - Mobile shows outgoing cross-chat messages in purple on the left. Incoming
@@ -11,6 +21,8 @@
 - Codex and Claude chats can each keep multiple Side chats. The tab strip
   preserves each conversation, its draft and its running status on the Duo
   side panel and in the folded phone layout.
+- The archive from `ede7adf2` passed the iOS 27.2 Duo checks in both themes.
+  App Store Connect confirmed **0.1.4 (203)** is available to Zenith Tester.
 
 ## 2026-11-29 — Mobile chat navigation and Side chat placement
 

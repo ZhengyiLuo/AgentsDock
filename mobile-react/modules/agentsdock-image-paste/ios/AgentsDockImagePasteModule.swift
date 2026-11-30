@@ -87,11 +87,15 @@ private enum PastedImage {
 public final class AgentsDockImagePasteModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AgentsDockImagePaste")
-    AsyncFunction("readImages") { () async throws -> [[String: Any]] in
+    AsyncFunction("readImages") { () async -> [String: Any] in
       let providers = await MainActor.run { UIPasteboard.general.itemProviders.filter(PastedImage.supported) }
       var files: [[String: Any]] = []
-      for provider in providers { files.append(try await PastedImage.read(provider).payload) }
-      return files
+      var failures = 0
+      for provider in providers {
+        do { files.append(try await PastedImage.read(provider).payload) }
+        catch { failures += 1 }
+      }
+      return ["files": files, "failures": failures]
     }
     View(ComposerImagePasteView.self) {
       Events("onImagePaste")
