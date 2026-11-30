@@ -26,6 +26,7 @@ const profile = (id: string, serverURL: string): PublicServerProfile => ({
 
 client.markValidated()
 const originalClient = client
+const reconnectProfile = useAppStore.getState().reconnect
 const profiles = [
   profile('uninitialized', 'http://127.0.0.1:7850'),
   profile('profile-b', 'http://127.0.0.1:7851'),
@@ -325,6 +326,94 @@ for (const kind of ['success', 'rejection', 'returned-rejection', 'steer'] as co
     assert.equal(result.drafts.shared, '')
     assert.deepEqual(result.uploads.shared ?? [], [])
   }
+}
+
+// The server can answer Force Send just before navigation cancels the
+// follow-up queue refresh. Its known result still belongs to the first chat.
+for (const outcome of ['deferred', 'rejected', 'accepted'] as const) {
+  await open('profile-b')
+  const refreshStarted = deferred()
+  const finishRefresh = deferred()
+  const queuedId = 'at-refresh'
+  let runs = 0
+  client.runQueuedNow = async () => {
+    runs++
+    if (outcome === 'rejected') throw new Error('Origin refused the queued item')
+    return { ok: true, deferred: outcome === 'deferred', message: 'Origin deferred the queued item' }
+  }
+  client.queue = async () => {
+    refreshStarted.resolve()
+    await finishRefresh.promise
+    return []
+  }
+  const result = useAppStore.getState().runQueuedNow(shared.id, queuedId)
+  await refreshStarted.promise
+  await open('uninitialized')
+  finishRefresh.resolve()
+  assert.equal(await result, outcome === 'accepted')
+  assert.equal(runs, 1)
+  assert.equal(useAppStore.getState().queuedRunStatus.shared, undefined)
+  await open('profile-b')
+  const status = useAppStore.getState().queuedRunStatus.shared
+  if (outcome === 'accepted') assert.equal(status, undefined)
+  else {
+    assert.equal(status?.queued_id, queuedId)
+    assert.equal(status?.tone, outcome === 'deferred' ? 'info' : 'error')
+    assert.match(status?.message ?? '', outcome === 'deferred' ? /Origin deferred/ : /Origin refused/)
+  }
+}
+
+// Refreshing an already-validated connection must let an explicit queue
+// admission settle, including when the composer itself has no pending send.
+await open('uninitialized')
+const queuePosted = deferred()
+const queueReceipt = deferred()
+let healthReads = 0
+client.runQueuedNow = async () => { queuePosted.resolve(); await queueReceipt.promise; return { ok: true } }
+client.queue = async () => []
+client.health = async () => { healthReads++; throw new Error('End isolated reconnect fixture') }
+const queueSend = useAppStore.getState().runQueuedNow(shared.id, 'standalone')
+await queuePosted.promise
+assert.equal(useAppStore.getState().sendingSessionIds.size, 0)
+assert.ok(useAppStore.getState().pendingQueuedRunIds.has('standalone'))
+const refreshing = reconnectProfile()
+await Promise.resolve()
+assert.equal(client.isValidated, true)
+assert.equal(healthReads, 0)
+queueReceipt.resolve()
+await queueSend
+await refreshing
+assert.equal(healthReads, 1)
+
+// B's original post has reached the server but its receipt was delayed. When
+// returning to B reveals an explicit rejection, that receipt has no authority
+// to steer a queue on the rejected endpoint. A transient outage is different.
+for (const outcome of ['wrong-identity', 'unauthorized', 'temporary-outage']) {
+  await open('profile-b')
+  useAppStore.setState({ drafts: { shared: outcome }, uploads: {}, sendErrorsBySession: {}, error: null })
+  const posted = deferred()
+  const receipt = deferred()
+  let steers = 0
+  client.sendTurn = async () => { posted.resolve(); await receipt.promise; return { session: shared, queued: true, queued_id: 'accepted' } }
+  client.runQueuedNow = async () => { steers++; return { ok: true } }
+  const sending = useAppStore.getState().sendPrompt(true)
+  await posted.promise
+  await open('uninitialized')
+  assert.equal(await useAppStore.getState().switchServerProfile('profile-b'), true)
+  assert.equal(client.isValidated, false, 'the reopened profile has a new health-only client')
+  useAppStore.getState().setSessionDraft(shared.id, 'Draft typed after returning')
+  const fetchBefore = globalThis.fetch
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, api_contract_version: 100, server_identity: 'different-identity' }),
+      { status: outcome === 'unauthorized' ? 401 : outcome === 'temporary-outage' ? 503 : 200, headers: { 'Content-Type': 'application/json' } })
+    await reconnectProfile()
+  } finally { globalThis.fetch = fetchBefore }
+  assert.equal(useAppStore.getState().connected, false)
+  receipt.resolve()
+  assert.equal(await sending, true, 'a known accepted original post must not be replayed')
+  assert.equal(steers, outcome === 'temporary-outage' ? 1 : 0, outcome)
+  assert.equal(useAppStore.getState().drafts.shared, 'Draft typed after returning')
+  assert.equal(useAppStore.getState().sendingSessionIds.size, 0)
 }
 
 console.log('store send/profile and job-refresh mutation hardening regressions passed')
