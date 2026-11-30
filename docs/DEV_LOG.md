@@ -1,5 +1,12 @@
 # Public development log
 
+## 2026-11-30 — Mobile sidebar preferences
+
+- In **Settings → Preferences**, toggle **Unread chats at the top** or
+  **Show Running section** independently. Both start on. Turning either off
+  puts its chats back in their usual folders and keeps their status indicators.
+  The app remembers each server’s choices on this device.
+
 ## 2026-11-30 — Image paste and the unfolded Duo toolbar
 
 - Paste a copied image in the iOS message box with the system Paste command or

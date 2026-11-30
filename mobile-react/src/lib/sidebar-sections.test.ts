@@ -24,6 +24,32 @@ test('a completed run moves to unread, then reading returns it to its original f
   assert.deepEqual(summarize([{ ...chat, last_read_agent_event_seq: 5 }]), [['folder', 'Work', ['chat']]])
 })
 
+test('hiding either status section puts each affected chat back in its own folder exactly once', () => {
+  const sessions = [
+    session('inbox', { manual_unread: true, pinned: true }),
+    session('active', { manual_unread: true, folder: 'Running' }),
+    session('idle', { folder: 'Unread' }),
+    session('archived', { archived: true, manual_unread: true }),
+  ]
+  const original = structuredClone(sessions)
+  const activeIds = new Set(['active'])
+  for (const groupUnreadChats of [true, false]) {
+    for (const groupRunningChats of [true, false]) {
+      const sections = sidebarSessionSections(sessions, activeIds, [], false, { groupUnreadChats, groupRunningChats })
+      const location = (id: string) => sections.filter(section => section.sessions.some(item => item.id === id))
+        .map(section => section.status ?? `folder:${section.title}`)
+      assert.deepEqual(location('inbox'), [groupUnreadChats ? 'unread' : 'folder:Pinned'])
+      assert.deepEqual(location('active'), [groupRunningChats ? 'running' : 'folder:Running'])
+      assert.deepEqual(location('idle'), ['folder:Unread'])
+      assert.deepEqual(location('archived'), ['folder:Archived'])
+      assert.equal(sections.some(section => section.status === 'unread'), groupUnreadChats)
+      assert.equal(sections.some(section => section.status === 'running'), groupRunningChats)
+    }
+  }
+  assert.deepEqual(sessions, original)
+  assert.deepEqual([...activeIds], ['active'])
+})
+
 test('agent-marked important input and emergencies appear in Unread even while a turn is active', () => {
   const waiting = session('waiting', { manual_unread: true, codex_needs_user_action: true, unread_notification_level: 'important' })
   const emergency = session('emergency', { manual_unread: true, emergency_alert: { id: 'alert', status: 'active', severity: 'critical', message: 'Test incident', raised_at: '2026-10-20T12:00:00Z' } })

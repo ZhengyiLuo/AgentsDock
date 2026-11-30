@@ -12,15 +12,19 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame = callback => { callback(); return 1 }
 const fixture = globalThis.__settingsFixture = { platform: 'ios', changes: [], links: [], rejectedLinks: new Set() }
 fixture.app = create(set => ({
-  fontScale: 1, health: null, runtime: null,
+  fontScale: 1, health: null, runtime: null, profileGeneration: 1,
   profiles: [{ id: 'test', name: 'Test server' }], activeProfileId: 'test', serverURL: 'http://localhost:7850', connected: true,
   chatDefaults: { backend: 'claude', model: '', effort: '', folder: 'General', cwd: '' },
   setFontScale: fontScale => set({ fontScale }),
+  setSidebarGrouping: (key, value, generation) => {
+    assert.equal(generation, 1)
+    set({ [key]: value })
+  },
   setChatDefaults: patch => { fixture.changes.push(patch); set(state => ({ chatDefaults: { ...state.chatDefaults, ...patch } })) },
 }))
 fixture.appearance = create(set => ({ preference: 'system', error: null, setPreference: preference => set({ preference }) }))
 fixture.language = create(set => ({ preference: 'system', locale: 'en', error: null, setPreference: preference => set({ preference, locale: preference === 'zh-CN' ? 'zh-CN' : 'en' }) }))
-const icons = ['ArrowLeft', 'Calendar', 'Check', 'ChevronDown', 'ChevronRight', 'ChevronUp', 'Clock', 'Copy', 'Download', 'ExternalLink', 'KeyRound', 'Languages', 'MessageSquare', 'Minus', 'Monitor', 'Moon', 'Network', 'Plus', 'RefreshCw', 'Search', 'Server', 'ShieldCheck', 'SquareTerminal', 'Sun', 'SunMoon']
+const icons = ['ArrowLeft', 'Calendar', 'Check', 'ChevronDown', 'ChevronRight', 'ChevronUp', 'Clock', 'Copy', 'Download', 'ExternalLink', 'KeyRound', 'Languages', 'MessageSquare', 'Minus', 'Monitor', 'Moon', 'Network', 'Plus', 'RefreshCw', 'Search', 'Server', 'Settings2', 'ShieldCheck', 'SquareTerminal', 'Sun', 'SunMoon']
 const mocks = {
   'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Linking={openURL:async url=>{const f=globalThis.__settingsFixture;f.links.push(url);if(f.rejectedLinks.has(url))throw new Error('Unavailable')}}; export const Platform={get OS(){return globalThis.__settingsFixture.platform}}; export const StyleSheet={create:x=>x,hairlineWidth:1}; export const useWindowDimensions=()=>({width:402,height:874}); export const useColorScheme=()=> 'light';`,
   'react-native-safe-area-context': `export const SafeAreaView='SafeArea';`,
@@ -181,6 +185,30 @@ test('back stays in the sheet, close dismisses it, and reopening returns to cate
     await act(async () => tree.update(React.createElement(SettingsDialog, { ...props, visible: false })))
     await act(async () => tree.update(React.createElement(SettingsDialog, props)))
     assert.ok(byId(tree, 'settings-categories'))
+  } finally { await act(async () => tree.unmount()) }
+})
+
+test('Preferences exposes independent switches and reflects saved values when reopened', async () => {
+  const unread = 'settings-group-unread-chats'
+  const running = 'settings-group-running-chats'
+  let tree
+  fixture.app.setState({ groupUnreadChats: undefined, groupRunningChats: undefined })
+  await act(async () => { tree = TestRenderer.create(React.createElement(SettingsDialog, { visible: true, onClose() {} })) })
+  const switches = () => [unread, running].map(id => tree.root.findAll(node => node.props.testID === id && node.props.accessibilityRole === 'switch')[0])
+  const checked = () => switches().map(row => row.props.accessibilityState.checked)
+  try {
+    await press(tree, 'settings-open-preferences')
+    assert.deepEqual(switches().map(row => row.props.accessibilityLabel), ['Unread chats at the top', 'Show Running section'])
+    assert.deepEqual(checked(), [true, true])
+    await press(tree, unread)
+    assert.deepEqual(checked(), [false, true])
+    await press(tree, running)
+    assert.deepEqual(checked(), [false, false])
+    await press(tree, 'settings-back')
+    await press(tree, 'settings-open-preferences')
+    assert.deepEqual(checked(), [false, false])
+    await press(tree, unread)
+    assert.deepEqual(checked(), [true, false])
   } finally { await act(async () => tree.unmount()) }
 })
 

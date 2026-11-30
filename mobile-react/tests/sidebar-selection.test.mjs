@@ -13,11 +13,11 @@ test('sidebar list invalidates status rows without presenting a persistent selec
 })
 
 test('temporary status sections have isolated collapse state and cannot be moved like real folders', () => {
-  assert.match(source, /sidebarSessionSections\(filtered, active, folderOrder, !clean\)/)
+  assert.match(source, /sidebarSessionSections\(filtered, active, folderOrder, !clean, grouping\)/)
   assert.match(source, /header:status:\$\{section\.status\}/)
   assert.match(source, /header:folder:\$\{folder\}/)
   assert.match(source, /const movable = !item\.status &&/)
-  assert.match(source, /if \(sidebarSessionStatus\(session, active\)\) continue/)
+  assert.match(source, /if \(sidebarSessionStatus\(session, active, grouping\)\) continue/)
   assert.match(source, /if \(status\) \{[\s\S]*?setCollapsedStatuses\([\s\S]*?return\s*\}\s*const next = new Set\(collapsed\)/)
   assert.match(source, /item\.status === 'running' \? colors\.green : item\.attentionLevel === 'emergency' \? colors\.red : item\.attentionLevel === 'important' \? colors\.pink : colors\.blue/)
   const folderOptions = source.slice(source.indexOf('const folders = useMemo'), source.indexOf('const movableFolders'))

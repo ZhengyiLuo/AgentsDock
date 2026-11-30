@@ -49,6 +49,18 @@ const resetSecureStore = (SecureStore as typeof SecureStore & { __resetSecureSto
 await AsyncStorage.clear()
 resetSecureStore()
 
+// On first connection, saved sidebar choices move from the provisional profile
+// to the server identity. Explicit choices already made on that server win.
+await saveWorkspacePreferences('sidebar-profile', { ...cachedWorkspace('draft'), groupUnreadChats: false, groupRunningChats: false })
+await saveWorkspacePreferences('sidebar-server', { ...cachedWorkspace(''), groupRunningChats: true })
+await migrateCacheNamespace('sidebar-profile', 'sidebar-server')
+const adoptedSidebar = await loadWorkspacePreferences('sidebar-server')
+assertEqual(adoptedSidebar.groupUnreadChats, false)
+assertEqual(adoptedSidebar.groupRunningChats, true)
+const otherSidebar = await loadWorkspacePreferences('sidebar-other-server')
+assertEqual(otherSidebar.groupUnreadChats, undefined)
+assertEqual(otherSidebar.groupRunningChats, undefined)
+
 assert(profileTokenKey('profile-a', 1) !== profileTokenKey('profile-a', 2), 'credential versions must use distinct keys')
 const timestamp = '2026-07-18T12:00:00.000Z'
 const legacySettingsProfile = {
