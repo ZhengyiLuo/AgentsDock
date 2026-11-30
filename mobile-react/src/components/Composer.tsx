@@ -97,6 +97,7 @@ import { OptionalAgentPermissionMenu } from './OptionalAgentPermissionMenu'
 import { awaitOptionalPermissionUpdates } from '../lib/optional-agent-permissions'
 import { IconButton, Pill, SheetCloseButton } from './ui'
 import { FullscreenViewerCloseButton, SwipeDismissImage } from './FullscreenImageViewer'
+import { ComposerImagePaste, readClipboardImages } from './ComposerImagePaste'
 import { MentionText, MentionTextInput, setMentionCaret } from './MentionTextInput'
 import { TeamTargetPicker } from './TeamTargetPicker'
 
@@ -666,29 +667,45 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
       if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) setPickingAttachment(false)
     }
   }
+  const attachPastedImages = (images: UploadRef[]) => {
+    if (welcome || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    if (images.length) void attachFiles(images, profileGeneration, sessionId)
+  }
+  const pasteImage = async () => {
+    if (attachmentDisabled || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    setPickingAttachment(true)
+    try {
+      const images = await readClipboardImages()
+      if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+      if (images.length) attachPastedImages(images)
+      else Alert.alert(translate('No image on the clipboard', locale))
+    } catch (error) {
+      if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), pickerError(error))
+    } finally {
+      if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) setPickingAttachment(false)
+    }
+  }
+  const attachmentActions = [
+    { id: 'chat', title: 'Reference another chat', run: () => openTargetPicker() },
+    { id: 'photos', title: 'Photos and Videos', run: () => void pickMedia() },
+    { id: 'files', title: 'Files', run: () => void pickFiles() },
+    { id: 'server', title: 'Reference a server (@@)', run: () => openTargetPicker({
+      kind: '@@', start: Math.min(selectionRef.current.start, selectionRef.current.end),
+      end: Math.max(selectionRef.current.start, selectionRef.current.end), query: '',
+    }) },
+    { id: 'paste', title: 'Paste image', run: () => void pasteImage() },
+  ]
   const chooseAttachment = () => {
     if (attachmentDisabled || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-    const choose = (index: number) => {
-      if (index === 0) openTargetPicker()
-      else if (index === 1) void pickMedia()
-      else if (index === 2) void pickFiles()
-      else if (index === 3) openTargetPicker({ kind: '@@', start: Math.min(selectionRef.current.start, selectionRef.current.end), end: Math.max(selectionRef.current.start, selectionRef.current.end), query: '' })
-    }
+    const options = [...attachmentActions.map(action => translate(action.title, locale)), translate('Cancel', locale)]
     if (Platform.OS === 'ios' && width < 720) {
-      const options = ['Reference another chat', 'Photos and Videos', 'Files', 'Reference a server (@@)', 'Cancel']
-      ActionSheetIOS.showActionSheetWithOptions({
-        title: 'Add',
-        options,
-        cancelButtonIndex: options.length - 1,
-      }, choose)
+      ActionSheetIOS.showActionSheetWithOptions({ title: translate('Add', locale), options, cancelButtonIndex: attachmentActions.length },
+        index => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) attachmentActions[index]?.run() })
       return
     }
-    Alert.alert('Add', undefined, [
-      { text: 'Reference another chat', onPress: () => choose(0) },
-      { text: 'Photos and Videos', onPress: () => choose(1) },
-      { text: 'Files', onPress: () => choose(2) },
-      { text: 'Reference a server (@@)', onPress: () => choose(3) },
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert(translate('Add', locale), undefined, [
+      ...attachmentActions.map((action, index) => ({ text: options[index], onPress: action.run })),
+      { text: translate('Cancel', locale), style: 'cancel' },
     ])
   }
   const quickMessageTrigger = <View
@@ -890,33 +907,44 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           onSelect={chooseTeamTarget}
           onClose={closeTargetPicker}
         />
-        <MentionTextInput
-          ref={inputRef}
-          chatReferences={references}
-          teamReferences={teamReferences}
-          sourceSessionId={sessionId}
-          testID="chat-composer-input"
-          accessibilityLabel="Message"
-          value={draft}
-          onChangeText={updateComposerDraft}
-          onSelectionChange={handleSelectionChange}
-          onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
-          placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : active ? 'Queue a follow-up…' : 'Message'}
-          placeholderTextColor={colors.muted}
-          multiline
-          editable={!switching && !admissionPreflight}
-          textAlignVertical="top"
-          scrollEnabled
-          autoCorrect
-          style={[styles.input, { color: colors.text, height: displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
-        />
+        <ComposerImagePaste key={JSON.stringify([activeProfileId, profileGeneration, sessionId])}
+          enabled={!welcome && !attachmentDisabled}
+          onImagePaste={file => attachPastedImages([file])}
+          onError={message => { if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), message) }}
+        >
+          <MentionTextInput
+            ref={inputRef}
+            chatReferences={references}
+            teamReferences={teamReferences}
+            sourceSessionId={sessionId}
+            testID="chat-composer-input"
+            accessibilityLabel="Message"
+            value={draft}
+            onChangeText={updateComposerDraft}
+            onSelectionChange={handleSelectionChange}
+            onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
+            placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : active ? 'Queue a follow-up…' : 'Message'}
+            placeholderTextColor={colors.muted}
+            multiline
+            editable={!switching && !admissionPreflight}
+            textAlignVertical="top"
+            scrollEnabled
+            autoCorrect
+            style={[styles.input, { color: colors.text, height: displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
+          />
+        </ComposerImagePaste>
         <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
           {/* Bound the labeled row to the space left by Stop, Steer and Send so the model pill can shrink.
               The compact row can still scroll in very narrow panes. */}
           <ScrollView testID="chat-composer-actions" horizontal keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsHorizontalScrollIndicator={false}
             onLayout={event => setLeadingActionsWidth(Math.floor(event.nativeEvent.layout.width))}
             style={styles.toolbarActions} contentContainerStyle={[styles.toolbarActionsContent, !compactToolbar && leadingActionsWidth > 0 && { width: leadingActionsWidth }, compactToolbar && styles.toolbarActionsCompact, denseToolbar && styles.toolbarActionsDense, compactToolbar && showSideChat && styles.toolbarActionsWithSideChat]}>
-          {!welcome ? <IconButton icon={Paperclip} disabled={attachmentDisabled} onPress={chooseAttachment} label="Add files, photos, videos, or another chat" testID="chat-attach" /> : null}
+          {!welcome && Platform.OS === 'android' && !attachmentDisabled ? <MenuView
+            title={translate('Add', locale)} actions={attachmentActions.map(({ id, title }) => ({ id, title: translate(title, locale) }))}
+            onPressAction={event => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) attachmentActions.find(action => action.id === event.nativeEvent.event)?.run() }}
+          ><View testID="chat-attach" accessible accessibilityRole="button" accessibilityLabel={translate('Add files, photos, videos, or another chat', locale)} style={styles.attachmentMenuTrigger}>
+            <Paperclip size={20} color={colors.muted} />
+          </View></MenuView> : !welcome ? <IconButton icon={Paperclip} disabled={attachmentDisabled} onPress={chooseAttachment} label="Add files, photos, videos, or another chat" testID="chat-attach" /> : null}
           {runtimeControl}
           {!welcome ? quickMessageControl : null}
           {showSideChat ? <IconButton icon={MessageSquareText} onPress={openSideChat} label="Open side chat" testID="chat-side-chat" /> : null}
@@ -1759,6 +1787,7 @@ const styles = StyleSheet.create({
   referenceWarning: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4 },
   referenceWarningText: { minWidth: 0, flex: 1, fontSize: 10.5, lineHeight: 14, fontWeight: '600' },
   composer: { maxHeight: COMPOSER_CARD_MAX_HEIGHT, minHeight: COMPOSER_EMPTY_CARD_MIN_HEIGHT, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  attachmentMenuTrigger: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   input: { ...typography.body, minHeight: COMPOSER_INPUT_MIN_HEIGHT, maxHeight: COMPOSER_INPUT_MAX_HEIGHT, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   toolbar: { minHeight: 48, flexShrink: 0, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   toolbarCompact: { minHeight: COMPOSER_COMPACT_TOOLBAR_HEIGHT, paddingHorizontal: COMPOSER_COMPACT_TOOLBAR_PADDING, gap: COMPOSER_COMPACT_TOOLBAR_GAP },
