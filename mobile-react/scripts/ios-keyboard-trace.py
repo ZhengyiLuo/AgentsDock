@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import subprocess
 import sys
@@ -105,18 +104,7 @@ def run():
                 time.sleep(1)
         else:
             summary["attachBoundary"] = "exact_live_installed_executable_not_observed"
-        args = sys.argv[4:]
-        index = args.index("-xctestrun") + 1
-        config_path = Path(args[index]).resolve(strict=True)
-        config = plistlib.loads(config_path.read_bytes())
-        targets = [target for entry in config["TestConfigurations"] for target in entry["TestTargets"]]
-        assert len(targets) == 1
-        targets[0]["EnvironmentVariables"]["DUO_QA_TRACE_ROTATION"] = "1"
-        diagnostic = config_path.with_name("phone-trace-rotation.xctestrun")
-        with diagnostic.open("xb") as output:
-            plistlib.dump(config, output)
-        args[index] = str(diagnostic)
-        test = subprocess.Popen(["xcodebuild", *args])
+        test = subprocess.Popen(["xcodebuild", *sys.argv[4:]])
         result = test.wait(timeout=max(1, 630 - (time.time() - start)))
     finally:
         (directory / "keyboard-trace-finished").touch()

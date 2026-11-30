@@ -93,6 +93,9 @@ def configure(value):
             environment.update(DUO_QA_DISPOSABLE='1', DUO_QA_POSE=args.pose, DUO_QA_SOURCE=args.source,
                                DUO_QA_PHASE=args.phase, DUO_QA_DEVICE_TARGET=args.target)
             environment.update(server_environment)
+            if (args.phase == 'offline-chat' and args.target == 'phone'
+                    and os.environ.get('GITHUB_REF') == 'refs/heads/release/ios-composer-keyboard-diagnostic-199'):
+                environment['DUO_QA_TRACE_ROTATION'] = '1'
             value['ParallelizationEnabled'] = False
             value['OnlyTestIdentifiers'] = [f'DuoInstalledAppTests/{method}']
             # A generated or copied skip list must not turn this exact phase
