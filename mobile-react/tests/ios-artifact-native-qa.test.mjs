@@ -519,15 +519,17 @@ for (const scenario of ['running', 'already-stopped', 'exit-race', 'still-runnin
   })
 }
 
-for (const { failure, target, suite = 'layout' } of [
+for (const { failure, target, suite = 'layout', discoveryTimeout = false } of [
   ...[null, 'verification', 'headroom', 'create', 'headroom-after-create', 'boot', 'migration', 'rehash', 'install', 'launch', 'dead-app', 'xctest', 'skipped-test', 'seed', 'chat-xctest', 'chat-skipped', 'offline-cleanup', 'shutdown', 'delete'].map(failure => ({ failure, target: 'duo' })),
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
   ...[null, 'chat-xctest'].map(failure => ({ failure, target: 'ipad', suite: 'offline-chat' })),
   ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
   ...[null, 'pose-relaunch', 'pose-discovery', 'pose-draft', 'pose-seed'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
+  ...[null, 'pose-no-controls', 'pose-missing-display', 'pose-folded-keyboard'].map(failure =>
+    ({ failure, target: 'duo-27-1', suite: 'duo-postures', discoveryTimeout: true })),
   ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
 ]) {
-  test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}`, async () => {
+  test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}${discoveryTimeout ? ' after discovery timeout' : ''}`, async () => {
     const targetFacts = NATIVE_QA_TARGETS[target]
     const targetContext = hostedContext({ ...env, ARTIFACT_DEVICE_TARGET: target, ARTIFACT_SUITE: suite }, 'darwin')
     const targetRuntime = { ...runtime, identifier: targetFacts.runtime, version: targetFacts.version, buildversion: targetFacts.build,
@@ -555,10 +557,15 @@ for (const { failure, target, suite = 'layout' } of [
       runPoseDraft: (_owned, phase, pose) => {
         stages.push(`${phase}:${pose}`)
         if (failure === 'pose-draft') throw new Error('Draft UI assertion failed')
+        if (failure === 'pose-folded-keyboard' && phase === 'pose-verify') throw new Error('Software keyboard missing')
       },
       discoverDeviceHub: async (_owned, action = 'observe') => {
         stages.push(`host:${action}`)
         assert.ok(['devicehub-discovery', 'duo-postures'].includes(suite))
+        if (discoveryTimeout && action === 'observe') {
+          throw Object.assign(new Error('Timed out waiting for Device Hub'), { code: 'ETIMEDOUT' })
+        }
+        if (failure === 'pose-no-controls') throw new Error('No verified control')
         if (failure === 'pose-discovery') throw new Error('Owned DeviceHub unavailable')
         if (failure === 'discovery') throw new Error('Discovery unavailable')
         return { status: 'completed_pending_control_review', foldAcceptance: 'not-tested', sameCandidateProcess: failure !== 'pose-relaunch' }
@@ -617,6 +624,9 @@ for (const { failure, target, suite = 'layout' } of [
         }
         if (operation === 'create') return `${udid}\n`
         if (operation === 'io' && args[3] === 'enumerate') return displayEnumeration
+        if (failure === 'pose-missing-display' && operation === 'io' && args.at(-1).endsWith('book-display-3.png')) {
+          throw new Error('Display capture failed')
+        }
         if (operation === 'bootstatus') return failure === 'migration' ? 'Data Migration Failed' : 'Finished booting'
         if (operation === 'launch') return `${BUNDLE_ID}: 42\n`
         if (operation === 'spawn') return failure === 'dead-app' ? 'PID Status Label\n' : `42 0 UIKitApplication:${BUNDLE_ID}[123]\n`
@@ -645,6 +655,15 @@ for (const { failure, target, suite = 'layout' } of [
     if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
     if (suite === 'duo-postures') {
       assert.equal(seeds, 1)
+      if (discoveryTimeout) {
+        assert.deepEqual(evidence['receipt.json'].controlDiscovery, { status: 'timed_out', warning: 'Timed out waiting for Device Hub' })
+        const expectedStages = {
+          'pose-no-controls': ['flat', 'book', 'tabletop-right', 'book-return', 'tabletop-left', 'folded'],
+          'pose-missing-display': ['book'], 'pose-folded-keyboard': ['folded-draft'],
+        }
+        assert.deepEqual(report.draftVerificationErrors.map(error => error.stage), expectedStages[failure] ?? [])
+        if (failure) assert.equal(report.error, 'Duo verification failed at ' + expectedStages[failure].join(', '))
+      }
       if (!failure) {
         assert.equal(report.draftAndProcessRetained, true)
         assert.ok(stages.indexOf('pose-prepare:default-unverified') < stages.indexOf('host:open'))
