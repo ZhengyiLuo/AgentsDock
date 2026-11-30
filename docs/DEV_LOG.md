@@ -4,7 +4,7 @@
 
 - Codex and Claude now show one neutral spinner and “Sending…” beside the exact queued message while its delivery is pending. The duplicate footer confirmation label and warning-colored queue subtitle are removed. Stop stays available, and genuine delivery uncertainty remains visible after failure.
 - Validation: all 282 Composer tests passed, including goal steering, duplicate-send prevention, keyboard Stop access and delivery failure. TypeScript and production compilation passed. Two repeated sends passed through the production Electron UI/preload/IPC and authenticated isolated AgentsServer queue routes; the native offscreen app was visually checked in dark/wide and light/narrow layouts. Provider acknowledgements were synthetic; this validates presentation and queue integration, not live-provider latency or native-client parity.
-- Availability: committed source and local compiled app only; no installed app replacement, server change or public release in this pass.
+- Local package: Apple Silicon Developer ID build `1.0.12-beta.10+local.d8603f11`, build `1283.1`, from committed source `d8603f11`. Bundle audit and strict signature verification passed. The packaged ASAR passed two repeated Force Send interactions through offscreen native Electron and authenticated isolated server routes, with synthetic provider acknowledgements. This did not test Gatekeeper or live-provider latency. Automatic updates are disabled for this local build; no installed app replacement, server change or public release.
 
 ## 2026-11-29 — Accepted beta.10 desktop/server packages
 
