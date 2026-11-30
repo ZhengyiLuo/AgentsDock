@@ -8,6 +8,14 @@
 - Size the composer toolbar to the space available beside Stop, Steer and Send.
   Align its access and Stop controls while preserving their touch targets.
   Timeline status cards share the outer inset used by message and trace cards.
+- On an iOS 27.2 Duo simulator, build 199 displayed only the first line of
+  both messages after scrolling through short rows and jumping to the latest
+  messages. Build 200 displayed every word with both cached and newly arrived
+  messages. Native text selection, access controls and Stop also passed.
+  An iOS 27.0 iPhone loaded complete paragraphs from an isolated AgentsServer
+  in portrait and landscape.
+- Apple accepted iOS 0.1.4 (200) from commit `983b4ea7` for internal
+  TestFlight. Verified the build is available to the internal testing group.
 
 ## 2026-11-29 — Prepare adaptive mobile layout and keyboard-safe server setup
 
