@@ -63,6 +63,9 @@ function fixture(t) {
     if (args[0] === fixtureScript && args[1] === 'start') {
       mkdirSync(privateDirectory, { recursive: true, mode: 0o700 })
       writeFileSync(path.join(privateDirectory, 'fixture-token'), TOKEN, { mode: 0o600 })
+      writeFileSync(path.join(privateDirectory, 'http-audit.jsonl'), JSON.stringify({ kind: 'http', path: '/api/health',
+        preflight: false, blocked: false, status: 200, responseIdentityMatches: true,
+        zenithDockTokenPresent: true, unknownContent: TOKEN }))
       writeFileSync(path.join(privateDirectory, 'fixture-receipt.json'), JSON.stringify({ ...owned, ready: true }), { mode: 0o600 })
       stdout = JSON.stringify({ ready: true })
     } else if (args[0] === configureScript) {
@@ -79,7 +82,8 @@ function fixture(t) {
       status = options.nativeFails ? 65 : 0
     } else if (args[0] === 'xcresulttool' && args.includes('summary')) {
       stdout = JSON.stringify({ totalTestCount: 1, passedTests: options.nativeFails ? 0 : 1,
-        failedTests: options.nativeFails ? 1 : 0, skippedTests: 0, failureMessages: [TOKEN] })
+        failedTests: options.nativeFails ? 1 : 0, skippedTests: 0, failureMessages: [TOKEN],
+        testFailures: [{failureText: 'Real server test did not return the expected identity ' + TOKEN}] })
     } else if (args[0] === 'xcresulttool' && args.includes('attachments')) {
       const output = args[args.indexOf('--output-path') + 1]
       assert.equal(path.dirname(output), privateDirectory)
@@ -157,6 +161,9 @@ test('native failure keeps raw error details private and still cleans fixture', 
   assert.equal(report.status, 'failed')
   assert.equal(report.fixtureCleanup, 'stopped')
   assert.equal(report.commands.find(row => row.phase === 'native-test').exitCode, 65)
+  assert.equal(report.nativeFailureCode, 'identity-not-visible')
+  assert.deepEqual(report.partialHTTPAudit, { blockedRequests: 0,
+    health: [{status: 200, tokenHeaderPresent: true, responseIdentityMatched: true}] })
   for (const file of publicFiles(value.directory)) assert.ok(!readFileSync(file).includes(Buffer.from(TOKEN)))
 })
 

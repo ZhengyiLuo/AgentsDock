@@ -5,7 +5,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 const workflow = readFileSync(new URL('../../.github/workflows/ios-mobile-qa.yml', import.meta.url), 'utf8')
-const job = workflow.split('\n  artifact:\n')[1]
+const job = workflow.split('\n  artifact:\n')[1].split('\n  host-access:\n')[0]
 assert.ok(job, 'Missing separately scoped artifact QA job')
 const bodies = [...job.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)]
   .map(match => match[1].split('\n').map(line => line.slice(10)).join('\n'))
@@ -110,12 +110,18 @@ test('native evidence survives test failures and cleanup targets only its orches
 })
 
 test('authenticated setup is explicit, isolated and cannot upload its private tree', () => {
-  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, offline-chat, server-setup, devicehub-discovery, duo-postures\]\n        default: layout/)
+  assert.match(workflow, /artifact_suite:\n[^]*?options: \[layout, offline-chat, server-setup, devicehub-discovery, duo-postures, devicehub-host-access\]\n        default: layout/)
   assert.match(job, /ARTIFACT_SUITE: \$\{\{ inputs\.artifact_suite \}\}/)
+  const checkout = job.split('name: Check out the versioned setup compatibility server\n')[1].split('\n      - ')[0]
+  assert.match(checkout, /if: inputs\.artifact_suite == 'server-setup'/)
+  assert.match(checkout, /repository: ZhengyiLuo\/AgentsDock/)
+  assert.match(checkout, /ref: b3fb08c073cfe65f53512490f6483376b965850b/)
+  assert.match(checkout, /path: \.agentsdock-qa-server/)
+  assert.match(checkout, /persist-credentials: false/)
   const runtimeStep = job.split('name: Prepare only the isolated real-server fixture runtime\n')[1].split('\n      - ')[0]
   assert.match(runtimeStep, /if: inputs\.artifact_suite == 'server-setup'/)
   assert.match(runtimeStep, /UV_PROJECT_ENVIRONMENT="\$RUNNER_TEMP\/agentsdock-real-setup\/runtime\/\.venv"/)
-  assert.match(runtimeStep, /uv sync --project "\$GITHUB_WORKSPACE\/server" --python 3\.13 --frozen --no-dev/)
+  assert.match(runtimeStep, /uv sync --project "\$GITHUB_WORKSPACE\/\.agentsdock-qa-server\/server" --python 3\.13 --frozen --no-dev/)
   const uploads = job.split('uses: actions/upload-artifact@')[1]
   assert.doesNotMatch(uploads, /agentsdock-real-setup|DerivedData|\*\*|runner\.temp \}\}\/$/)
 })
@@ -168,4 +174,17 @@ test('artifact job shell and SDK checks parse without running any native or netw
       assert.equal(checked.status, 0, checked.stderr)
     }
   }
+})
+
+test('host capability check reads the exact Device Hub without booting a simulator or requesting consent', () => {
+  const host = workflow.split('\n  host-access:\n')[1]
+  assert.match(host, /inputs.source_sha == github.sha/)
+  assert.match(host, /inputs.artifact_run_id == '' && inputs.artifact_source_sha == ''/)
+  assert.match(host, /runner.environment/)
+  assert.match(host, /runs-on: xcode-27/)
+  assert.doesNotMatch(host, /simctl|xcodebuild|secrets|upload-artifact/)
+  const source = readFileSync(new URL('../../mobile-react/tests/devicehub-qa/host_access.swift', import.meta.url), 'utf8')
+  assert.match(source, /AXUIElementCreateApplication\(pid\)/)
+  assert.match(source, /AXIsProcessTrusted\(\)/)
+  assert.doesNotMatch(source, /AXIsProcessTrustedWithOptions|AXUIElementPerformAction|AXUIElementSetAttributeValue/)
 })

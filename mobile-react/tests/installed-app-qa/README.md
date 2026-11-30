@@ -71,7 +71,13 @@ were observed in hosted inventory, which alone does not prove successful boot.
 `artifact_suite=layout` is the default and runs the unsaved form followed by the
 synthetic offline chat. `server-setup` is a separate explicit suite, restricted
 to phone/iPad targets, using a fresh app and an isolated real AgentsServer on
-loopback. Its generated credential, test configuration, native results and
+loopback. The compatibility test uses AgentsServer 1.0.12-beta.3 in a separate
+checkout pinned to its commit and server tree. The QA helper verifies the
+infrastructure checkout and the compatibility checkout independently. The
+receipt identifies the tested server version. Coverage of the current
+maintained server requires a run against that version.
+
+The generated credential, test configuration, native results and
 process logs stay in a private directory outside the upload paths. Only
 allowlisted observations, server audit facts and explicitly captured screenshots
 after the token field is blank can be exported. It never starts a provider turn.

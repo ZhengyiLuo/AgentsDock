@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -63,8 +64,8 @@ export function simulatorDisplays(output) {
   return [...displays.values()]
 }
 
-export function captureSimulatorDisplays({ run, udid, directory, stage }) {
-  const displays = simulatorDisplays(run('xcrun', ['simctl', 'io', udid, 'enumerate'], 30_000))
+export function captureSimulatorDisplays({ run, udid, directory, stage, knownDisplays }) {
+  const displays = knownDisplays ?? simulatorDisplays(run('xcrun', ['simctl', 'io', udid, 'enumerate'], 30_000))
   const targets = displays.filter(display => display.type === 'Integrated')
   assert.ok(targets.length > 0, 'No integrated Simulator display was enumerated')
   const screenshots = [], errors = []
@@ -445,7 +446,7 @@ export function assertSeedBoundary({ owned, context, devices, launchctl }) {
 
 export function stopOwnedAppForSeed({ owned, context, run }) {
   validateOwnership(owned, context)
-  const devices = () => JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 30_000)).devices
+  const devices = () => JSON.parse(run('xcrun', ['simctl', 'list', 'devices', '--json'], 60_000)).devices
   const processes = () => run('xcrun', ['simctl', 'spawn', owned.udid, 'launchctl', 'list'], 30_000)
   assertSeedDevice({ owned, context, devices: devices() })
   const previousPID = ownedAppPID(processes())
@@ -462,8 +463,17 @@ export function stopOwnedAppForSeed({ owned, context, run }) {
       status = 'exited_during_termination'
     }
   }
-  assertSeedBoundary({ owned, context, devices: devices(), launchctl: processes() })
-  return { status, previousPID, appStopped: true, udid: owned.udid }
+  const inventory = devices()
+  assertSeedBoundary({ owned, context, devices: inventory, launchctl: processes() })
+  const result = { status, previousPID, appStopped: true, udid: owned.udid }
+  if (context.suite === 'duo-postures') {
+    const actual = inventory[owned.runtime].find(device => device.udid === owned.udid)
+    result.postureInventory = { runID: context.runID, runAttempt: context.runAttempt, source: context.source,
+      device: { udid: actual.udid, name: actual.name, state: actual.state, isAvailable: actual.isAvailable,
+        deviceTypeIdentifier: actual.deviceTypeIdentifier }, runtime: owned.runtime,
+      uniqueName: Object.values(inventory).flat().filter(device => device.name === owned.name).length === 1 }
+  }
+  return result
 }
 
 export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, checkHeadroom,
@@ -478,8 +488,9 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
   const simctl = (args, timeout = 60_000) => run('xcrun', ['simctl', ...args], timeout)
   const capture = async stage => {
     const facts = { stage }
+    const knownDisplays = context.suite === 'duo-postures' ? report.stages[0]?.displayCapture?.displays : undefined
     try {
-      facts.displayCapture = captureSimulatorDisplays({ run, udid: owned.udid, directory, stage })
+      facts.displayCapture = captureSimulatorDisplays({ run, udid: owned.udid, directory, stage, knownDisplays })
       report.screenshots.push(...facts.displayCapture.screenshots)
     } catch (error) { facts.screenshotError = String(error.message).slice(0, 2000) }
     try {
@@ -522,33 +533,45 @@ export async function runArtifactNativeQA({ run, write, wait, verifyArtifact, ch
     report.initialLaunch = launchInstalledApp({ run, owned, context })
     report.initialAppPID = report.initialLaunch.pid
     await wait(5_000)
-    assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
+    if (context.suite !== 'duo-postures') {
+      assert.ok(processIsAlive(simctl(['spawn', udid, 'launchctl', 'list']), report.initialAppPID), 'Verified app exited before UI tests')
+    }
     await capture('before-tests')
     if (context.suite === 'duo-postures') {
-      report.controlDiscovery = await discoverDeviceHub(owned)
-      report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact())
-      report.draftSessionLaunch = launchInstalledApp({ run, owned, context })
-      const sessionPID = report.draftSessionLaunch.pid
-      const verifySession = () => assert.equal(ownedAppPID(simctl(['spawn', udid, 'launchctl', 'list'])), sessionPID,
-        'The original chat app process must survive each pose')
-      verifySession()
-      runPoseDraft(owned, 'pose-prepare', 'default-unverified', 'prepare')
-      verifySession()
+      const errors = []
+      const record = (stage, error) => errors.push({ stage, error: String(error.message).slice(0, 1500) })
+      try { report.offlineFixture = await seedOfflineFixture(owned, verifyArtifact()) }
+      catch (error) { record('seed', error) }
+      let sessionPID = report.initialAppPID
+      try {
+        report.draftSessionLaunch = launchInstalledApp({ run, owned, context })
+        sessionPID = report.draftSessionLaunch.pid
+      } catch (error) { record('draft-launch', error) }
+      const checkDraft = (phase, pose, stage) => {
+        try { runPoseDraft(owned, phase, pose, stage) } catch (error) { record(stage, error) }
+      }
+      if (!errors.length) checkDraft('pose-prepare', 'default-unverified', 'prepare')
+      const prepared = errors.length === 0
+      try { report.controlDiscovery = await discoverDeviceHub(owned, 'observe', 'discovery', sessionPID) }
+      catch (error) { record('discovery', error) }
       for (const [stage, action] of [
-        ['flat', 'open'], ['book', 'partial'], ['tabletop-left', 'rotate-left'],
-        ['book-return', 'rotate-right'], ['tabletop-right', 'rotate-right'], ['folded', 'closed'],
+        ['flat', 'open'], ['book', 'partial'], ['tabletop-right', 'rotate-right'],
+        ['book-return', 'rotate-left'], ['tabletop-left', 'rotate-left'], ['folded', 'closed'],
       ]) {
-        const control = await discoverDeviceHub(owned, action, stage)
-        report[stage] = control
-        verifySession()
+        try {
+          const control = await discoverDeviceHub(owned, action, stage, sessionPID)
+          report[stage] = control
+          if (!control.sameCandidateProcess) {
+            record(stage, new Error('Original app PID and executable were not confirmed by the host'))
+          }
+        } catch (error) { record(stage, error) }
         await wait(1000)
         await capture(stage)
-        assert.ok(report.stages.at(-1)?.displayCapture?.screenshots?.length >= 2, 'Expected both integrated Duo displays')
-        if (stage === 'tabletop-left' || stage === 'folded') {
-          runPoseDraft(owned, 'pose-verify', stage === 'folded' ? 'closed' : 'partially-open-tabletop', stage)
-          verifySession()
-        }
+        if ((report.stages.at(-1)?.displayCapture?.screenshots?.length ?? 0) < 2) record(stage, new Error('Missing one or both Duo display captures'))
       }
+      if (prepared) checkDraft('pose-verify', 'closed', 'folded-draft')
+      report.draftVerificationErrors = errors
+      assert.equal(errors.length, 0, 'See individual pose and draft failures; all available captures were retained')
       report.draftAndProcessRetained = true
       report.status = 'passed_pending_pose_visual_review'
       return report
@@ -656,6 +679,42 @@ function requireOnePassedTest(run, bundle) {
   return summary
 }
 
+// One Swift process keeps the live AX connection while Node captures the two
+// screens after each command. Opening Device Hub repeatedly during simulator
+// work can exhaust the hosted Mac's available memory.
+function startPostureControl(script, directory, sessionPID) {
+  const child = spawn('python3', [script, '--direct-ax', '--session-pid', String(sessionPID),
+    '--owned-device', path.join(directory, 'owned-device.json')], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  let failure = '', closed = false
+  child.stderr.on('data', data => { failure = (failure + data).slice(-1200) })
+  child.on('error', error => { failure = String(error.message) })
+  child.stdin.on('error', error => { failure = String(error.message) })
+  child.on('close', () => { closed = true })
+  const close = () => { child.stdin.end(); if (!closed) child.kill() }
+  return { close, async read(action) {
+    assert.ok(!closed && !child.killed, 'The Device Hub control session exited: ' + failure)
+    let timer
+    try {
+      child.stdin.write(action + '\n')
+      const result = await Promise.race([lines.next(), new Promise((_, reject) => {
+        timer = setTimeout(() => { close(); reject(new Error('Timed out waiting for Device Hub: ' + failure)) }, 300_000)
+      })])
+      assert.ok(!result.done, 'Device Hub control ended: ' + failure)
+      return JSON.parse(result.value)
+    } finally { clearTimeout(timer) }
+  } }
+}
+
+export function nativeCommandRecovery(command, args, timeout) {
+  const read = command === 'xcrun' && args[0] === 'simctl' && (
+    args[1] === 'list' || args[1] === 'get_app_container' ||
+    (args[1] === 'io' && args[3] === 'enumerate' && args.length === 4) ||
+    (args[1] === 'spawn' && ((args[3] === 'launchctl' && args[4] === 'list' && args.length === 5) ||
+      (args[3] === 'log' && args[4] === 'show'))))
+  return { timeout: read ? Math.max(timeout, 180_000) : timeout, retryTimeout: read }
+}
+
 async function main() {
   const context = hostedContext(process.env)
   assert.ok(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === '--cleanup'))
@@ -663,7 +722,8 @@ async function main() {
   const directory = path.join(temp, 'agentsdock-ios-artifact-native-qa')
   let callIndex = 0
   const logPrefix = process.argv[2] === '--cleanup' ? 'cleanup-command' : 'command'
-  const run = (command, args, timeout = 60_000) => {
+  const run = (command, args, requestedTimeout = 60_000) => {
+    const { timeout, retryTimeout } = nativeCommandRecovery(command, args, requestedTimeout)
     const sequence = `${logPrefix}-${String(++callIndex).padStart(3, '0')}`
     const started = performance.now()
     // Live progress deliberately excludes arguments and command output.
@@ -671,7 +731,12 @@ async function main() {
     if (existsSync(directory)) writeFileSync(path.join(directory, `${sequence}-started.json`), JSON.stringify({
       command, args, timeout, killSignal: 'SIGKILL', startedAt: new Date().toISOString(),
     }))
-    const result = spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    const execute = () => spawnSync(command, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 })
+    let result = execute()
+    if (retryTimeout && result.error?.code === 'ETIMEDOUT') {
+      console.log(JSON.stringify({ nativeQACommand: sequence, state: 'retry_read_after_timeout' }))
+      result = execute()
+    }
     console.log(JSON.stringify({ nativeQACommand: sequence, executable: path.basename(command), state: 'finished',
       durationMs: Math.round(performance.now() - started), exitCode: result.status, signal: result.signal }))
     const failed = result.error || result.status !== 0
@@ -744,6 +809,7 @@ async function main() {
       if (!expectedPayload) expectedPayload = appPayloadHashes(app)
       return verification
     }
+    let poseControl
     const report = await runArtifactNativeQA({ run, write, app, directory, products, context, configureScript,
       xctestrun: path.join(products, xctestruns[0]), verifyArtifact,
       verifyInstalledPayload: installed => assert.deepEqual(appPayloadHashes(installed), expectedPayload,
@@ -769,10 +835,36 @@ async function main() {
           `-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/${method}`, '-resultBundlePath', bundle], 300_000)
         requireOnePassedTest(run, bundle)
       },
-      discoverDeviceHub: async (owned, action = 'observe', stage = 'discovery') => {
+      discoverDeviceHub: async (owned, action = 'observe', stage = 'discovery', sessionPID) => {
         validateOwnership(owned, context)
-        if (action === 'observe') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'before' })
+        if (action === 'observe' && context.suite !== 'duo-postures') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'before' })
         try {
+          if (context.suite === 'duo-postures') {
+            poseControl ??= startPostureControl(path.resolve(scriptDirectory, '../tests/devicehub-qa/configure_run.py'), directory, sessionPID)
+            let observed
+            try { observed = await poseControl.read(action) } catch (error) {
+              poseControl.close()
+              poseControl = undefined
+              throw error
+            }
+            if (Number.isSafeInteger(observed.hostWindowID) && observed.hostWindowID > 0) {
+              const screenshot = `devicehub-${stage}-window.png`
+              try {
+                run('/usr/sbin/screencapture', ['-x', '-o', '-l', String(observed.hostWindowID), path.join(directory, screenshot)], 15_000)
+                observed.hostScreenshot = screenshot
+              } catch { observed.hostScreenshotError = 'Could not capture this owned Device Hub window' }
+            }
+            write(`devicehub-${stage}-observations.json`, observed)
+            assert.notEqual(observed.status, 'failed', observed.error)
+            assert.equal(observed.runID, context.runID)
+            assert.equal(observed.source, context.source)
+            assert.equal(observed.infrastructureSource, context.infrastructureSource)
+            assert.equal(observed.ownedDeviceUUID, owned.udid)
+            assert.equal(observed.ownedRowSelected, true)
+            assert.equal(observed.requestedAction, action)
+            assert.equal(observed.postureActionsPerformed, action !== 'observe')
+            return { action, status: observed.status, sameCandidateProcess: observed.sameCandidateProcess === true, foldAcceptance: 'pending-visual-review' }
+          }
           const macProducts = path.join(temp, 'agentsdock-devicehub-ui-runner/DerivedData/Build/Products')
           const templates = readdirSync(macProducts).filter(name => name.endsWith('.xctestrun') && !name.startsWith('owned-devicehub-'))
           assert.equal(templates.length, 1)
@@ -802,7 +894,7 @@ async function main() {
           write(`devicehub-${stage}-observations.json`, observed)
           return { action, resultBundle, status: observed.status, foldAcceptance: 'pending-visual-review' }
         } finally {
-          if (action === 'observe') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'after' })
+          if (action === 'observe' && context.suite !== 'duo-postures') captureDeviceHubProcessDiagnostics({ run, write, owned, context, stage: 'after' })
         }
       },
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -837,6 +929,7 @@ async function main() {
           script: path.join(scriptDirectory, 'ios-devicehub-ax.js') })
       },
     })
+    poseControl?.close()
     console.log(JSON.stringify({ status: report.status, evidence: directory,
       nativeAcceptance: report.nativeAcceptance, foldAcceptance: report.foldAcceptance }))
     if (report.status === 'failed') process.exitCode = 1

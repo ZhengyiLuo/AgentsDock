@@ -24,6 +24,7 @@ from urllib.parse import parse_qs
 from urllib.request import ProxyHandler, Request, build_opener
 
 PRODUCT_SOURCE = "17962c65f9248393d6617058a2511c366bc5224b"
+SERVER_COMMIT = "b3fb08c073cfe65f53512490f6483376b965850b"
 SERVER_TREE = "536d2f91c0e2c21dd384ec07ec31bfe5c2b3d5d1"
 SERVER_VERSION = "1.0.12-beta.3"
 TARGETS = {"duo": "Duo", "duo-27-1": "Duo-27-1", "phone": "Phone", "ipad": "iPad"}
@@ -96,9 +97,15 @@ def git(repo, *arguments):
 
 def verify_server_source(repo, context):
     require(git(repo, "rev-parse", "HEAD") == context["infrastructureSource"])
-    require(git(repo, "rev-parse", "HEAD:server") == SERVER_TREE)
-    require(not git(repo, "status", "--porcelain", "--untracked-files=all", "--", "server"))
-    require((repo / "server/VERSION").read_text().strip() == SERVER_VERSION)
+    checkout = repo / ".agentsdock-qa-server"
+    source = checkout / "server"
+    require(source.resolve(strict=True) == source)
+    require(git(checkout, "rev-parse", "--show-toplevel") == str(checkout))
+    require(git(checkout, "rev-parse", "HEAD") == SERVER_COMMIT)
+    require(git(checkout, "rev-parse", "HEAD:server") == SERVER_TREE)
+    require(not git(checkout, "status", "--porcelain", "--untracked-files=all", "--", "server"))
+    require((source / "VERSION").read_text().strip() == SERVER_VERSION)
+    return source
 
 
 def server_environment(env, private, port, token):
@@ -158,7 +165,7 @@ def safe_request_record(scope, nonce):
     known = path in HTTP_READS or path in WS_READS
     # Never retain an arbitrary path: a malformed client might put a token there.
     return {"kind": scope["type"], "method": scope.get("method", "WEBSOCKET"),
-            "path": path if known else "[outside-fixture-scope]", "status": None,
+            "path": path if known else "[outside-fixture-scope]", "status": None, "responseIdentityMatches": None,
             "preflight": headers.get(b"x-fixture-preflight", b"") == nonce.encode(),
             "zenithDockTokenPresent": bool(headers.get(b"x-zenithdock-token")),
             "agentsDockTokenPresent": bool(headers.get(b"x-agentsdock-token")),
@@ -177,6 +184,8 @@ def audited_application(application, audit_file, nonce):
             return await application(scope, receive, send)
         record = safe_request_record(scope, nonce)
         written = False
+        health_body = bytearray()
+        native_health = record["path"] == "/api/health" and not record["preflight"]
 
         def flush():
             nonlocal written
@@ -188,7 +197,20 @@ def audited_application(application, audit_file, nonce):
         async def capture(message):
             if message["type"] == "http.response.start":
                 record["status"] = message["status"]
-                flush()
+                if not native_health or record["status"] != 200:
+                    flush()
+            elif message["type"] == "http.response.body" and native_health and record["status"] == 200:
+                # Compare locally. Never serialize any response payload or identity into the audit.
+                if len(health_body) <= 512 * 1024:
+                    health_body.extend(message.get("body", b"")[:512 * 1024 + 1 - len(health_body)])
+                if not message.get("more_body", False):
+                    try:
+                        expected = read_json(audit_file.parent / "fixture-receipt.json").get("serverIdentity")
+                        actual = json.loads(health_body)["server_identity"]
+                        record["responseIdentityMatches"] = isinstance(expected, str) and actual == expected
+                    except (OSError, KeyError, ValueError, TypeError):
+                        record["responseIdentityMatches"] = False
+                    flush()
             elif message["type"] in ("websocket.accept", "websocket.close"):
                 record["status"] = 101 if message["type"] == "websocket.accept" else message.get("code", 1000)
                 flush()
@@ -212,6 +234,20 @@ def process_command(pid):
     value = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5)
     require(value.returncode in (0, 1))
     return value.stdout.strip()
+
+
+def owner_is_alive(pid, probe=os.kill):
+    # Signal zero checks existence without delivering a signal. The hosted
+    # sandbox can decline inspection of a live process; the hard expiry still
+    # bounds the lease if the PID is inaccessible or later reused.
+    require(type(pid) is int and pid > 1)
+    try:
+        probe(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def stop_process(receipt, kill=os.kill, command=process_command, wait=time.sleep):
@@ -258,7 +294,7 @@ def start(owned_file, env):
     private = private_root(env, context["target"])
     repo = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
     require(Path(__file__).resolve() == repo / "mobile-react/scripts/ios-real-server-fixture.py")
-    verify_server_source(repo, context)
+    server = verify_server_source(repo, context)
     runtime = private.parents[1] / "runtime/.venv"
     require(runtime.resolve() == runtime and runtime.is_dir())
     python = runtime / "bin/python"
@@ -273,17 +309,16 @@ def start(owned_file, env):
     token, nonce = secrets.token_urlsafe(32), secrets.token_hex(24)
     write_private(private / "fixture-token", token)
     write_private(private / "http-audit.jsonl", "")
-    profile = sandbox_profile(Path(env["HOME"]).resolve(), private, repo / "server", Path(__file__).resolve(), runtime, base)
+    profile = sandbox_profile(Path(env["HOME"]).resolve(), private, server, Path(__file__).resolve(), runtime, base)
     write_private(private / "sandbox.sb", profile)
     parent_pid = os.getppid()  # long-lived Node orchestrator, not this short helper
     require(parent_pid > 1)
     receipt = {**context, "privateDirectory": str(private), "tokenFile": str(private / "fixture-token"),
-               "serverSourceTree": SERVER_TREE, "serverVersion": SERVER_VERSION, "serverRoot": str(repo / "server"),
-               "launcherNonce": nonce, "ownerPID": parent_pid, "ownerCommand": process_command(parent_pid),
+               "serverSourceTree": SERVER_TREE, "serverVersion": SERVER_VERSION, "serverRoot": str(server),
+               "launcherNonce": nonce, "ownerPID": parent_pid,
                "createdAt": time.time(), "expiresAt": time.time() + TTL_SECONDS,
                "providerCredentialsCopied": False, "providerExecutionEnabled": False, "serviceInstalled": False,
                "ready": False}
-    require(bool(receipt["ownerCommand"]))
     # Bind once and pass the open socket: no release/rebind race.
     with socket.socket() as binding, (private / "server.log").open("x") as log:
         binding.bind(("127.0.0.1", 0))
@@ -399,7 +434,7 @@ def serve(private, nonce, env):
     def watchdog():
         try:
             while time.time() < receipt["expiresAt"]:
-                if process_command(receipt["ownerPID"]) != receipt["ownerCommand"]:
+                if not owner_is_alive(receipt["ownerPID"]):
                     break
                 time.sleep(1)
         except Exception:

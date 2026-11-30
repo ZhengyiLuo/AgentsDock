@@ -32,13 +32,19 @@
   [React Native #59197](https://github.com/react/react-native/pull/59197),
   preserving genuine text/style changes and input-method handling. Build the
   patched runtime from source and verify the compiled helper in each package;
-  a JavaScript reload cannot deliver this correction. Acceptance of the rebuilt
-  candidate remains pending.
-- Reproduced the existing token-field occlusion in the native iPad Simulator
-  by rotating with the keyboard open. Added focus-navigation, width-boundary,
-  and mounted-draft regressions. Candidate native acceptance and TestFlight
-  0.1.4 (199) availability are pending; exact iPhone Duo folded/tabletop native
-  acceptance remains pending.
+  a JavaScript reload cannot deliver this correction. Fast native entry in the
+  rebuilt candidate preserved the name, URL and complete access token.
+- In native phone and iPad simulators, the entire focused access-token field
+  stayed visible and tappable above the software keyboard in portrait and
+  both landscape orientations. The iPhone Duo simulator also passed the
+  portrait clearance check.
+- On iPad, server setup connected to an isolated AgentsServer 1.0.12-beta.3,
+  added the profile, and rejected an incorrect token with Save disabled.
+  Clearing the incorrect entry reused the saved credential. The renamed profile
+  authenticated again after closing and reopening the editor.
+- The chat composer still loses its software keyboard during rotation on phone
+  and iPad. The unsent draft survives. iPhone Duo posture verification and
+  TestFlight availability for 0.1.4 (199) are pending.
 
 ## 2026-11-28 — Keep workspace tab dragging within the tab strip
 

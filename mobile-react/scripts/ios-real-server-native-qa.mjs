@@ -121,6 +121,13 @@ export function sanitizeNativeObservations(facts, context) {
     for (const field of ['authenticationErrorVisible', 'saveDisabled', 'expectedServerIdentityVisible']) {
       if (Object.hasOwn(row, field)) { assert.equal(typeof row[field], 'boolean'); value[field] = row[field] }
     }
+    if (row.responseCheck) {
+      for (const key of ['resultExists', 'feedbackExists', 'expectedIdentityMatched', 'authenticationErrorMatched',
+        'networkErrorMatched', 'upgradeRequiredMatched', 'serverTestHittable']) {
+        assert.equal(typeof row.responseCheck[key], 'boolean')
+        value[key] = row.responseCheck[key]
+      }
+    }
     if (row.testResultFrame) value.testResultFrame = finiteRect(row.testResultFrame)
     if (row.appFrame) value.appFrame = finiteRect(row.appFrame)
     if (row.keyboardFrames) {
@@ -186,6 +193,45 @@ function safeSummary(value) {
     result[key] = value[key]
   }
   return result
+}
+
+const NATIVE_FAILURES = new Map([
+  ['Control is absent or cannot be tapped', 'control-unreachable'],
+  ['Real server test did not return the expected identity', 'identity-not-visible'],
+  ['Test result is clipped instead of revealed', 'result-clipped'],
+  ['Connection result retained an error', 'success-retained-error'],
+  ['Successful connection test did not enable Add', 'add-disabled'],
+  ['Add did not finish and dismiss the editor', 'add-did-not-finish'],
+  ['Rejected token did not show an authentication error', 'rejection-not-visible'],
+  ['Failed authentication retained success or left Save enabled', 'rejection-left-save-enabled'],
+  ['Server selector did not open management', 'selector-did-not-open'],
+  ['Owned profile Edit did not open', 'edit-did-not-open'],
+  ['Save did not return to server list', 'save-did-not-return'],
+  ['Native control did not settle', 'unstable-control'],
+])
+
+function nativeFailureCode(summary) {
+  const messages = Array.isArray(summary.testFailures) ? summary.testFailures : []
+  for (const failure of messages) {
+    if (typeof failure.failureText !== 'string') continue
+    for (const [phrase, code] of NATIVE_FAILURES) if (failure.failureText.includes(phrase)) return code
+  }
+  return 'unclassified'
+}
+
+// Acceptance still requires the independent Python audit. For failed attempts
+// retain only validated HTTP status codes and booleans, never paths or headers.
+function partialHealthAudit(privateDirectory) {
+  const file = path.join(privateDirectory, 'http-audit.jsonl')
+  const rows = boundedFile(file, privateDirectory).toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))
+  assert.ok(rows.length <= 10000)
+  const native = rows.filter(row => row.preflight === false)
+  return { blockedRequests: native.filter(row => row.blocked === true).length,
+    health: native.filter(row => row.kind === 'http' && row.path === '/api/health').slice(0, 32).map(row => {
+      assert.ok(Number.isInteger(row.status) && row.status >= 100 && row.status <= 599)
+      return { status: row.status, tokenHeaderPresent: row.zenithDockTokenPresent === true,
+        responseIdentityMatched: typeof row.responseIdentityMatches === 'boolean' ? row.responseIdentityMatches : null }
+    }) }
 }
 
 function safeServerAudit(value, context, owned) {
@@ -288,7 +334,9 @@ export function runRealServerNativeQA({ owned, context, directory, xctestrun, co
       '-maximum-concurrent-test-simulator-destinations', '1', `-only-testing:DuoInstalledAppTests/DuoInstalledAppTests/${METHOD}`,
       '-resultBundlePath', resultBundle], 480_000)
     const summaryFile = invoke('native-summary', 'xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', resultBundle], 30_000)
-    report.testCounts = safeSummary(JSON.parse(boundedFile(summaryFile, paths.privateDirectory)))
+    const summary = JSON.parse(boundedFile(summaryFile, paths.privateDirectory))
+    report.testCounts = safeSummary(summary)
+    if (report.testCounts.failedTests > 0) report.nativeFailureCode = nativeFailureCode(summary)
     const attachments = path.join(paths.privateDirectory, 'attachments')
     invoke('native-attachments', 'xcrun', ['xcresulttool', 'export', 'attachments', '--test-id', TEST_ID,
       '--path', resultBundle, '--output-path', attachments], 30_000)
@@ -318,6 +366,9 @@ export function runRealServerNativeQA({ owned, context, directory, xctestrun, co
     report.nativeUIAcceptance = 'real-server-setup-passed'
   } catch {
     report.failure = { phase: stage, reason: 'private_phase_or_contract_failed' }
+    if (paths) {
+      try { report.partialHTTPAudit = partialHealthAudit(paths.privateDirectory) } catch { /* unavailable on early launch failure */ }
+    }
     if (stage === 'fixture-start' && paths) {
       try {
         secureDirectory(paths.privateDirectory)

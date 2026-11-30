@@ -67,14 +67,24 @@ class RealServerFixtureTests(unittest.TestCase):
             fixture.private_root({"RUNNER_TEMP": str(alias)}, "phone")
 
     def test_source_pin_checks_real_tree_version_and_no_untracked_server_code(self):
-        (self.root / "server").mkdir()
-        (self.root / "server/VERSION").write_text(fixture.SERVER_VERSION)
-        with patch.object(fixture, "git", side_effect=["a" * 40, fixture.SERVER_TREE, ""]) as git:
-            fixture.verify_server_source(self.root, self.context)
+        checkout = self.root / ".agentsdock-qa-server"
+        server = checkout / "server"
+        server.mkdir(parents=True)
+        (server / "VERSION").write_text(fixture.SERVER_VERSION)
+        valid = ["a" * 40, str(checkout), fixture.SERVER_COMMIT, fixture.SERVER_TREE, ""]
+        with patch.object(fixture, "git", side_effect=valid) as git:
+            self.assertEqual(fixture.verify_server_source(self.root, self.context), server)
+            self.assertEqual(git.call_args_list[0].args[0], self.root)
+            self.assertTrue(all(call.args[0] == checkout for call in git.call_args_list[1:]))
             self.assertIn("--untracked-files=all", git.call_args.args)
-        for responses in (["b" * 40], ["a" * 40, "b" * 40], ["a" * 40, fixture.SERVER_TREE, "?? server/injected.py"]):
-            with patch.object(fixture, "git", side_effect=responses), self.assertRaises(ValueError):
+        for index, wrong in enumerate(["b" * 40, str(self.root), "b" * 40, "c" * 40, "?? server/injected.py"]):
+            responses = valid.copy()
+            responses[index] = wrong
+            with self.subTest(index=index), patch.object(fixture, "git", side_effect=responses), self.assertRaises(ValueError):
                 fixture.verify_server_source(self.root, self.context)
+        (server / "VERSION").write_text("1.0.12")
+        with patch.object(fixture, "git", side_effect=valid), self.assertRaises(ValueError):
+            fixture.verify_server_source(self.root, self.context)
 
     def test_private_file_is_0600_and_never_overwrites_existing_token(self):
         file = self.root / "fixture-token"
@@ -106,6 +116,16 @@ class RealServerFixtureTests(unittest.TestCase):
         self.assertIn('(allow network-outbound (remote ip "localhost:*"))', profile)
         with self.assertRaises(ValueError):
             fixture.sandbox_profile(home, self.root, self.root / "server", SCRIPT, home, self.root / "python")
+
+    def test_owner_lease_does_not_require_reading_a_process_command_in_the_sandbox(self):
+        for error, alive in [(None, True), (PermissionError(), True), (ProcessLookupError(), False)]:
+            def probe(pid, number):
+                self.assertEqual((pid, number), (12345, 0))
+                if error is not None:
+                    raise error
+            self.assertEqual(fixture.owner_is_alive(12345, probe), alive)
+        with self.assertRaises(ValueError):
+            fixture.owner_is_alive(1, lambda *_: self.fail("invalid owner PID"))
 
     def test_uv_version_symlink_allows_only_traversal_of_its_exact_home_components(self):
         home = self.root / "home"
@@ -175,6 +195,21 @@ class RealServerFixtureTests(unittest.TestCase):
             asyncio.run(audited(self.scope(method="POST", path=path), receive, send))
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(row["blocked"] for row in map(json.loads, audit.read_text().splitlines()[1:])))
+
+    def test_native_health_identity_is_compared_without_logging_response(self):
+        audit = self.root / "audit.jsonl"
+        (self.root / "fixture-receipt.json").write_text('{"serverIdentity":"test-identity"}')
+        async def app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b'{"extra":"private-data",', "more_body": True})
+            await send({"type": "http.response.body", "body": b'"server_identity":"test-identity"}'})
+        async def send(_):
+            pass
+        audited = fixture.audited_application(app, audit, "nonce")
+        asyncio.run(audited(self.scope(), None, send))
+        self.assertTrue(json.loads(audit.read_text())["responseIdentityMatches"])
+        self.assertNotIn("test-identity", audit.read_text())
+        self.assertNotIn("private-data", audit.read_text())
 
     def audit_fixture(self):
         private = self.root / "private"
