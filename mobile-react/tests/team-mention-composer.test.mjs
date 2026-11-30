@@ -1130,3 +1130,37 @@ test('folded queue cannot promote a protected peer delivery or bypass an earlier
     assert.equal(calls, 0)
   } finally { await act(async () => renderer.unmount()) }
 })
+
+test('the busy queue target owns repeat touches before the composer scroll can dismiss the keyboard', async () => {
+  const row = queueItem('hold', 'Keep editing')
+  const queue = [row]
+  let posts = 0, release
+  resetRoutes({ snapshots: { chat: { queuedTurns: queue } }, drafts: { chat: 'Keep this draft' },
+    runQueuedNow: () => { posts++; return new Promise(done => { release = done }) } })
+  const renderer = await render()
+  try {
+    const button = () => byID(renderer, 'queued-send-now-hold')[0]
+    const ancestor = (node, check) => {
+      for (let current = node.parent; current; current = current.parent) if (check(current)) return current
+      throw new Error('Missing queue ancestor')
+    }
+    const touchFrame = () => ancestor(button(), view => view.type === 'View' && typeof view.props.onStartShouldSetResponder === 'function')
+    const scroll = ancestor(button(), view => view.props.testID === 'composer-auxiliary-scroll')
+    assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled')
+    assert.equal(touchFrame().props.onStartShouldSetResponder(), false, 'the ready Pressable gets the first tap')
+    await act(async () => button().props.onPress())
+    assert.ok(button().props.disabled)
+    assert.equal(touchFrame().props.onStartShouldSetResponder(), true, 'the disabled repeat tap ends inside the button frame')
+    assert.equal(touchFrame().props.accessible, false, 'only the actual button is exposed to accessibility')
+    assert.equal(touchFrame().props.onResponderRelease, undefined, 'a captured repeat cannot post another mutation')
+    await act(async () => {
+      store.setState({ snapshots: { chat: { queuedTurns: [{ ...row, promoted: true }] } } })
+      release(true)
+    })
+    assert.equal(button().props.accessibilityLabel, 'Starting…')
+    assert.equal(touchFrame().props.onStartShouldSetResponder(), true)
+    assert.equal(posts, 1)
+    assert.equal(store.getState().drafts.chat, 'Keep this draft')
+    assert.equal(fixture.keyboardDismisses, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})

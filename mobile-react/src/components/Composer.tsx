@@ -1735,25 +1735,29 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       lastRunTap.current = { id: turn.queued_id, at: now }
       void act(turn.queued_id, () => runNow(sessionId, turn.queued_id, profileGeneration), { run: turn })
     }
-    return <Pressable testID={`queued-send-now-${turn.queued_id}`} accessibilityRole="button"
-      accessibilityLabel={pending || starting ? label : translate('Run queued message now', locale)}
-      accessibilityValue={folded ? { text: turn.display_prompt || turn.prompt } : undefined}
-      accessibilityHint={barrier ? translate('Wait for the earlier delivery barrier to finish.', locale) : undefined}
-      accessibilityState={{ disabled, busy: pending || starting }} disabled={disabled} onPress={press}
-      style={({ pressed }) => [styles.runNow, { backgroundColor: pending || starting ? colors.raised : colors.blue,
-        opacity: disabled && !pending && !starting ? 0.45 : pressed ? 0.72 : 1 }]}>
-      <View style={styles.runIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {pending || starting
-          ? reduceMotion ? <Send size={15} color={colors.blue} /> : <ActivityIndicator size="small" color={colors.blue} />
-          : <CornerDownRight size={16} color={colors.onAccent} />}
-      </View>
-      <View style={styles.runLabel}>
-        <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.runLabelSizer}>
-          {['Run now', 'Sending…', 'Starting…'].map(value => <Text key={value} numberOfLines={1} style={styles.runLabelText}>{translate(value, locale)}</Text>)}
+    // Disabled Pressables decline the tap. Claim just this busy control's hit
+    // area before either "handled" scroll ancestor can use it to blur the draft.
+    return <View accessible={false} collapsable={false} onStartShouldSetResponder={() => pending || starting}>
+      <Pressable testID={`queued-send-now-${turn.queued_id}`} accessibilityRole="button"
+        accessibilityLabel={pending || starting ? label : translate('Run queued message now', locale)}
+        accessibilityValue={folded ? { text: turn.display_prompt || turn.prompt } : undefined}
+        accessibilityHint={barrier ? translate('Wait for the earlier delivery barrier to finish.', locale) : undefined}
+        accessibilityState={{ disabled, busy: pending || starting }} disabled={disabled} onPress={press}
+        style={({ pressed }) => [styles.runNow, { backgroundColor: pending || starting ? colors.raised : colors.blue,
+          opacity: disabled && !pending && !starting ? 0.45 : pressed ? 0.72 : 1 }]}>
+        <View style={styles.runIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {pending || starting
+            ? reduceMotion ? <Send size={15} color={colors.blue} /> : <ActivityIndicator size="small" color={colors.blue} />
+            : <CornerDownRight size={16} color={colors.onAccent} />}
         </View>
-        <Text testID={`queued-run-label-${turn.queued_id}`} numberOfLines={1} style={[styles.runLabelText, { color: pending || starting ? colors.blue : colors.onAccent }]}>{label}</Text>
-      </View>
-    </Pressable>
+        <View style={styles.runLabel}>
+          <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.runLabelSizer}>
+            {['Run now', 'Sending…', 'Starting…'].map(value => <Text key={value} numberOfLines={1} style={styles.runLabelText}>{translate(value, locale)}</Text>)}
+          </View>
+          <Text testID={`queued-run-label-${turn.queued_id}`} numberOfLines={1} style={[styles.runLabelText, { color: pending || starting ? colors.blue : colors.onAccent }]}>{label}</Text>
+        </View>
+      </Pressable>
+    </View>
   }
   return <View style={styles.queue}>
     {first ? <View style={styles.queueHeader}>
