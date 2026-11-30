@@ -88,6 +88,7 @@ def main():
     parser.add_argument('input', type=Path, nargs='?')
     parser.add_argument('output', type=Path, nargs='?')
     parser.add_argument('--direct-ax', action='store_true')
+    parser.add_argument('--session-pid', type=int)
     parser.add_argument('--action', choices=sorted(ACTIONS), default='observe')
     parser.add_argument('--owned-device', type=Path, required=True)
     args = parser.parse_args()
@@ -103,6 +104,7 @@ def main():
         product_root = temporary / 'agentsdock-devicehub-ui-runner' / 'DerivedData' / 'Build' / 'Products'
         if args.direct_ax:
             assert environment['ARTIFACT_SUITE'] == 'duo-postures' and not args.input and not args.output
+            assert args.session_pid and args.session_pid > 0 and args.action == 'observe'
         else:
             assert args.input and args.output
             assert args.input.resolve().is_relative_to(product_root)
@@ -139,9 +141,9 @@ def main():
         assert pid is not None, 'DeviceHub never executed its main binary'
         if args.direct_ax:
             injected = verified_environment(owned, inventory, environment, devicehub, args.action, pid)
-            subprocess.run(['/usr/bin/xcrun', 'swift', str(Path(__file__).with_name('owned_posture.swift'))],
-                           env={**environment, **injected}, check=True, timeout=150)
-            return
+            injected['DEVICEHUB_QA_APP_PID'] = str(args.session_pid)
+            os.execve('/usr/bin/xcrun', ['/usr/bin/xcrun', 'swift', str(Path(__file__).with_name('owned_posture.swift'))],
+                      {**environment, **injected})
         data = configure(plistlib.loads(args.input.read_bytes()), owned, inventory, environment, devicehub, args.action, pid)
         with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
             plistlib.dump(data, stream)

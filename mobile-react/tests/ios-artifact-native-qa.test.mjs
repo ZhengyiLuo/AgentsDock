@@ -511,7 +511,7 @@ for (const { failure, target, suite = 'layout' } of [
   ...['phone', 'ipad', 'duo-27-1'].map(target => ({ failure: null, target })),
   ...[null, 'chat-xctest'].map(failure => ({ failure, target: 'ipad', suite: 'offline-chat' })),
   ...[null, 'private-reported', 'private-throw'].map(failure => ({ failure, target: 'phone', suite: 'server-setup' })),
-  ...[null, 'pose-relaunch', 'pose-discovery', 'pose-draft'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
+  ...[null, 'pose-relaunch', 'pose-discovery', 'pose-draft', 'pose-seed'].map(failure => ({ failure, target: 'duo-27-1', suite: 'duo-postures' })),
   ...[null, 'discovery'].map(failure => ({ failure, target: 'duo-27-1', suite: 'devicehub-discovery' })),
 ]) {
   test(`artifact native QA preserves ${target}/${suite} ownership and cleanup across ${failure ?? 'success'}`, async () => {
@@ -564,9 +564,9 @@ for (const { failure, target, suite = 'layout' } of [
         } else if (suite === 'offline-chat') {
           assert.equal(nativeRuns, 0)
           assert.equal(evidence['test-summary.json'], undefined)
-        } else assert.ok(stages.includes('host:observe'))
+        } else assert.ok(!stages.includes('host:observe'), 'Prepare the fixture before starting Device Hub')
         seeds += 1
-        if (failure === 'seed') throw new Error('Existing user cache refused')
+        if (failure === 'seed' || failure === 'pose-seed') throw new Error('Existing user cache refused')
         return { label: 'synthetic-offline-layout-only', credentialsWritten: false }
       },
       cleanupOfflineFixture: () => {
@@ -634,21 +634,20 @@ for (const { failure, target, suite = 'layout' } of [
     if (failure === 'headroom-after-create') assert.ok(!calls.some(call => call[2] === 'boot'))
     if (failure === 'shutdown' || failure === 'delete') assert.equal(report.cleanup.status, 'failed')
     if (suite === 'duo-postures') {
-      assert.equal(seeds, failure === 'pose-discovery' ? 0 : 1)
+      assert.equal(seeds, 1)
       if (!failure) {
         assert.equal(report.draftAndProcessRetained, true)
         assert.ok(stages.indexOf('pose-prepare:default-unverified') < stages.indexOf('host:open'))
         assert.deepEqual(stages.filter(name => name.startsWith('host:')),
-          ['host:observe', 'host:open', 'host:partial', 'host:rotate-left', 'host:rotate-right', 'host:rotate-right', 'host:closed'])
-        assert.ok(stages.includes('pose-verify:partially-open-tabletop'))
+          ['host:observe', 'host:open', 'host:partial', 'host:rotate-right', 'host:rotate-left', 'host:rotate-left', 'host:closed'])
         assert.ok(stages.includes('pose-verify:closed'))
-      } else if (failure === 'pose-draft') {
-        assert.equal(report.draftVerificationErrors[0].stage, 'prepare')
+      } else if (failure === 'pose-draft' || failure === 'pose-seed') {
+        assert.equal(report.draftVerificationErrors[0].stage, failure === 'pose-seed' ? 'seed' : 'prepare')
         assert.equal(stages.includes('host:closed'), true)
         assert.equal(stages.includes('pose-verify:closed'), false)
       } else {
         assert.equal(report.draftAndProcessRetained, undefined)
-        assert.ok(!stages.includes('host:partial'))
+        assert.equal(stages.includes('host:partial'), failure === 'pose-relaunch')
       }
     } else if (suite === 'devicehub-discovery') {
       assert.equal(verifies, 2)

@@ -91,13 +91,13 @@ func ownedRows(_ nodes: [AXUIElement], name: String, uuid: String) -> [AXUIEleme
 }
 
 var facts: [String: Any] = [:]
-func perform() throws {
+func perform(_ action: String) throws {
     guard try required("GITHUB_ACTIONS") == "true", try required("RUNNER_ENVIRONMENT") == "github-hosted",
           try required("GITHUB_REPOSITORY") == "ZhengyiLuo/AgentsDock", try required("GITHUB_EVENT_NAME") == "workflow_dispatch",
           try required("DEVICEHUB_QA_SUITE") == "duo-postures", try required("GITHUB_SHA") == required("DEVICEHUB_QA_SOURCE")
     else { throw AXFailure("Missing hosted posture configuration") }
     let name = try required("DEVICEHUB_QA_DEVICE_NAME"), uuid = try required("DEVICEHUB_QA_DEVICE_UUID")
-    let action = try required("DEVICEHUB_QA_ACTION"), runID = try required("GITHUB_RUN_ID")
+    let runID = try required("GITHUB_RUN_ID")
     let controls = ["open": "Open", "partial": "Partially Open", "closed": "Closed",
                     "rotate-left": "Rotate Left", "rotate-right": "Rotate Right"]
     guard name.hasSuffix("-" + runID + "-" + (try required("GITHUB_RUN_ATTEMPT"))), UUID(uuidString: uuid) != nil,
@@ -114,6 +114,13 @@ func perform() throws {
     facts = ["runID": runID, "source": try required("DEVICEHUB_QA_ARTIFACT_SOURCE"),
              "infrastructureSource": try required("DEVICEHUB_QA_SOURCE"), "ownedDeviceUUID": uuid,
              "verifiedHostPID": Int(pid), "requestedAction": action, "postureActionsPerformed": false]
+    if let appPID = pid_t(try required("DEVICEHUB_QA_APP_PID")), appPID > 0 {
+        var pathBytes = [CChar](repeating: 0, count: 4096)
+        let readable = proc_pidpath(appPID, &pathBytes, UInt32(pathBytes.count)) > 0
+        let path = String(cString: pathBytes)
+        facts["sameCandidateProcess"] = readable && path.contains("/Devices/" + uuid + "/data/Containers/Bundle/Application/") && path.hasSuffix("/AgentsDock.app/AgentsDock")
+        facts["candidatePID"] = Int(appPID)
+    }
     let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     let ids = visible?.filter { $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 0 }
         .compactMap { $0[kCGWindowNumber as String] as? Int } ?? []
@@ -168,13 +175,17 @@ func perform() throws {
         facts["controlBefore"] = snapshot(candidates[0])
         try press(candidates[0])
         facts["postureActionsPerformed"] = true
-        Thread.sleep(forTimeInterval: 0.4)
+        Thread.sleep(forTimeInterval: 1.2)
         let after = nodes(), selectedRows = ownedRows(after, name: name, uuid: uuid)
         guard selectedRows.count == 1 && selected(selectedRows[0]) else { throw AXFailure("Owned selection changed following action") }
         facts["controlAfter"] = buttons(after, title).map(snapshot)
     }
     facts["status"] = action == "observe" ? "owned-row-selected-controls-observed" : "requested-control-clicked"
 }
-do { try perform() } catch { facts["status"] = "failed"; facts["error"] = String(describing: error).prefix(600).description }
-let json = try JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])
-print(String(decoding: json, as: UTF8.self))
+while let action = readLine() {
+    facts = [:]
+    do { try perform(action) } catch { facts["status"] = "failed"; facts["error"] = String(describing: error).prefix(600).description }
+    var json = try JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])
+    json.append(0x0a)
+    FileHandle.standardOutput.write(json)
+}

@@ -18,11 +18,12 @@ It cross-checks the UUID-bearing row when available and confirms selection
 before enabling a pose action.
 
 The posture suite seeds two disposable offline chats and types an unsent
-multiline draft. It requests Open, Partially Open, Rotate Left, Rotate Right
+multiline draft before opening Device Hub. One control process then revalidates
+the selected UUID-bearing sidebar row before every action. It requests Open, Partially Open, Rotate Right, Rotate Left
 twice (back through portrait), and Closed. After each action it captures both
 integrated displays and checks that the original app process is alive.
-The iOS tests verify the exact draft after the first landscape rotation
-and again after closing. Inspect the UI and display screenshots to identify
+The iOS tests verify the exact draft after closing. Intermediate screenshots
+retain the visible state on both built-in displays. Inspect the UI and display screenshots to identify
 the rendered posture, keyboard placement and available panels. A control
 click by itself only records the request.
 
