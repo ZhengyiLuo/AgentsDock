@@ -9,6 +9,14 @@
   delivery. A blocked Codex goal can show the reason from its own turn.
 - A manually entered server can be saved offline and connected later. QR
   setup still checks that the server matches the scanned identity.
+- Upgraded build 205 on the iOS 27.2 Duo simulator using build 206’s
+  archived JavaScript. Two authenticated test servers accepted independent
+  messages while the first reply was held. Returning early kept a newer draft
+  intact. A rejected send restored the original draft. Force Send started the
+  selected queue entry once, and an uncertain delivery appeared only in the
+  chat that requested it. Removing an item from another client prevented replay.
+- App Store Connect confirmed **0.1.4 (206)** from `9ff8350d` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Mobile sidebar preferences
 
