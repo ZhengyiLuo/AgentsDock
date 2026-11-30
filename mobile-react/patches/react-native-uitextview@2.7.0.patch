@@ -1,0 +1,127 @@
+--- a/ios/RNUITextView.mm
++++ b/ios/RNUITextView.mm
+@@ -112,7 +112,7 @@
+ @end
+ 
+ @implementation RNUITextView{
+-  UIView * _view;
++  CGSize _lastTextLayoutSize;
+   UITextView * _textView;
+   RNUITextViewShadowNode::ConcreteState::Shared _state;
+   UITapGestureRecognizer * _outsideTapRecognizer;
+@@ -148,8 +148,6 @@
+     static const auto defaultProps = std::make_shared<const RNUITextViewProps>();
+     _props = defaultProps;
+ 
+-    _view = [[UIView alloc] init];
+-    self.contentView = _view;
+     // Match React Native's Paragraph component and allow transformed inline
+     // attachments to paint outside the measured text bounds. Explicit
+     // `overflow: hidden` styles are still handled by RCTViewComponentView.
+@@ -163,18 +161,20 @@
+       _textView = [[UITextView alloc] init];
+     }
+     _textView.scrollEnabled = false;
++    // Each paragraph already sits inside the timeline's safe-area layout.
++    _textView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+     _textView.editable = false;
+     _textView.selectable = false;
+     _textView.textContainerInset = UIEdgeInsetsZero;
+     _textView.textContainer.lineFragmentPadding = 0;
+-    // Keep UIKit's initial state in sync with the Codegen prop default. Since
+-    // both oldProps and newProps default to `tail`, updateProps will not apply
+-    // this value on the first render.
+-    _textView.textContainer.lineBreakMode = NSLineBreakByTruncatingTail;
++    // Match RCTTextLayoutManager's unlimited-line measurement.
++    _textView.textContainer.lineBreakMode = NSLineBreakByClipping;
+     _textView.delegate = self;
+     // Must match RCTTextLayoutManager, which measures with usesFontLeading = NO.
+     _textView.layoutManager.usesFontLeading = NO;
+-    [self addSubview:_textView];
++    // Fabric assigns its content frame before layout, including when a
++    // retained paragraph grows at the same width or moves between panes.
++    self.contentView = _textView;
+ 
+     _pressGestureRecognizer = [[RNUITextViewPressGestureRecognizer alloc] initWithTarget:self
+                                                                                   action:@selector(handlePressGesture:)];
+@@ -216,26 +216,14 @@
+   [self clearPressHighlight];
+   _state.reset();
+ 
+-  // Reset the frame to zero so that when it properly lays out on the next use
+-  _textView.frame = CGRectZero;
++  _lastTextLayoutSize = CGSizeZero;
+   _textView.attributedText = nil;
+ }
+ 
+ - (void)layoutSubviews
+ {
+   [super layoutSubviews];
+-  // _textView's frame is assigned inside drawRect, which only fires when
+-  // state changes. Trigger a redraw whenever the host frame moves out from
+-  // under it (rotation, parent relayout) so the text view resizes and
+-  // onTextLayout re-fires with the new line wrapping.
+-  if (!CGRectEqualToRect(_textView.frame, _view.frame)) {
+-    [self setNeedsDisplay];
+-  }
+-}
+-
+-- (void)drawRect:(CGRect)rect
+-{
+-  if (!_state) {
++  if (!_state || CGRectIsEmpty(_textView.bounds)) {
+     return;
+   }
+ 
+@@ -249,10 +237,11 @@
+   // entirely when nothing actually changed so a JS-side state update made in
+   // response to onSelectionChange doesn't deselect what the user is selecting.
+   const BOOL textChanged = ![_textView.attributedText isEqualToAttributedString:convertedAttrString];
+-  const BOOL frameChanged = !CGRectEqualToRect(_textView.frame, _view.frame);
+-  if (!textChanged && !frameChanged) {
+-    return;
+-  }
++  const CGSize size = _textView.bounds.size;
++  if (!textChanged && CGSizeEqualToSize(_lastTextLayoutSize, size)) {
++    return;
++  }
++  _lastTextLayoutSize = size;
+   if (textChanged) {
+     // Reassigning attributedText clears any active selection. Save it and
+     // restore after, while suppressing the synthetic textViewDidChangeSelection
+@@ -266,9 +255,8 @@
+     }
+     _suppressSelectionChange = NO;
+   }
+-  if (frameChanged) {
+-    _textView.frame = _view.frame;
+-  }
++  [_textView layoutIfNeeded];
++  [_textView.layoutManager ensureLayoutForTextContainer:_textView.textContainer];
+ 
+   if (_activeHighlightGroup != nil) {
+     [self updatePressHighlight];
+@@ -320,9 +308,11 @@
+     }
+   }
+ 
+-  if (oldViewProps.ellipsizeMode != newViewProps.ellipsizeMode) {
+-    _textView.textContainer.lineBreakMode =
+-        RCTNSLineBreakModeFromEllipsizeMode(newViewProps.ellipsizeMode);
++  if (oldViewProps.numberOfLines != newViewProps.numberOfLines ||
++      oldViewProps.ellipsizeMode != newViewProps.ellipsizeMode) {
++    _textView.textContainer.lineBreakMode = newViewProps.numberOfLines > 0
++        ? RCTNSLineBreakModeFromEllipsizeMode(newViewProps.ellipsizeMode)
++        : NSLineBreakByClipping;
+   }
+   
+ 
+@@ -341,7 +331,7 @@
+ - (void)updateState:(const facebook::react::State::Shared &)state oldState:(const facebook::react::State::Shared &)oldState
+ {
+   _state = std::static_pointer_cast<const RNUITextViewShadowNode::ConcreteState>(state);
+-  [self setNeedsDisplay];
++  [self setNeedsLayout];
+ }
+ 
+ // MARK: - UIGestureRecognizerDelegate

@@ -57,14 +57,16 @@ import type {
 import { Text, TextInput } from './AppText'
 import { CodexInteractionCard } from './CodexInteractionShelf'
 import { CodexGoalEditor } from './CodexGoalBar'
+import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSideChatRail'
 import { codexStatusLabel, useCodexRuntime } from './CodexRuntimeContext'
 import { IconButton, SheetCloseButton } from './ui'
 
 type NoticeTone = 'success' | 'warning'
 type ChoiceOption = RuntimeOption & { disabled?: boolean }
 
-export function CodexStatusButton({ compact }: { compact: boolean }) {
+export function CodexStatusButton({ compact, onInspect }: { compact: boolean; onInspect?: () => void }) {
   const colors = usePalette()
+  const inRail = Boolean(useWorkspaceChatActions())
   const { supported, loading, runtime, session, error, scopeKey } = useCodexRuntime()
   const lifecycleActive = useAppStore(state => session ? state.activeSessionIds.has(session.id) : false)
   const [open, setOpen] = useState(false)
@@ -81,29 +83,35 @@ export function CodexStatusButton({ compact }: { compact: boolean }) {
   const close = () => { setOpen(false); requestAnimationFrame(dismissAppKeyboard) }
   return (
     <>
-      <Pressable
+      <WorkspaceChatActionSlot slot="runtime"><Pressable
         testID="codex-status"
         accessibilityRole="button"
         accessibilityLabel={`Codex controls: ${label}`}
-        onPress={() => { setOpen(true); requestAnimationFrame(dismissAppKeyboard) }}
+        onPress={() => {
+          onInspect?.()
+          setOpen(true)
+          requestAnimationFrame(dismissAppKeyboard)
+        }}
         style={({ pressed }) => [
           styles.statusButton,
-          compact && styles.statusButtonCompact,
+          compact && !inRail && styles.statusButtonCompact,
+          inRail && styles.railControl,
           { backgroundColor: colors.raised, opacity: pressed ? 0.68 : 1 },
         ]}
       >
         {loading ? <ActivityIndicator size="small" color={accent} /> : <Bot size={17} color={accent} />}
-        {!compact ? <Text style={[styles.statusButtonText, { color: colors.text }]} numberOfLines={1} localize>Codex · {label}</Text> : null}
+        {inRail ? <Text numberOfLines={2} adjustsFontSizeToFit style={[styles.railLabel, { color: colors.text }]} localize>{label}</Text> : !compact ? <Text style={[styles.statusButtonText, { color: colors.text }]} numberOfLines={1} localize>Codex · {label}</Text> : null}
         {pending ? <View style={[styles.badge, { backgroundColor: colors.orange }]}><Text style={styles.badgeText}>{pending}</Text></View> : null}
-      </Pressable>
+      </Pressable></WorkspaceChatActionSlot>
       {open ? <CodexControlsSheet visible onClose={close} /> : null}
     </>
   )
 }
 
 /** Always-visible, neutral context accounting for the selected Codex chat. */
-export function CodexContextIndicator() {
+export function CodexContextIndicator({ onInspect }: { onInspect?: () => void }) {
   const colors = usePalette()
+  const inRail = Boolean(useWorkspaceChatActions())
   const { supported, runtime, session, scopeKey } = useCodexRuntime()
   const [open, setOpen] = useState(false)
   useEffect(() => { setOpen(false) }, [scopeKey])
@@ -124,15 +132,19 @@ export function CodexContextIndicator() {
   const circumference = Math.PI * 16
   const close = () => { setOpen(false); requestAnimationFrame(dismissAppKeyboard) }
   return <>
-    <Pressable
+    <WorkspaceChatActionSlot slot="codex-context"><Pressable
       accessibilityRole="button"
       accessibilityLabel={`Codex context usage: ${label}. Open details`}
       accessibilityValue={percent == null
         ? { text: 'Not available' }
         : { min: 0, max: 100, now: Math.round(percent), text: label }}
       testID="codex-context-usage"
-      onPress={() => { setOpen(true); requestAnimationFrame(dismissAppKeyboard) }}
-      style={({ pressed }) => [styles.contextIndicator, { opacity: pressed ? 0.62 : 1 }]}
+      onPress={() => {
+        onInspect?.()
+        setOpen(true)
+        requestAnimationFrame(dismissAppKeyboard)
+      }}
+      style={({ pressed }) => [styles.contextIndicator, inRail && styles.railControl, { opacity: pressed ? 0.62 : 1 }]}
     >
       <Svg width={22} height={22} viewBox="0 0 22 22">
         <Circle cx={11} cy={11} r={8} fill="none" stroke={colors.border} strokeWidth={2.5} strokeDasharray={percent == null ? [2, 3] : undefined} />
@@ -150,7 +162,8 @@ export function CodexContextIndicator() {
           origin="11, 11"
         />}
       </Svg>
-    </Pressable>
+      {inRail ? <Text style={[styles.railLabel, { color: colors.muted }]} numberOfLines={1} localize>Context</Text> : null}
+    </Pressable></WorkspaceChatActionSlot>
     {open ? <CodexControlsSheet visible onClose={close} /> : null}
   </>
 }
@@ -940,6 +953,8 @@ const EMPTY_EVENTS = [] as const
 
 const styles = StyleSheet.create({
   statusButton: { minHeight: 44, maxWidth: 150, borderRadius: radius.sm, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  railControl: { width: '100%', minHeight: 48, height: 'auto', flexDirection: 'column', paddingVertical: 3, paddingHorizontal: 2, gap: 2 },
+  railLabel: { fontSize: 10, lineHeight: 13, fontWeight: '600', textAlign: 'center' },
   statusButtonCompact: { width: 44, paddingHorizontal: 0 },
   statusButtonText: { fontSize: 10.5, fontWeight: '800', flexShrink: 1 },
   contextIndicator: { width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },

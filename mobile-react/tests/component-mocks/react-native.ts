@@ -65,3 +65,15 @@ export const AppState = {
     for (const callback of appStateListeners) callback(state)
   },
 }
+
+// Keep the callbacks directly invokable at the responder boundary. UIKit
+// supplies the cumulative dx natively; component tests pass the same values.
+export const PanResponder = {
+  create(handlers: Record<string, unknown>) {
+    return { panHandlers: {
+      onResponderGrant: handlers.onPanResponderGrant,
+      onResponderMove: handlers.onPanResponderMove,
+      onResponderRelease: handlers.onPanResponderRelease,
+    } }
+  },
+}

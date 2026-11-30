@@ -1,18 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   View,
 } from 'react-native'
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller'
 import { ScreenStack, ScreenStackItem } from 'react-native-screens'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle, Text as SvgText } from 'react-native-svg'
 import { ArrowLeft, Check, ChevronDown, MoreHorizontal, Plus, ScanLine, Server, Wifi } from 'lucide-react-native'
 import {
@@ -158,9 +159,9 @@ export function ServerProfilesSheet({ visible, onClose, ...props }: ServerProfil
         onDismissed={onClose}
         style={styles.sheet}
       >
-        <SafeAreaView style={styles.sheetSafeArea} edges={['bottom']}>
-          <ServerProfilesManager {...props} onSelected={onClose} onClose={onClose} onScannerVisibilityChange={setScannerVisible} />
-        </SafeAreaView>
+        {/* ScreenStackItem owns its native safe-area content. Keep header and
+            scroll view direct native children so formSheet can resize them. */}
+        <ServerProfilesManager {...props} onSelected={onClose} onClose={onClose} onScannerVisibilityChange={setScannerVisible} />
       </ScreenStackItem> : null}
     </ScreenStack>
   </View>
@@ -181,7 +182,29 @@ export function ServerProfilesManager({
   onScannerVisibilityChange,
 }: ServerProfilesManagerProps) {
   const colors = usePalette()
+  const insets = useSafeAreaInsets()
   const [draft, setDraft] = useState<ServerProfileDraftValues | null>(() => initialServerProfileDraft(initialMode, profiles, activeProfileId))
+  const urlInput = useRef<TextInput>(null)
+  const tokenInput = useRef<TextInput>(null)
+  const formScroll = useRef<KeyboardAwareScrollViewRef>(null)
+  const visibilityFrame = useRef<number | null>(null)
+  const ensureFocusedFieldVisible = useCallback(() => {
+    if (visibilityFrame.current != null) cancelAnimationFrame(visibilityFrame.current)
+    visibilityFrame.current = requestAnimationFrame(() => {
+      visibilityFrame.current = null
+      formScroll.current?.assureFocusedInputVisible()
+    })
+  }, [])
+  useEffect(() => {
+    // A floating sheet can settle after the keyboard animation, and iPad's
+    // shortcut bar can expand without changing focus. Re-measure at the final
+    // native frame, not only on the initial focus event.
+    const subscription = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardDidChangeFrame' : 'keyboardDidShow', ensureFocusedFieldVisible)
+    return () => {
+      subscription.remove()
+      if (visibilityFrame.current != null) cancelAnimationFrame(visibilityFrame.current)
+    }
+  }, [ensureFocusedFieldVisible])
   const [busy, setBusy] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [entryMethod, setEntryMethod] = useState<'manual' | 'qr'>('manual')
@@ -192,10 +215,31 @@ export function ServerProfilesManager({
   const testLease = useRef(0)
   const testController = useRef<AbortController | null>(null)
   const mounted = useRef(true)
+  const resultRevealAllowance = useRef<number | null>(null)
+  const resultRevealLease = useRef<number | null>(null)
+  const resultRevealFrame = useRef<number | null>(null)
+  const cancelResultReveal = useCallback(() => {
+    resultRevealAllowance.current = null
+    resultRevealLease.current = null
+    if (resultRevealFrame.current != null) cancelAnimationFrame(resultRevealFrame.current)
+    resultRevealFrame.current = null
+  }, [])
+  const revealTestResult = useCallback((lease: number | null) => {
+    if (lease == null || !mounted.current || testLease.current !== lease || resultRevealLease.current !== lease || resultRevealFrame.current != null) return
+    resultRevealFrame.current = requestAnimationFrame(() => {
+      resultRevealFrame.current = null
+      if (!mounted.current || testLease.current !== lease || resultRevealLease.current !== lease) return
+      resultRevealAllowance.current = null
+      resultRevealLease.current = null
+      // Native formSheet can reset its scroll frame when a result is inserted.
+      // Reveal this explicit Test result once, after its native layout commit.
+      formScroll.current?.scrollToEnd({ animated: false })
+    })
+  }, [])
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false; testLease.current += 1; testController.current?.abort() }
-  }, [])
+    return () => { mounted.current = false; testLease.current += 1; testController.current?.abort(); cancelResultReveal() }
+  }, [cancelResultReveal])
   const editedProfile = useMemo(() => profiles.find(profile => profile.id === draft?.profileId) ?? null, [draft?.profileId, profiles])
   const duplicateProfile = useMemo(
     () => findProfileByIdentity(profiles, tested?.server_identity, draft?.profileId),
@@ -225,6 +269,7 @@ export function ServerProfilesManager({
   const identityResetUnconfirmed = Boolean(testedIdentityChanged && !draft?.resetServerIdentity)
 
   const invalidateTest = () => {
+    cancelResultReveal()
     testLease.current += 1
     testController.current?.abort()
     setTested(null)
@@ -260,8 +305,10 @@ export function ServerProfilesManager({
 
   const testConnection = async (candidate = draft, expectedIdentity = qrIdentity) => {
     if (!candidate?.serverUrl.trim()) return
+    cancelResultReveal()
     dismissAppKeyboard()
     const request = ++testLease.current
+    resultRevealAllowance.current = request
     testController.current?.abort()
     const controller = new AbortController()
     testController.current = controller
@@ -286,11 +333,15 @@ export function ServerProfilesManager({
       if (!result.server_identity?.trim()) throw new Error('This AgentsServer did not report a stable server identity.')
       if (expectedIdentity && result.server_identity !== expectedIdentity) throw new Error('This server does not match the scanned QR. Generate a fresh QR on the intended server.')
       if (request === testLease.current) {
+        if (resultRevealAllowance.current === request) resultRevealLease.current = request
         setDraft(current => current ? { ...current, serverUrl: selected.serverURL } : current)
         setTested(result)
       }
     } catch (error) {
-      if (request === testLease.current) setFeedback({ tone: 'error', message: errorMessage(error) })
+      if (request === testLease.current) {
+        if (resultRevealAllowance.current === request) resultRevealLease.current = request
+        setFeedback({ tone: 'error', message: errorMessage(error) })
+      }
     } finally {
       if (request === testLease.current) setBusy(null)
     }
@@ -315,7 +366,7 @@ export function ServerProfilesManager({
     setFeedback(null)
     try {
       const switched = await onSwitchProfile(profileId)
-      if (switched === false) throw new Error('The requested server was not activated.')
+      if (switched === false) return
       if (mounted.current) onSelected?.()
     } catch (error) {
       setFeedback({ tone: 'error', message: errorMessage(error) })
@@ -326,6 +377,7 @@ export function ServerProfilesManager({
 
   const save = async () => {
     if (!draft?.serverUrl.trim() || busy) return
+    cancelResultReveal()
     if (!draft.profileId && !tested?.ok) {
       setFeedback({ tone: 'error', message: 'Test this connection successfully before adding the server.' })
       return
@@ -415,8 +467,11 @@ export function ServerProfilesManager({
     )
   }
 
+  // Capture the rendered request, not whichever request owns a delayed event.
+  const renderedResultLease = resultRevealLease.current
   const feedbackNotice = feedback ? <View
     testID="server-profile-feedback"
+    onLayout={() => revealTestResult(renderedResultLease)}
     accessibilityRole="alert"
     accessibilityLiveRegion="polite"
     style={[styles.feedback, {
@@ -426,17 +481,26 @@ export function ServerProfilesManager({
   ><Text style={[typography.caption, { color: feedback.tone === 'error' ? colors.red : feedback.tone === 'success' ? colors.green : colors.text }]}>{t(feedback.message)}</Text></View> : null
 
   return <>
-    <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
+    <View collapsable={false} style={[styles.sheetHeader, { borderColor: colors.border }]}>
       {draft ? <IconButton icon={ArrowLeft} disabled={Boolean(busy)} onPress={closeEditor} label={scanning ? 'Back to add server' : 'Back to servers'} testID="server-editor-back" /> : null}
       <View style={styles.sheetHeadingCopy}>
         <Text testID="server-management-title" accessibilityRole="header" style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={1}>{t(scanning ? 'Scan QR code' : draft ? draft.profileId ? 'Edit server' : 'Add server' : 'Servers')}</Text>
       </View>
       {onClose ? <SheetCloseButton onPress={onClose} label="Close server management" testID="server-management-close" /> : null}
     </View>
-    {/* The native form sheet resizes for the keyboard; a second adjustment scrolls past the focused input. */}
-    <ScrollView
+    {/* A floating/expanded sheet may not resize when the keyboard opens. Track
+        the focused field, with one inset owner, rather than assuming it does. */}
+    <KeyboardAwareScrollView
+    mode={Platform.OS === 'ios' ? 'layout' : 'insets'}
+    ref={formScroll}
+    onLayout={ensureFocusedFieldVisible}
+    onScrollBeginDrag={cancelResultReveal}
+    testID="server-profile-scroll"
     style={styles.manager}
-    contentContainerStyle={styles.managerContent}
+    contentContainerStyle={[styles.managerContent, { paddingBottom: spacing.xl + (Platform.OS === 'ios' ? insets.bottom : 0) }]}
+    // The controller measures the caret, not the secure field's bottom edge.
+    // Reserve the input's padding too when iPad expands its shortcut bar.
+    bottomOffset={spacing.xl + spacing.lg}
     automaticallyAdjustKeyboardInsets={false}
     keyboardDismissMode={Platform.OS === 'android' ? 'on-drag' : 'interactive'}
     keyboardShouldPersistTaps="handled"
@@ -501,6 +565,8 @@ export function ServerProfilesManager({
             placeholder="e.g. Home Mac"
             placeholderTextColor={colors.muted}
             returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => urlInput.current?.focus()}
             style={[styles.input, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
           />
         </View>
@@ -508,6 +574,7 @@ export function ServerProfilesManager({
         <View style={styles.editorField}>
           <FieldLabel step={2} text="Server URL" />
           <TextInput
+            ref={urlInput}
             testID="server-profile-url"
             accessibilityLabel="Server address"
             value={draft.serverUrl}
@@ -516,6 +583,9 @@ export function ServerProfilesManager({
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => tokenInput.current?.focus()}
             placeholder="http://server.example.com:7850"
             placeholderTextColor={colors.muted}
             style={[styles.input, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -525,12 +595,15 @@ export function ServerProfilesManager({
         <View style={styles.editorField}>
           <FieldLabel step={3} text="Access token" />
           <TextInput
+            ref={tokenInput}
             testID="server-profile-token"
             accessibilityLabel="Access token"
             value={draft.accessToken}
             onChangeText={accessToken => updateDraft({ accessToken }, true)}
             editable={!busy && !draft.clearAccessToken}
             secureTextEntry
+            returnKeyType="done"
+            onSubmitEditing={dismissAppKeyboard}
             autoCapitalize="none"
             autoCorrect={false}
             placeholder={editedProfile?.hasAccessToken ? 'Leave blank to keep saved token' : 'Token from AgentsServer'}
@@ -570,7 +643,7 @@ export function ServerProfilesManager({
       </View> : null}
 
       {feedbackNotice}
-      {tested ? <View testID="server-profile-test-result" accessibilityRole="alert" style={[styles.testResult, { backgroundColor: `${duplicateProfile || testedIdentityChanged ? colors.orange : colors.green}18` }]}>
+      {tested ? <View testID="server-profile-test-result" accessibilityRole="alert" onLayout={() => revealTestResult(renderedResultLease)} style={[styles.testResult, { backgroundColor: `${duplicateProfile || testedIdentityChanged ? colors.orange : colors.green}18` }]}>
         <Check size={16} color={duplicateProfile || testedIdentityChanged ? colors.orange : colors.green} />
         <Text style={[typography.caption, { flex: 1, color: duplicateProfile || testedIdentityChanged ? colors.orange : colors.green }]}>
           {duplicateProfile
@@ -602,7 +675,7 @@ export function ServerProfilesManager({
         />
       </View>
     </View> : null}
-  </ScrollView>
+  </KeyboardAwareScrollView>
   </>
 }
 
@@ -753,7 +826,6 @@ const styles = StyleSheet.create({
   sheet: { flex: 1 },
   androidBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000066' },
   androidSheet: { height: '90%', width: '100%', maxWidth: 760, alignSelf: 'center', borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, overflow: 'hidden' },
-  sheetSafeArea: { flex: 1 },
   sheetHeader: { minHeight: 64, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   sheetHeadingCopy: { flex: 1, minWidth: 0 },
   sheetTitle: { ...typography.title, fontWeight: fontWeight.semibold },

@@ -3,7 +3,8 @@ import { ActivityIndicator, Pressable, StyleSheet, useColorScheme, View } from '
 import { useRecyclingState } from '@shopify/flash-list'
 import { AlertTriangle, ChevronDown, ChevronRight, MessageSquareShare } from 'lucide-react-native'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
-import type { AgentServerClient } from '../api/AgentServerClient'
+import { captureTimelineWorkspaceScope, timelineWorkspaceProfileCurrent, timelineWorkspaceScopeCurrent, type TimelineWorkspaceScope } from '../lib/timeline-workspace-scope'
+import { t } from '../i18n'
 import { exactQueuedDeliverySkipAvailable } from '../lib/chat-references'
 import { formatDateTime, messageText } from '../lib/format'
 import { timelineChatReferenceIsRemote, timelineChatReferenceKey } from '../lib/timeline-inline-references'
@@ -15,7 +16,7 @@ import type {
   Event,
 } from '../types'
 import { client, useAppStore } from '../store/useAppStore'
-import { radius, usePalette } from '../theme'
+import { radius, spacing, usePalette } from '../theme'
 import { Text } from './AppText'
 import { MarkdownContent } from './MarkdownContent'
 
@@ -25,9 +26,7 @@ const CROSS_CHAT_LONG_MESSAGE_CHARS = 640
 const CROSS_CHAT_LONG_MESSAGE_LINES = 10
 const EMPTY_READ_ONLY_REFERENCE_KEYS: ReadonlySet<string> = new Set()
 
-// Shared by conversation surfaces so legacy one-shot handoffs retain their
-// blue treatment. These are the current Mac conversation colors, not generic
-// app theme tokens.
+// Additional colors for the expandable legacy exchange transcript.
 export const CROSS_CHAT_CONVERSATION_DARK = {
   gradientStart: '#281f3b',
   gradientEnd: '#211b31',
@@ -111,58 +110,6 @@ const crossChatTimeFormatter = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 })
 
-interface TimelineWorkspaceScope {
-  profileId: string | null
-  profileGeneration: number
-  serverIdentity: string | null
-  connected: boolean
-  sessionId: string
-  connection: AgentServerClient
-  validationRevision: number
-  serverInstanceId: string | null
-}
-
-function captureTimelineWorkspaceScope(sessionId: string): TimelineWorkspaceScope {
-  const state = useAppStore.getState()
-  return {
-    profileId: state.activeProfileId,
-    profileGeneration: state.profileGeneration,
-    serverIdentity: state.profiles.find(profile => profile.id === state.activeProfileId)?.serverIdentity ?? null,
-    connected: state.connected,
-    sessionId,
-    connection: client,
-    validationRevision: client.validationRevision,
-    serverInstanceId: state.health?.server_instance_id?.trim() || null,
-  }
-}
-
-function timelineWorkspaceScopeCurrent(scope: TimelineWorkspaceScope): boolean {
-  const state = useAppStore.getState()
-  return client === scope.connection
-    && scope.connection.validationRevision === scope.validationRevision
-    && state.connected === scope.connected
-    && state.activeProfileId === scope.profileId
-    && state.profileGeneration === scope.profileGeneration
-    && (state.profiles.find(profile => profile.id === state.activeProfileId)?.serverIdentity ?? null) === scope.serverIdentity
-    && (state.health?.server_instance_id?.trim() || null) === scope.serverInstanceId
-    && state.selectedSessionId === scope.sessionId
-    && !state.switchingProfileId
-    && !state.workspaceAdopting
-}
-
-function timelineWorkspaceProfileCurrent(scope: TimelineWorkspaceScope): boolean {
-  const state = useAppStore.getState()
-  return client === scope.connection
-    && scope.connection.validationRevision === scope.validationRevision
-    && state.connected === scope.connected
-    && state.activeProfileId === scope.profileId
-    && state.profileGeneration === scope.profileGeneration
-    && (state.profiles.find(profile => profile.id === state.activeProfileId)?.serverIdentity ?? null) === scope.serverIdentity
-    && (state.health?.server_instance_id?.trim() || null) === scope.serverInstanceId
-    && !state.switchingProfileId
-    && !state.workspaceAdopting
-}
-
 function useTimelineWorkspaceRevision(sessionId: string): string {
   return useAppStore(state => JSON.stringify([
     state.activeProfileId,
@@ -185,7 +132,7 @@ function timelineActionError(error: unknown): string {
     .trim()
 }
 
-function openTargetSession(
+export function openTargetSession(
   targetSessionId: string,
   sourceSessionId: string,
   expectedGeneration: number,
@@ -285,21 +232,19 @@ function timelineReferenceLabel(reference: ChatReference): string {
   return `${timelineReferencePrefix(reference)}${reference.display_title_snapshot}`
 }
 
-interface CrossChatCardProps { event: Event; events?: Event[]; rowKey: string; sessionId: string; fontScale?: number }
+interface CrossChatCardProps { event: Event; events?: Event[]; rowKey: string; sessionId: string; fontScale?: number; layoutWidth?: number; legId?: string; anchorTs?: string }
 
-interface CrossChatMessageCardProps extends CrossChatCardProps { anchorTs?: string; layoutWidth?: number }
 
 /** One explicit async message, with no legacy exchange or automatic-reply controls. */
-export function CrossChatMessageCard(props: CrossChatMessageCardProps) {
+export function CrossChatMessageCard(props: CrossChatCardProps) {
   const profileGeneration = useAppStore(state => state.profileGeneration)
   return <CrossChatMessageCardScoped key={`${profileGeneration}:${props.sessionId}:${props.rowKey}`} {...props} profileGeneration={profileGeneration} />
 }
 
 function CrossChatMessageCardScoped({
   event, events, rowKey, sessionId, anchorTs, layoutWidth = 640, fontScale = 1, profileGeneration,
-}: CrossChatMessageCardProps & { profileGeneration: number }) {
+}: CrossChatCardProps & { profileGeneration: number }) {
   const colors = usePalette()
-  const light = useColorScheme() === 'light'
   const workspaceRevision = useTimelineWorkspaceRevision(sessionId)
   const lifecycle = events?.length ? events : [event]
   const envelopeId = event.cross_chat_envelope_id?.trim() || event.handoff_id?.trim() || event.message_id?.trim() || ''
@@ -308,20 +253,32 @@ function CrossChatMessageCardScoped({
   const targetId = latestExchangeString(lifecycle, value => value.target_session_id)
   const incoming = targetId === sessionId && sourceId !== sessionId
   const counterpartId = incoming ? sourceId : targetId
-  const currentTitle = useAppStore(state => state.sessions.find(value => value.id === counterpartId)?.title)
+  const peer = useAppStore(state => state.sessions.find(value => value.id === counterpartId && !value.archived))
+  const mailboxAvailable = useAppStore(state => state.health?.capabilities?.cross_chat_handoffs_v1?.available === true && state.health.capabilities.cross_chat_handoffs_v1.features?.chat_mailbox_v1 === true)
   const savedTitle = latestExchangeString(lifecycle, value => incoming ? value.source_title : value.target_title)
-  const counterpartTitle = savedTitle || currentTitle || 'Unknown agent'
-  const preview = latestExchangeString(lifecycle, value => value.handoff_preview)
-  const bodyChars = latestExchangeNumber(lifecycle, value => value.handoff_body_chars)
-  const truncated = latestExchangeBoolean(lifecycle, value => value.handoff_body_truncated) === true
-  const bodyHash = latestExchangeString(lifecycle, value => value.handoff_body_sha256)
+  const counterpartTitle = savedTitle || peer?.title || 'Unknown agent'
+  const edited = incoming && latestExchangeBoolean(lifecycle, value => value.message_edited_by_user) === true
+  const revision = edited ? latestExchangeNumber(lifecycle, value => value.message_revision) : null
+  const bodyEvents = edited ? lifecycle.filter(value => value.message_edited_by_user && value.message_revision === revision) : lifecycle
+  const preview = latestExchangeString(bodyEvents, value => value.handoff_preview)
+  const bodyChars = latestExchangeNumber(bodyEvents, value => value.handoff_body_chars)
+  const truncated = latestExchangeBoolean(bodyEvents, value => value.handoff_body_truncated) === true
+  const bodyHash = latestExchangeString(bodyEvents, value => value.handoff_body_sha256)
   const moreBodyAvailable = truncated || (bodyChars ?? 0) > preview.length || /(?:…|\.\.\.)$/u.test(preview)
   const longBody = (bodyChars ?? preview.length) > CROSS_CHAT_LONG_MESSAGE_CHARS || preview.split('\n').length > CROSS_CHAT_LONG_MESSAGE_LINES
-  const [body, setBody] = useState<string | null>(null)
+  const bodyKey = JSON.stringify([preview, bodyHash, edited, revision])
+  const [loadedBody, setBody] = useState<{ key: string; text: string } | null>(null)
+  const body = loadedBody?.key === bodyKey ? loadedBody.text : null
   const [expanded, setExpanded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [navigationError, setNavigationError] = useState('')
+  const [cancelError, setCancelError] = useState('')
+  const [cancelledHere, setCancelledHere] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const cancellingRef = useRef(false)
   const requestGeneration = useRef(0)
+  const cancelGeneration = useRef(0)
   const loadingRef = useRef(false)
   useEffect(() => {
     requestGeneration.current += 1
@@ -330,8 +287,13 @@ function CrossChatMessageCardScoped({
     setExpanded(false)
     setLoading(false)
     setLoadError('')
-    return () => { requestGeneration.current += 1; loadingRef.current = false }
-  }, [rowKey, sessionId, profileGeneration, workspaceRevision, envelopeId, conversationId, sourceId, targetId, preview, bodyHash])
+    setNavigationError('')
+    setCancelError('')
+    setCancelledHere(false)
+    setCancelling(false)
+    cancellingRef.current = false
+    return () => { requestGeneration.current += 1; cancelGeneration.current += 1; loadingRef.current = false }
+  }, [rowKey, sessionId, profileGeneration, workspaceRevision, envelopeId, conversationId, sourceId, targetId, preview, bodyHash, edited, revision])
 
   const showFullMessage = async () => {
     if (loadingRef.current) return
@@ -361,10 +323,13 @@ function CrossChatMessageCardScoped({
       if (loaded.source_session_id !== sourceId || loaded.target_session_id !== targetId) {
         throw new Error('AgentsServer returned different message participants')
       }
-      if (typeof loaded.body !== 'string' || !loaded.body.trim()) {
-        throw new Error('AgentsServer did not return a message body')
+      if (edited && (!revision || !Number.isSafeInteger(revision) || revision < 1
+        || loaded.message_edited_by_user !== true || loaded.message_revision !== revision)) {
+        throw new Error('The edited message is unavailable.')
       }
-      setBody(loaded.body)
+      const fullBody = edited ? loaded.target_body : loaded.body
+      if (typeof fullBody !== 'string' || !fullBody.trim()) throw new Error('AgentsServer did not return a message body')
+      setBody({ key: bodyKey, text: fullBody })
       setExpanded(true)
     } catch (error) {
       if (request === requestGeneration.current && timelineWorkspaceScopeCurrent(scope)) setLoadError(timelineActionError(error))
@@ -377,27 +342,50 @@ function CrossChatMessageCardScoped({
   }
   const status = latestExchangeString(lifecycle, value => value.handoff_status)
   const failed = status === 'failed' || event.type === 'chat_conversation_message_failed'
-  const cancelled = status === 'cancelled' || event.type === 'chat_conversation_message_cancelled'
+  const cancelled = status === 'cancelled' || event.inbox_state === 'cancelled' || event.type === 'chat_conversation_message_cancelled'
   const text = expanded ? body ?? preview : longBody ? crossChatCollapsedText(preview) : preview
-  const title = incoming ? counterpartTitle : `Sent to ${counterpartTitle}`
+  const title = incoming ? counterpartTitle : t('To {title}', { title: counterpartTitle })
+  const canNavigate = peer && counterpartId !== sessionId && (sourceId === sessionId || targetId === sessionId)
+  const deliveryStatus = outgoingMessageStatus(event, lifecycle)
+  const canCancel = sourceId === sessionId && targetId && conversationId && envelopeId && mailboxAvailable
+    && deliveryStatus === 'In inbox · unread by agent' && !cancelledHere
+  const cancel = async () => {
+    if (!canCancel || cancellingRef.current) return
+    const scope = captureTimelineWorkspaceScope(sessionId)
+    if (scope.profileGeneration !== profileGeneration || !timelineWorkspaceScopeCurrent(scope)) return
+    const request = cancelGeneration.current
+    cancellingRef.current = true
+    setCancelling(true)
+    setCancelError('')
+    try {
+      const receipt = await scope.connection.cancelCrossChatHandoff(envelopeId)
+      if (request !== cancelGeneration.current || !timelineWorkspaceScopeCurrent(scope)) return
+      if (receipt.id !== envelopeId || receipt.source_session_id !== sourceId || receipt.target_session_id !== targetId
+        || receipt.conversation_id !== conversationId || receipt.status !== 'cancelled') throw new Error('Cancellation was not confirmed.')
+      setCancelledHere(true)
+    } catch (error) {
+      if (request === cancelGeneration.current && timelineWorkspaceScopeCurrent(scope)) setCancelError(timelineActionError(error))
+    } finally {
+      if (request === cancelGeneration.current && timelineWorkspaceScopeCurrent(scope)) {
+        cancellingRef.current = false
+        setCancelling(false)
+      }
+    }
+  }
   const toggleLabel = loading ? 'Loading full message…' : expanded ? 'Show less' : 'View message'
   const identity = `cross-chat-async-message-${envelopeId || event.id}`
   const time = formatCrossChatTime(anchorTs || event.ts)
-  return <View testID={identity} style={styles.asyncMessage}>
-    <View testID={`${identity}-surface`} style={[
-      styles.asyncMessageSurface,
-      {
-        width: layoutWidth > 720 ? '82%' : '94%', alignSelf: incoming ? 'flex-end' : 'flex-start',
-        backgroundColor: incoming ? light ? '#eee5fb' : '#332444' : colors.raised,
-        borderColor: incoming ? light ? '#bca5dc' : '#685080' : colors.border,
-      },
-    ]}>
+  const peerLabel = <Text accessibilityRole={canNavigate ? undefined : 'header'} style={[styles.asyncMessageTitle, { color: colors.text }]} numberOfLines={2}>{title}</Text>
+  return <CrossChatMessageSurface testID={identity} incoming={incoming} layoutWidth={layoutWidth}>
       <View style={styles.asyncMessageHeader}>
         <MessageSquareShare size={13} color={colors.muted} />
-        <Text accessibilityRole="header" style={[styles.asyncMessageTitle, { color: colors.text }]} numberOfLines={2}>{title}</Text>
+        {canNavigate ? <Pressable testID={`${identity}-peer`} accessibilityRole="link" accessibilityLabel={t('Open {title}', { title: counterpartTitle })}
+          style={styles.asyncPeerLink} hitSlop={{ top: 14, bottom: 14 }} onPress={() => openTargetSession(counterpartId, sessionId, profileGeneration, setNavigationError)}
+        >{peerLabel}</Pressable> : peerLabel}
         {time ? <Text style={[styles.conversationTime, { color: colors.muted }]}>{time}</Text> : null}
       </View>
-      {text ? <MarkdownContent value={text} compact fontScale={fontScale} color={colors.text} />
+      {edited ? <Text style={[styles.note, { color: colors.muted }]} localize>Edited by you</Text> : null}
+      {text ? <MarkdownContent fitContent value={text} compact fontScale={fontScale} color={colors.text} />
         : <Text style={[styles.note, { color: colors.muted }]} localize>Message body available on demand.</Text>}
       {moreBodyAvailable || longBody ? <Pressable
         testID={`${identity}-toggle`}
@@ -407,11 +395,61 @@ function CrossChatMessageCardScoped({
         disabled={loading}
         onPress={() => expanded ? setExpanded(false) : void showFullMessage()}
         style={({ pressed }) => [styles.conversationBodyToggle, { opacity: loading ? 0.6 : pressed ? 0.72 : 1 }]}
-      ><Text style={[styles.conversationBodyToggleText, { color: light ? '#664185' : '#c9b1eb' }]}>{toggleLabel}</Text></Pressable> : null}
+      ><Text style={[styles.conversationBodyToggleText, { color: colors.crossChatLink }]}>{toggleLabel}</Text></Pressable> : null}
       {failed ? <InlineError message={latestExchangeString(lifecycle, value => value.message) || "Couldn't complete"} /> : null}
-      {cancelled ? <Text style={[styles.note, { color: colors.muted }]} localize>Cancelled</Text> : null}
+      {incoming && cancelled ? <Text style={[styles.note, { color: colors.muted }]} localize>Cancelled</Text> : null}
+      {!incoming ? <Text style={[styles.note, { color: colors.muted }]} localize>{cancelledHere ? 'Cancelled' : deliveryStatus}</Text> : null}
+      {canCancel ? <Pressable testID={`${identity}-cancel`} accessibilityRole="button" accessibilityState={{ disabled: cancelling, busy: cancelling }}
+        disabled={cancelling} onPress={() => void cancel()} style={styles.mailboxCancel}>
+        <Text style={[styles.conversationBodyToggleText, { color: colors.crossChatLink }]} localize>{cancelling ? 'Cancelling…' : 'Cancel message'}</Text>
+      </Pressable> : null}
+      {cancelError ? <InlineError prefix="Could not cancel message" message={cancelError} /> : null}
+      {navigationError ? <InlineError prefix="Could not open referenced chat" message={navigationError} /> : null}
       {loadError ? <InlineError prefix="Could not load full message" message={loadError} /> : null}
-    </View>
+  </CrossChatMessageSurface>
+}
+
+function outgoingMessageStatus(event: Event, lifecycle: Event[]): string {
+  const envelope = (value: Event) => value.cross_chat_envelope_id || value.handoff_id || value.message_id
+  if (!envelope(event)) return 'Delivery unconfirmed'
+  const receipts = lifecycle.filter(value => envelope(value) === envelope(event)
+    && (!value.source_session_id || value.source_session_id === event.source_session_id)
+    && (!value.target_session_id || value.target_session_id === event.target_session_id)
+    && (!value.conversation_id || value.conversation_id === event.conversation_id))
+  for (const [state, label] of [['deleted', 'Deleted'], ['cancelled', 'Cancelled'], ['failed', 'Delivery failed']]) {
+    if (receipts.some(value => value.handoff_status === state || value.type === `chat_conversation_message_${state}`)) return label
+  }
+  if (receipts.some(value => value.delivery_mode === 'mailbox')) {
+    if (receipts.some(value => value.delivery_mode === 'mailbox' && value.inbox_state === 'read'
+      && (value.handoff_status === 'read' || value.handoff_status === 'stored' || value.type === 'chat_conversation_message_read'))) return 'Read by agent'
+    return receipts.some(value => value.delivery_mode === 'mailbox' && value.handoff_status === 'stored' && value.inbox_state === 'unread')
+      ? 'In inbox · unread by agent' : 'Delivery unconfirmed'
+  }
+  for (const value of [...receipts].reverse()) {
+    if (value.handoff_status === 'delivered' || value.type.endsWith('_delivered')) return 'Delivered'
+    if (value.handoff_status === 'running' || value.handoff_status === 'started' || value.type.endsWith('_started')) return 'Recipient processing'
+    if (value.handoff_status === 'queued' || value.handoff_status === 'deferred' || value.type.endsWith('_queued')) return 'Queued at recipient'
+  }
+  return 'Delivery unconfirmed'
+}
+
+export function CrossChatMessageSurface({ testID, incoming, layoutWidth = 390, children }: {
+  testID: string; incoming: boolean; layoutWidth?: number; children: ReactNode
+}) {
+  const colors = usePalette()
+  const paneWidth = layoutWidth || 390
+  const compact = paneWidth <= 480
+  const rowWidth = Math.max(1, paneWidth - spacing.lg * 2)
+  return <View testID={testID} style={styles.asyncMessage}>
+    <View testID={`${testID}-surface`} style={[
+      styles.asyncMessageSurface,
+      {
+        maxWidth: Math.min(760, rowWidth * (compact ? 0.94 : 0.82)),
+        alignSelf: incoming ? 'flex-end' : 'flex-start',
+        paddingVertical: compact ? 9 : 10, paddingHorizontal: compact ? 10 : 13,
+        backgroundColor: colors.crossChat, borderColor: colors.crossChatBorder,
+      },
+    ]}>{children}</View>
   </View>
 }
 
@@ -429,7 +467,7 @@ export function CrossChatHandoffCard(props: CrossChatCardProps) {
   />
 }
 
-function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneration }: CrossChatCardProps & { profileGeneration: number }) {
+function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneration, layoutWidth, fontScale = 1 }: CrossChatCardProps & { profileGeneration: number }) {
   const colors = usePalette()
   const workspaceRevision = useTimelineWorkspaceRevision(sessionId)
   const envelopeId = event.handoff_id?.trim() || event.correlation_id?.trim() || ''
@@ -552,7 +590,7 @@ function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneratio
     if (next) void loadBody()
   }
 
-  return <View style={[styles.card, { borderColor: failed ? colors.red : colors.blue, backgroundColor: failed ? `${colors.red}12` : `${colors.blue}0D` }]}>
+  return <CrossChatMessageSurface testID={`cross-chat-handoff-message-${envelopeId || event.id}`} incoming={targetId === sessionId && sourceId !== sessionId} layoutWidth={layoutWidth}>
     <Pressable
       testID={`cross-chat-handoff-${envelopeId || event.id}`}
       accessibilityRole="button"
@@ -562,14 +600,15 @@ function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneratio
       onPress={toggleOpen}
       style={styles.cardHeader}
     >
-      {failed ? <AlertTriangle size={15} color={colors.red} /> : <MessageSquareShare size={15} color={colors.blue} />}
+      {failed ? <AlertTriangle size={15} color={colors.red} /> : <MessageSquareShare size={15} color={colors.muted} />}
       <View style={styles.heading}>
         <Text style={[styles.title, { color: failed ? colors.red : colors.text }]} numberOfLines={2}>{title}</Text>
         <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={1} localize>{directionLabel(sourceId, sessionId)} · {statusLabel(status)} · {formatDateTime(event.ts)}</Text>
       </View>
       {hasDetail ? open ? <ChevronDown size={15} color={colors.muted} /> : <ChevronRight size={15} color={colors.muted} /> : null}
     </Pressable>
-    {open ? <View style={[styles.detail, { borderTopColor: colors.border }]}>
+    {preview && !open ? <MarkdownContent fitContent value={crossChatCollapsedText(preview)} compact color={colors.text} fontScale={fontScale} /> : null}
+    {open ? <View style={[styles.detail, { borderTopColor: colors.crossChatBorder }]}>
       {detail && detail !== title ? <Text selectable style={[styles.detailText, { color: colors.text }]}>{boundedInlineText(detail)}</Text> : null}
       {body || preview ? <BoundedBody identity={`${envelopeId}:${event.handoff_body_sha256 || body.length}`} text={body || preview} /> : null}
       {bodyLoading ? <InlineStatus label="Loading full message…" /> : null}
@@ -585,7 +624,7 @@ function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneratio
         {canCancel ? <CardAction testID={`cross-chat-cancel-handoff-${envelopeId}`} label={cancelling ? 'Cancelling…' : 'Cancel handoff'} destructive disabled={cancelling} onPress={() => void cancelHandoff()} /> : null}
       </View>
     </View> : null}
-  </View>
+  </CrossChatMessageSurface>
 }
 
 export function CrossChatExchangeCard(props: CrossChatCardProps) {
@@ -597,7 +636,7 @@ export function CrossChatExchangeCard(props: CrossChatCardProps) {
   />
 }
 
-function CrossChatExchangeCardScoped({ event, events, rowKey, sessionId, profileGeneration, fontScale = 1 }: CrossChatCardProps & { profileGeneration: number }) {
+function CrossChatExchangeCardScoped({ event, events, rowKey, sessionId, profileGeneration, fontScale = 1, legId, anchorTs, layoutWidth }: CrossChatCardProps & { profileGeneration: number }) {
   const workspaceRevision = useTimelineWorkspaceRevision(sessionId)
   const conversationPalette = useColorScheme() === 'light'
     ? CROSS_CHAT_CONVERSATION_LIGHT
@@ -885,6 +924,45 @@ function CrossChatExchangeCardScoped({ event, events, rowKey, sessionId, profile
     ) return
     void loadExchange()
   }, [event.seq, exchangeId, loading, cancelling, open, snapshotCurrent, workspaceRevision])
+
+  if (legId) {
+    const leg = conversationLegs.find(value => value.id === legId)
+    if (!leg) return null
+    const incoming = leg.target_session_id === sessionId && leg.source_session_id !== sessionId
+    const peerId = incoming ? leg.source_session_id : leg.target_session_id
+    const peer = titleFor(peerId, 'Other agent')
+    const title = incoming ? peer : t('To {title}', { title: peer })
+    const canNavigate = peerId !== sessionId && (incoming || leg.source_session_id === sessionId)
+      && sessions.some(candidate => candidate.id === peerId && !candidate.archived)
+    const actionMessage = leg.id === actionLeg?.id
+    const more = crossChatLegMayHaveMoreBody(leg, snapshotCurrent) || !leg.body
+    const long = crossChatLegBodyIsLong(leg)
+    const toggle = () => {
+      if (!open && more) void loadExchange()
+      setOpen(value => !value)
+    }
+    const headerText = <Text style={[styles.asyncMessageTitle, { color: conversationPalette.title }]} numberOfLines={2}>{title}</Text>
+    return <CrossChatMessageSurface testID={`cross-chat-exchange-message-${legId}`} incoming={incoming} layoutWidth={layoutWidth}>
+      <View style={styles.asyncMessageHeader}>
+        <MessageSquareShare size={13} color={conversationPalette.participants} />
+        {canNavigate ? <Pressable accessibilityRole="link" accessibilityLabel={t('Open {title}', { title: peer })} style={styles.asyncPeerLink} hitSlop={{ top: 14, bottom: 14 }}
+          onPress={() => openTargetSession(peerId, sessionId, profileGeneration, setOpenError)}>{headerText}</Pressable> : headerText}
+        <Text style={[styles.conversationTime, { color: conversationPalette.participants }]}>{formatCrossChatTime(anchorTs || leg.created_at)}</Text>
+      </View>
+      {leg.body ? <MarkdownContent fitContent value={open || !long ? leg.body : crossChatCollapsedText(leg.body)} fontScale={fontScale} compact color={conversationPalette.body} /> : null}
+      {!leg.body ? <Text style={[styles.note, { color: conversationPalette.placeholder }]} localize>Message body available on demand.</Text> : null}
+      {more || long || open || loadError ? <ConversationControl testID={`cross-chat-message-toggle-${legId}`} palette={conversationPalette}
+        label={loading ? 'Loading messages…' : loadError ? 'Retry loading' : open ? 'Show less' : 'View message'} expanded={open}
+        onPress={loadError ? () => void loadExchange() : toggle} /> : null}
+      {actionMessage ? <Text style={[styles.note, { color: stateColor }]} localize>{skippedQueuedId ? 'Queued message removed.' : stateLabel}</Text> : null}
+      {actionMessage && !terminalStatus && queuedDelivery?.id === legId && canSkipExactDelivery ? <ConversationAction testID={`cross-chat-skip-delivery-${queuedDelivery.queued_id}`}
+        label={skipping ? 'Removing…' : 'Remove queued message'} disabled={skipping} destructive palette={conversationPalette} onPress={() => void skipQueuedDelivery()} /> : null}
+      {actionMessage && canCancel ? <ConversationAction testID={`cross-chat-cancel-exchange-${exchangeId}`} label={cancelling ? 'Ending…' : 'End conversation'}
+        disabled={cancelling} destructive palette={conversationPalette} onPress={() => void cancelExchange()} /> : null}
+      {leg.status === 'failed' || (actionMessage && failureSummary) ? <InlineError message={leg.error || failureSummary || "Couldn't complete"} /> : null}
+      {loadError || cancelError || skipError || openError ? <InlineError message={loadError || cancelError || skipError || openError} /> : null}
+    </CrossChatMessageSurface>
+  }
 
   return <CrossChatConversationSurface
     testID={`cross-chat-exchange-${exchangeId || event.id}`}
@@ -1346,7 +1424,7 @@ function ConversationLeg({
       <Text style={[styles.conversationLegTime, { color: palette.participants }]}>{formatCrossChatTime(leg.updated_at || leg.created_at)}</Text>
     </View>
     {leg.body ? conversationExpanded || expanded
-      ? <MarkdownContent value={`${visibleBody}${locallyHidden ? '…' : ''}`} compact color={palette.body} fontScale={fontScale} />
+      ? <MarkdownContent fitContent value={`${visibleBody}${locallyHidden ? '…' : ''}`} compact color={palette.body} fontScale={fontScale} />
       : <Text selectable style={[styles.conversationBody, { color: palette.body }]} localize>{visibleBody}{locallyHidden ? '…' : ''}</Text>
       : null}
     {!leg.body && mayHaveMoreBody ? <Text style={[styles.conversationPlaceholder, { color: palette.placeholder }]} localize>Message body available on demand.</Text> : null}
@@ -1508,15 +1586,17 @@ function CardAction({ testID, label, onPress, destructive = false, disabled = fa
 }
 
 const styles = StyleSheet.create({
-  asyncMessage: { minWidth: 0, marginHorizontal: 14, marginVertical: 8 },
-  asyncMessageSurface: { minWidth: 0, maxWidth: 760, paddingVertical: 10, paddingHorizontal: 13, borderWidth: 1, borderRadius: radius.md },
+  asyncMessage: { minWidth: 0, marginHorizontal: spacing.lg, marginVertical: 8 },
+  asyncMessageSurface: { minWidth: 0, borderWidth: 1, borderRadius: radius.message },
   asyncMessageHeader: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 },
-  asyncMessageTitle: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  mailboxCancel: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  asyncPeerLink: { flexShrink: 1, minWidth: 44, minHeight: 44, justifyContent: 'center' },
+  asyncMessageTitle: { flexShrink: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
   referenceList: { gap: 6, marginTop: 8 },
   referenceChip: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 },
   referenceText: { flex: 1, minWidth: 0, fontSize: 11.5, lineHeight: 16 },
   referenceStrong: { fontWeight: '800' },
-  card: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  card: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   cardHeader: { minHeight: 54, paddingHorizontal: 11, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 },
   heading: { flex: 1, minWidth: 0, gap: 3 },
   title: { fontSize: 12, lineHeight: 16, fontWeight: '800' },
@@ -1535,7 +1615,7 @@ const styles = StyleSheet.create({
   action: { minHeight: 44, maxWidth: '100%', borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center' },
   actionText: { fontSize: 11, fontWeight: '800' },
   conversationShadow: {
-    marginHorizontal: 14,
+    marginHorizontal: spacing.lg,
     marginVertical: 8,
     borderRadius: radius.md,
     shadowOffset: { width: 0, height: 8 },

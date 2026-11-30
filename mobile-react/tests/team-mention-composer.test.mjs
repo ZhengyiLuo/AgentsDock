@@ -12,7 +12,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame ??= callback => setTimeout(() => callback(Date.now()), 0)
 globalThis.cancelAnimationFrame ??= clearTimeout
 const store = create(() => ({}))
-const fixture = { store, nativeClears: 0, alerts: [], reads: [], sends: [], routeReads: [], revokes: [], skips: [], width: 390, scheme: 'dark', client: { isValidated: true, validationRevision: 1 } }
+const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyboardDismisses: 0, alerts: [], reads: [], sends: [], routeReads: [], revokes: [], skips: [], width: 390, scheme: 'dark', client: { isValidated: true, validationRevision: 1 } }
 globalThis.__teamComposerFixture = fixture
 const mocks = {
   'react-native': `import { createElement } from 'react'; const fixture=globalThis.__teamComposerFixture;
@@ -26,14 +26,15 @@ const mocks = {
     export const Alert={alert:(...args)=>fixture.alerts.push(args)}; export const ActionSheetIOS={showActionSheetWithOptions:(options,callback)=>fixture.actionSheet={options,callback}};`,
   'react-native-safe-area-context': `export const SafeAreaView='SafeAreaView'; export const useSafeAreaInsets=()=>({top:0,bottom:0,left:0,right:0});`,
   'expo-image': `export const Image='Image';`,
+  './ComposerImagePaste': `import {createElement} from 'react'; export const ComposerImagePaste=props=>createElement('ComposerImagePaste',props,props.children); export const readClipboardImages=()=>globalThis.__teamComposerFixture.readClipboard();`,
   'expo-document-picker': `export async function getDocumentAsync(){return {canceled:true}}`,
   'expo-image-picker': `export async function requestMediaLibraryPermissionsAsync(){return {granted:true}} export async function launchImageLibraryAsync(){return {canceled:true}}`,
   '@expo/ui/community/menu': `export const MenuView='MenuView';`,
-  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', File='File', Mail='Mail', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
+  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', File='File', Mail='Mail', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
   '../store/useAppStore': `export const useAppStore=globalThis.__teamComposerFixture.store; export const client=globalThis.__teamComposerFixture.client;`,
   './store/useAppearanceStore': `export const useAppearanceStore=selector=>selector({preference:'system'});`,
   '../lib/analytics': `export function trackEvent(){}`,
-  '../lib/app-keyboard': `export async function dismissAppKeyboard(){}`,
+  '../lib/app-keyboard': `export async function dismissAppKeyboard(){globalThis.__teamComposerFixture.keyboardDismisses++}`,
   './AppText': `import {forwardRef,createElement} from 'react'; export const Text='Text'; export const TextInput=forwardRef((props,ref)=>createElement('TextInput',{...props,ref}));`,
   './BackendMark': `export const BackendMark='BackendMark';`,
   './CodexPermissionMenu': `export const CodexPermissionMenu=()=>null;`,
@@ -65,6 +66,7 @@ function health() { return { ok: true, server_identity: 'local-server', server_i
 } } }
 function reset(patch = {}) {
   fixture.nativeClears = 0
+  fixture.nativeFocuses = 0; fixture.nativeBlurs = 0; fixture.keyboardDismisses = 0
   fixture.alerts.length=0; fixture.reads.length=0; fixture.sends.length=0; fixture.client.isValidated=true; fixture.client.validationRevision=1
   fixture.routeReads.length=0;fixture.revokes.length=0;fixture.skips.length=0;fixture.width=390;fixture.scheme='dark'
   fixture.client.teamNetworkGet = async (base, endpoint) => {
@@ -92,9 +94,9 @@ function reset(patch = {}) {
     ...patch,
   },true)
 }
-async function render() {
+async function render(props={}) {
   let renderer
-  await act(async()=>{renderer=TestRenderer.create(React.createElement(Composer,{sessionId:'chat',keyboardVisible:true,onSent(){},onOpenMcp(){}}),{createNodeMock:()=>({focus(){},clear(){fixture.nativeClears++},setNativeProps(){}})})})
+  await act(async()=>{renderer=TestRenderer.create(React.createElement(Composer,{sessionId:'chat',keyboardVisible:true,onSent(){},onOpenMcp(){},...props}),{createNodeMock:()=>({focus(){fixture.nativeFocuses++},blur(){fixture.nativeBlurs++},clear(){fixture.nativeClears++},setSelection(){},setNativeProps(){}})})})
   return renderer
 }
 const byID=(renderer,id)=>renderer.root.findAll(node=>typeof node.type==='string'&&node.props.testID===id)
@@ -149,6 +151,125 @@ test('composer native-host harness keeps ordinary draft typing local without tea
     assert.equal(store.getState().drafts.chat,'Ordinary message.')
     assert.deepEqual(fixture.reads,[])
     assert.equal(renderer.root.findAllByType('Modal').length,0)
+  }finally{await act(async()=>renderer.unmount())}
+})
+
+const sideChatHealth=()=>({...health(),capabilities:{...health().capabilities,side_questions:{available:true,version:2,native_context:true,sync:true,backends:['codex','claude']}}})
+const flattenStyle=style=>Object.assign({},...[style].flat(Infinity).filter(Boolean))
+for(const width of [320,390,834]){
+  test(`Side chat is beside Quick messages at ${width}pt while parent work and the draft remain untouched`,async()=>{
+    reset({health:sideChatHealth(),drafts:{chat:'Keep this main draft'},activeSessionIds:new Set(['chat'])})
+    fixture.width=width
+    let opens=0
+    const renderer=await render({onSideChat(){opens++}})
+    try{
+      const layouts=renderer.root.findAll(node=>node.type==='View'&&typeof node.props.onLayout==='function')
+      assert.equal(layouts.length,1)
+      await act(async()=>layouts[0].props.onLayout({nativeEvent:{layout:{width:width-20}}}))
+      const actions=byID(renderer,'chat-composer-actions')[0]
+      const ids=actions.findAll(node=>typeof node.type==='string'&&typeof node.props.testID==='string').map(node=>node.props.testID)
+      assert.equal(ids[ids.indexOf('chat-quick-messages')+1],'chat-side-chat')
+      assert.equal(actions.props.horizontal,true)
+      assert.equal(actions.props.keyboardShouldPersistTaps,'always')
+      assert.equal(actions.props.keyboardDismissMode,'none')
+      const pinned=byID(renderer,'chat-composer-send-actions')[0]
+      assert.equal(flattenStyle(pinned.props.style).flexShrink,0)
+      for(const id of ['chat-stop','chat-send-now','chat-send']){
+        assert.equal(actions.findAll(node=>typeof node.type==='string'&&node.props.testID===id).length,0)
+        assert.equal(pinned.findAll(node=>typeof node.type==='string'&&node.props.testID===id).length,1)
+      }
+      const side=byID(renderer,'chat-side-chat')[0]
+      const style=flattenStyle(side.props.style({pressed:false}))
+      assert.equal(style.width,44);assert.equal(style.height,44)
+      assert.notEqual(side.props.disabled,true)
+      await act(async()=>{side.props.onPressIn();side.props.onPress();side.props.onPressOut()})
+      assert.equal(opens,1)
+      assert.equal(store.getState().drafts.chat,'Keep this main draft')
+      assert.equal(byID(renderer,'chat-composer-input')[0].props.value,'Keep this main draft')
+      assert.equal(fixture.nativeClears,0);assert.equal(fixture.nativeBlurs,0);assert.equal(fixture.nativeFocuses,0);assert.equal(fixture.keyboardDismisses,0)
+      assert.deepEqual(fixture.sends,[])
+      assert.equal(store.getState().activeSessionIds.has('chat'),true)
+    }finally{await act(async()=>renderer.unmount())}
+  })
+}
+
+test('labeled composer reflows around pinned actions as the draft and split width change', async () => {
+  reset({ health: sideChatHealth(), activeSessionIds: new Set(['chat']) })
+  const renderer = await render({ onSideChat() {} })
+  try {
+    const card = renderer.root.find(node => node.type === 'View' && typeof node.props.onLayout === 'function')
+    const actions = () => byID(renderer, 'chat-composer-actions')[0]
+    const resize = (target, width) => act(async () => target.props.onLayout({ nativeEvent: { layout: { width } } }))
+    const contentStyle = () => flattenStyle(actions().props.contentContainerStyle)
+
+    await resize(card, 622)
+    await resize(actions(), 474)
+    assert.equal(contentStyle().width, 474)
+    assert.equal(byID(renderer, 'chat-send-now').length, 0)
+
+    await act(async () => store.setState({ drafts: { chat: 'New instruction' } }))
+    await resize(actions(), 418)
+    assert.equal(contentStyle().width, 418)
+    assert.equal(byID(renderer, 'chat-send-now').length, 1)
+    assert.equal(byID(renderer, 'chat-stop').length, 1)
+
+    await resize(card, 300)
+    await resize(actions(), 162)
+    assert.equal(contentStyle().width, undefined, 'phone actions retain their scrollable width')
+  } finally {
+    await act(async () => renderer.unmount())
+  }
+})
+
+test('composer Side chat stays hidden without its supported capability, provider, or owner callback',async()=>{
+  for(const [capability,backend,callback] of [[health(),'codex',true],[sideChatHealth(),'gemini',true],[sideChatHealth(),'codex',false]]){
+    reset({health:capability,sessions:[{id:'chat',title:'Mobile',backend}]})
+    const renderer=await render(callback?{onSideChat(){assert.fail('unsupported Side chat cannot open')}}:{})
+    try{assert.equal(byID(renderer,'chat-side-chat').length,0)}finally{await act(async()=>renderer.unmount())}
+  }
+})
+
+test('old Side chat callbacks reject departed chat/server scopes or lost capability',async()=>{
+  reset({health:sideChatHealth()})
+  let opens=0
+  const renderer=await render({onSideChat(){opens++}})
+  try{
+    const press=byID(renderer,'chat-side-chat')[0].props.onPress
+    for(const changedScope of [{activeProfileId:'other-profile'},{profileGeneration:2},{switchingProfileId:'other-profile'},{workspaceAdopting:true}]){
+      await act(async()=>store.setState(changedScope))
+      await act(async()=>press())
+      assert.equal(opens,0)
+      await act(async()=>store.setState({activeProfileId:'profile',profileGeneration:1,switchingProfileId:null,workspaceAdopting:false}))
+    }
+    await act(async()=>store.setState({selectedSessionId:'other-chat'}))
+    await act(async()=>press())
+    assert.equal(opens,0)
+    await act(async()=>store.setState({selectedSessionId:'chat',health:health()}))
+    assert.equal(byID(renderer,'chat-side-chat').length,0)
+    await act(async()=>press())
+    assert.equal(opens,0)
+  }finally{await act(async()=>renderer.unmount())}
+})
+
+test('Quick messages still sends only its chosen phrase beside the independent Side chat action',async()=>{
+  reset({health:sideChatHealth(),drafts:{chat:'Keep my unsent draft'}})
+  let opens=0
+  const renderer=await render({onSideChat(){opens++}})
+  try{
+    const menu=renderer.root.findAllByType('MenuView').find(node=>node.props.title==='Quick messages')
+    assert.ok(menu)
+    const action=menu.props.actions[0]
+    await act(async()=>{menu.props.onPressAction({nativeEvent:{event:action.id}});await Promise.resolve()})
+    assert.equal(fixture.sends.length,1)
+    assert.equal(fixture.sends[0][0],false)
+    assert.equal(fixture.sends[0][3].promptOverride,action.title)
+    assert.equal(fixture.sends[0][3].consumeComposer,false)
+    assert.equal(store.getState().drafts.chat,'Keep my unsent draft')
+    assert.equal(opens,0)
+    await act(async()=>byID(renderer,'chat-side-chat')[0].props.onPress())
+    assert.equal(opens,1)
+    assert.equal(fixture.sends.length,1)
+    assert.equal(store.getState().drafts.chat,'Keep my unsent draft')
   }finally{await act(async()=>renderer.unmount())}
 })
 
@@ -292,15 +413,18 @@ test('typing @@ opens the server picker, selection creates exact draft spans, an
   try{
     await type(renderer,'@')
     await type(renderer,'@@')
-    assert.match(texts(renderer),/Team Network recipient/)
-    assert.equal(renderer.root.findAllByType('Modal').length,1)
+    assert.equal(byID(renderer,'team-target-inline').length,1)
+    assert.equal(renderer.root.findAllByType('Modal').length,0)
     assert.ok(recipient(renderer))
     await act(async()=>{const select=recipient(renderer).props.onPress;select();select()})
     assert.equal(store.getState().drafts.chat,'@@Mac Studio ')
     const references=store.getState().teamReferencesBySession.chat
     assert.deepEqual(references,[{kind:'recipient',recipient_kind:'server',team_id:'team',target_id:'remote-node',display_name_snapshot:'Mac Studio',source_text_start:0,source_text_end:12,grant_intent:true}])
     assert.deepEqual(store.getState().chatReferencesBySession.chat,[])
-    assert.equal(byID(renderer,'composer-team-references').length,1)
+    assert.equal(byID(renderer,'composer-team-references').length,0)
+    const input = byID(renderer,'chat-composer-input')[0]
+    assert.ok(input.findAllByType('Text').some(node => node.children.includes('@@Mac Studio') && node.props.style?.backgroundColor))
+    assert.equal(fixture.keyboardDismisses,0)
     assert.equal(renderer.root.findAllByType('Modal').length,0)
     await type(renderer,'@@Mac Studio Please check the renderer.')
     await click(renderer,'chat-send')
@@ -311,18 +435,18 @@ test('typing @@ opens the server picker, selection creates exact draft spans, an
   }finally{await act(async()=>renderer.unmount())}
 })
 
-test('removing a server recipient revokes its structured grant but leaves the literal draft intact',async()=>{
+test('backspace at a recipient boundary removes the complete token and its grant',async()=>{
   reset()
   const renderer=await render()
   try{
-    await type(renderer,'@@')
+    await type(renderer,'ask @@')
     await act(async()=>recipient(renderer).props.onPress())
-    const remove=renderer.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Remove reference to Mac Studio')
-    assert.ok(remove)
-    await act(async()=>remove.props.onPress())
+    assert.equal(store.getState().drafts.chat,'ask @@Mac Studio ')
+    const input=byID(renderer,'chat-composer-input')[0]
+    await act(async()=>input.props.onSelectionChange({nativeEvent:{selection:{start:16,end:16}}}))
+    await type(renderer,'ask @@Mac Studi ')
     assert.deepEqual(store.getState().teamReferencesBySession.chat,[])
-    assert.equal(store.getState().drafts.chat,'@@Mac Studio ')
-    assert.equal(byID(renderer,'composer-team-references').length,0)
+    assert.equal(store.getState().drafts.chat,'ask ')
     await click(renderer,'chat-send')
     assert.deepEqual(fixture.sends[0][3].teamReferences,[])
   }finally{await act(async()=>renderer.unmount())}
@@ -361,38 +485,135 @@ function withLocalChats(){
   return value
 }
 
-test('fast @@ wins over the single-@ picker even when local chat routing is enabled',async()=>{
+for(const entry of ['button','second @'])test(`local picker switches to Team Network via ${entry} within the same composer`,async()=>{
   reset({health:withLocalChats()})
   const renderer=await render()
   try{
     await type(renderer,'@')
-    assert.equal(renderer.root.findAllByType('Modal').length,0)
-    await type(renderer,'@@')
-    await act(async()=>new Promise(resolve=>setTimeout(resolve,280)))
-    assert.equal(byID(renderer,'team-target-search').length,1)
+    assert.equal(byID(renderer,'chat-target-inline').length,1)
     assert.equal(byID(renderer,'chat-target-search').length,0)
-    assert.equal(renderer.root.findAllByType('Modal').length,1)
-  }finally{await act(async()=>renderer.unmount())}
-})
-
-for(const entry of ['button','second @'])test(`local chat picker switches to servers via ${entry} only after its iOS sheet dismisses`,async()=>{
-  reset({health:withLocalChats()})
-  const renderer=await render()
-  try{
-    await type(renderer,'@')
-    await act(async()=>new Promise(resolve=>setTimeout(resolve,280)))
-    assert.equal(byID(renderer,'chat-target-search').length,1)
-    const dismiss=renderer.root.findByType('Modal').props.onDismiss
     if(entry==='button')await click(renderer,'chat-target-team-network')
-    else await act(async()=>byID(renderer,'chat-target-search')[0].props.onChangeText('@Mac'))
-    assert.equal(renderer.root.findAllByType('Modal').length,0,'Two native sheets must not compete')
-    await act(async()=>dismiss())
-    assert.equal(byID(renderer,'team-target-search').length,1)
+    else await type(renderer,'@@Mac')
+    assert.equal(renderer.root.findAllByType('Modal').length,0)
+    assert.equal(byID(renderer,'team-target-inline').length,1)
+    assert.equal(byID(renderer,'team-target-search').length,0)
     assert.ok(recipient(renderer))
     await act(async()=>recipient(renderer).props.onPress())
     assert.equal(store.getState().drafts.chat,'@@Mac Studio ')
     assert.equal(store.getState().teamReferencesBySession.chat.length,1)
+    assert.equal(fixture.keyboardDismisses,0)
   }finally{await act(async()=>renderer.unmount())}
+})
+
+test('selected @ remains inline between emoji and suffix and sends exact UTF-16 offsets',async()=>{
+  resetRoutes()
+  const renderer=await render()
+  try{
+    await type(renderer,'🧭  tail')
+    const input=()=>byID(renderer,'chat-composer-input')[0]
+    await act(async()=>input().props.onSelectionChange({nativeEvent:{selection:{start:3,end:3}}}))
+    await type(renderer,'🧭 @tar tail')
+    await click(renderer,'chat-target-target')
+    const expected='🧭 @Chat target tail'
+    assert.equal(store.getState().drafts.chat,expected)
+    assert.equal(byID(renderer,'chat-target-inline').length,0)
+    assert.equal(byID(renderer,'composer-chat-references').length,0)
+    assert.ok(input().findAllByType('Text').some(n=>n.children.includes('@Chat target') && n.props.style?.backgroundColor))
+    await type(renderer,'Here: '+expected)
+    await click(renderer,'chat-send')
+    assert.deepEqual(fixture.sends[0][3].chatReferences,[{session_id:'target',display_title_snapshot:'Chat target',source_text_start:9,source_text_end:21,action:'route',grant_intent:true}])
+    assert.equal(fixture.sends[0][3].admittedDraft,'Here: '+expected)
+  }finally{await act(async()=>renderer.unmount())}
+})
+
+test('native image paste stages once for this chat, preserves its text, and prevents a partial send',async()=>{
+  const uploads=[]
+  reset({drafts:{chat:'Keep this note'}, attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  try{
+    const receiver=renderer.root.findByType('ComposerImagePaste')
+    assert.equal(receiver.props.enabled,true)
+    const pasted={uri:'file:///private/tmp/example.png',name:'Pasted image.png',type:'image/png',size:530}
+    await act(async()=>receiver.props.onPreparing(true))
+    assert.equal(byID(renderer,'composer-image-preparing').length,1)
+    assert.equal(byID(renderer,'chat-send')[0].props.disabled,true)
+    await act(async()=>{receiver.props.onImagePaste(pasted);receiver.props.onPreparing(false)})
+    assert.deepEqual(uploads,[[[pasted],1,'chat']])
+    assert.equal(store.getState().drafts.chat,'Keep this note')
+    assert.equal(fixture.sends.length,0)
+    assert.equal(fixture.nativeClears,0)
+    assert.equal(byID(renderer,'composer-image-preparing').length,0)
+    await act(async()=>store.setState({selectedSessionId:'another'}))
+    await act(async()=>receiver.props.onImagePaste(pasted))
+    assert.equal(uploads.length,1)
+  }finally{await act(async()=>renderer.unmount())}
+})
+
+test('Paste image from Add uses the same attachment path and ignores a stale clipboard read',async()=>{
+  const uploads=[]
+  reset({attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  const image={uri:'file:///private/tmp/photo.jpg',name:'Pasted image.jpeg',type:'image/jpeg',size:1536}
+  const invoke=async()=>{
+    await click(renderer,'chat-attach')
+    const options=fixture.actionSheet.options.options
+    assert.ok(options.includes('Paste image'))
+    await act(async()=>fixture.actionSheet.callback(options.indexOf('Paste image')))
+  }
+  try{
+    fixture.readClipboard=async()=>({files:[image],failures:0})
+    await invoke()
+    assert.deepEqual(uploads,[[[image],1,'chat']])
+    fixture.readClipboard=async()=>({files:[],failures:0})
+    await invoke()
+    assert.match(JSON.stringify(fixture.alerts),/No image on the clipboard/)
+    let resolve
+    fixture.readClipboard=()=>new Promise(accept=>{resolve=accept})
+    await invoke()
+    await act(async()=>store.setState({profileGeneration:2}))
+    await act(async()=>resolve({files:[image],failures:0}))
+    assert.equal(uploads.length,1)
+    assert.deepEqual(fixture.sends,[])
+  }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
+})
+
+test('a mixed clipboard batch keeps the readable images and reports the failed image',async()=>{
+  const uploads=[]
+  reset({attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  try{
+    const image={uri:'file:///ok.jpg',name:'Pasted image.jpg',type:'image/jpeg'}
+    fixture.readClipboard=async()=>({files:[image],failures:1})
+    await click(renderer,'chat-attach')
+    await act(async()=>fixture.actionSheet.callback(fixture.actionSheet.options.options.indexOf('Paste image')))
+    assert.deepEqual(uploads,[[[image],1,'chat']])
+    assert.match(JSON.stringify(fixture.alerts),/Could not paste image/)
+    assert.equal(fixture.sends.length,0)
+  }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
+})
+
+test('a pending paste releases its Send guard during a failed switch and cannot land on a remounted composer',async()=>{
+  const uploads=[]
+  reset({drafts:{chat:'A draft'},attachFiles:(...args)=>uploads.push(args)})
+  const first=await render()
+  let second
+  try{
+    const receiver=first.root.findByType('ComposerImagePaste')
+    await act(async()=>receiver.props.onPreparing(true))
+    await act(async()=>store.setState({switchingProfileId:'other'}))
+    await act(async()=>receiver.props.onPreparing(false))
+    await act(async()=>store.setState({switchingProfileId:null}))
+    assert.equal(byID(first,'chat-send')[0].props.disabled,false)
+    let resolve
+    fixture.readClipboard=()=>new Promise(accept=>{resolve=accept})
+    await click(first,'chat-attach')
+    await act(async()=>fixture.actionSheet.callback(fixture.actionSheet.options.options.indexOf('Paste image')))
+    await act(async()=>first.unmount())
+    second=await render()
+    await act(async()=>resolve({files:[{uri:'file:///old.png',name:'old.png'}],failures:0}))
+    assert.deepEqual(uploads,[])
+    assert.equal(byID(second,'chat-send')[0].props.disabled,false)
+  }finally{delete fixture.readClipboard;if(second)await act(async()=>second.unmount());else await act(async()=>first.unmount())}
 })
 
 test('Add menu exposes a direct server recipient picker without requiring typed sigils',async()=>{
@@ -597,6 +818,62 @@ test('same-tick queued Save submits once and reconnect preserves unsaved editor 
     assert.equal(updates.length,1)
     await act(async()=>pending.resolve(true))
   }finally{await act(async()=>renderer.unmount())}
+})
+
+test('queue editor picks a granted chat and @@ inbox inline, keeps keyboard and preserves UTF-16 spans on Save', async () => {
+  const turn = { queued_id: 'user', session_id: 'chat', prompt: 'Old text', file_ids: [] }
+  const updates = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } }, updateQueued: async (...args) => { updates.push(args); return true } })
+  const { renderer } = await renderQueue()
+  const input = () => byID(renderer, 'queued-editor-user')[0]
+  try {
+    const edit = renderer.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === 'Edit queued message')
+    await act(async () => edit.props.onPress())
+    await act(async () => input().props.onChangeText('  🚀 @'))
+    assert.equal(byID(renderer, 'chat-target-inline').length, 1)
+    assert.equal(byID(renderer, 'chat-target-search').length, 0)
+    assert.equal(byID(renderer, 'chat-target-new').length, 0)
+    await click(renderer, 'chat-target-target')
+    assert.equal(byID(renderer, 'chat-target-inline').length, 0)
+    assert.match(texts(renderer), /@Chat target/)
+    // Ordinary route mentions no longer duplicate their inline title in a shelf.
+    assert.equal(byID(renderer, 'queued-chat-references-user').length, 0)
+    await act(async () => input().props.onChangeText('  🚀 @Chat target @@Mac'))
+    assert.equal(renderer.root.findAllByType('Modal').length, 0)
+    await act(async () => recipient(renderer).props.onPress())
+    await click(renderer, 'queued-save-user')
+    assert.equal(fixture.keyboardDismisses, 0)
+    assert.equal(updates.length, 1)
+    const [session, queued, prompt, chats, generation, teams] = updates[0]
+    assert.deepEqual([session, queued, generation], ['chat', 'user', 1])
+    assert.equal(prompt, '🚀 @Chat target @@Mac Studio')
+    assert.deepEqual(chats.map(r => [r.session_id, r.action, r.grant_intent, prompt.slice(r.source_text_start,r.source_text_end)]),
+      [['target', 'route', true, '@Chat target']])
+    assert.deepEqual(teams.map(r => [r.target_id, prompt.slice(r.source_text_start, r.source_text_end)]), [['remote-node', '@@Mac Studio']])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('queue editing rejects a revoked grant at selection and rechecks a newly selected route at Save', async () => {
+  const turn = { queued_id: 'user', session_id: 'chat', prompt: 'Old text', file_ids: [] }
+  const updates = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } }, updateQueued: async (...args) => { updates.push(args); return true } })
+  const { renderer } = await renderQueue()
+  try {
+    const edit = renderer.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === 'Edit queued message')
+    await act(async () => edit.props.onPress())
+    await act(async () => byID(renderer, 'queued-editor-user')[0].props.onChangeText('Ask @'))
+    const stale = byID(renderer, 'chat-target-target')[0].props.onPress
+    await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [], max_routes: 2 } } }))
+    await act(async () => stale())
+    assert.equal(byID(renderer, 'queued-editor-user')[0].props.value, 'Ask @')
+    await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [route()], max_routes: 2 } } }))
+    await click(renderer, 'chat-target-target')
+    await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [], max_routes: 2 } } }))
+    await click(renderer, 'queued-save-user')
+    assert.equal(updates.length, 0)
+    assert.equal(fixture.alerts.at(-1)?.[0], 'Chat access changed')
+    assert.equal(byID(renderer, 'queued-editor-user').length, 1)
+  } finally { await act(async () => renderer.unmount()) }
 })
 
 test('offline remote server inbox remains selectable and its offline state is explained',async()=>{

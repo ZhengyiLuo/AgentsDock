@@ -10,10 +10,11 @@ import ts from 'typescript'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const mocks = {
-  'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Alert={alert(...args){globalThis.__serverAlert=args}}; export const Platform={get OS(){return globalThis.__serverPlatform??'ios'}}; export const StyleSheet={create:x=>x,hairlineWidth:1};`,
+  'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Keyboard={addListener:(name,callback)=>{globalThis.__serverKeyboardListener={name,callback};return {remove(){globalThis.__serverKeyboardListener=null}}}}; export const Alert={alert(...args){globalThis.__serverAlert=args}}; export const Platform={get OS(){return globalThis.__serverPlatform??'ios'}}; export const StyleSheet={create:x=>x,hairlineWidth:1};`,
   '@expo/ui/community/menu': `export const MenuView='Menu';`,
   'react-native-screens': `export const ScreenStack='ScreenStack',ScreenStackItem='ScreenStackItem';`,
-  'react-native-safe-area-context': `export const SafeAreaView='SafeArea';`,
+  'react-native-keyboard-controller': `export const KeyboardAwareScrollView='Scroll';`,
+  'react-native-safe-area-context': `export const SafeAreaView='SafeArea'; export const useSafeAreaInsets=()=>({top:0,left:0,right:0,bottom:34});`,
   'react-native-svg': `export default 'Svg'; export const Circle='Circle',Text='SvgText';`,
   'lucide-react-native': `export const ArrowLeft='ArrowLeft',Check='Check',ChevronDown='ChevronDown',MoreHorizontal='MoreHorizontal',Pencil='Pencil',Plus='Plus',ScanLine='ScanLine',Server='Server',Wifi='Wifi',X='X';`,
   './ServerQrScanner': `export const ServerQrScanner='Scanner';`,
@@ -43,6 +44,79 @@ const profile = { id: 'saved', name: 'Saved server', serverUrl: 'http://127.0.0.
 const noActions = { onSwitchProfile: async () => true, onTestConnection: async () => ({ ok: true, server_identity: 'test-identity' }),
   onCreateProfile: async () => 'created', onUpdateProfile: async () => {}, onRemoveProfile: async () => {} }
 
+test('server fields use focus-aware scrolling and Next reaches the secure token without dismissing the keyboard', async () => {
+  let tree
+  const focused = []
+  await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+    profiles: [], activeProfileId: null, initialMode: 'add', ...noActions,
+  }), { createNodeMock: node => node.type === 'Input' ? { focus: () => focused.push(node.props.testID) } : null }) })
+  try {
+    const scroll = tree.root.findByType('Scroll')
+    assert.equal(scroll.props.testID, 'server-profile-scroll')
+    assert.equal(scroll.props.mode, 'layout', 'native formSheet requires a real scroll-content spacer, not competing insets')
+    assert.equal(scroll.props.bottomOffset, 40, 'caret clearance also protects the secure field padding')
+    assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, false, 'one keyboard inset owner')
+    assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled')
+    for (const id of ['server-profile-name', 'server-profile-url']) {
+      assert.equal(input(tree, id).props.returnKeyType, 'next')
+      assert.equal(input(tree, id).props.submitBehavior, 'submit')
+      await act(async () => input(tree, id).props.onSubmitEditing())
+    }
+    assert.deepEqual(focused, ['server-profile-url', 'server-profile-token'])
+    const token = input(tree, 'server-profile-token')
+    assert.equal(token.props.secureTextEntry, true)
+    assert.equal(token.props.returnKeyType, 'done')
+    await act(async () => token.props.onChangeText('unsent-test-token'))
+    assert.equal(input(tree, 'server-profile-token').props.value, 'unsent-test-token')
+    assert.equal(button(tree, 'Add').props.disabled, true)
+  } finally { await act(async () => tree.unmount()) }
+})
+
+test('iOS formSheet exposes header and scroll as direct native children and keeps bottom clearance in content', async () => {
+  let tree
+  try {
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesSheet, {
+      profiles: [], activeProfileId: null, initialMode: 'add', visible: true, onClose() {}, ...noActions,
+    })) })
+    const nativeStack = tree.toJSON().children.find(node => node.type === 'ScreenStack')
+    const nativeSheet = nativeStack.children.find(node => node.props.screenId === 'servers-drawer')
+    assert.deepEqual(nativeSheet.children.map(node => node.type), ['View', 'Scroll'], 'no RNCSafeAreaView may hide header/scroll from native formSheet discovery')
+    const [header, scroll] = nativeSheet.children
+    assert.equal(header.props.collapsable, false, 'header must retain its own native view')
+    assert.equal(scroll.props.mode, 'layout')
+    assert.equal(Object.assign({}, ...scroll.props.contentContainerStyle).paddingBottom, 24 + 34)
+    assert.equal(tree.root.findAllByType('SafeArea').length, 0, 'ScreenStackItem supplies the native safe-area root')
+  } finally { if (tree) await act(async () => tree.unmount()) }
+})
+
+test('settled keyboard and sheet layout coalesce a focus recheck and cancel it on dismissal', async () => {
+  let tree, checks = 0, pending = null
+  const previousRAF = globalThis.requestAnimationFrame
+  const previousCancelRAF = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = callback => { pending = callback; return 1 }
+  globalThis.cancelAnimationFrame = () => { pending = null }
+  try {
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+      profiles: [], activeProfileId: null, initialMode: 'add', ...noActions,
+    }), { createNodeMock: node => node.type === 'Scroll' ? { assureFocusedInputVisible: () => { checks++ } } : null }) })
+    assert.equal(globalThis.__serverKeyboardListener.name, 'keyboardDidChangeFrame')
+    tree.root.findByType('Scroll').props.onLayout()
+    globalThis.__serverKeyboardListener.callback()
+    assert.equal(checks, 0)
+    pending()
+    assert.equal(checks, 1)
+    globalThis.__serverKeyboardListener.callback()
+    await act(async () => tree.unmount())
+    tree = null
+    assert.equal(pending, null)
+    assert.equal(globalThis.__serverKeyboardListener, null)
+  } finally {
+    if (tree) await act(async () => tree.unmount())
+    globalThis.requestAnimationFrame = previousRAF
+    globalThis.cancelAnimationFrame = previousCancelRAF
+  }
+})
+
 test('Android uses a modal without native formSheet touch offsets and resets on dismissal', async () => {
   globalThis.__serverPlatform = 'android'
   let tree, closed = 0
@@ -53,6 +127,8 @@ test('Android uses a modal without native formSheet touch offsets and resets on 
     assert.ok(input(tree, 'server-profiles-android-sheet'))
     assert.equal(tree.root.findByType('Scroll').props.keyboardShouldPersistTaps, 'handled')
     assert.equal(tree.root.findByType('Scroll').props.keyboardDismissMode, 'on-drag')
+    assert.equal(tree.root.findByType('Scroll').props.mode, 'insets', 'Android retains its existing inset-based keyboard behavior')
+    assert.equal(Object.assign({}, ...tree.root.findByType('Scroll').props.contentContainerStyle).paddingBottom, 24, 'Android keeps safe-area padding solely on its existing sheet wrapper')
     await act(async () => input(tree, 'server-profile-name').props.onChangeText('Unsaved'))
     await act(async () => tree.root.findByType('Modal').props.onRequestClose())
     assert.equal(closed, 1)
@@ -63,6 +139,105 @@ test('Android uses a modal without native formSheet touch offsets and resets on 
   } finally {
     if (tree) await act(async () => tree.unmount())
     delete globalThis.__serverPlatform
+  }
+})
+
+test('Test reveals only its own settled result once, preserves saved credentials, and cancels stale layout callbacks', async () => {
+  let tree, rejectTest = false, deferredResolve = null, deferTest = false, nextFrame = 0
+  const frames = new Map(), scrolls = [], requests = []
+  const previousRAF = globalThis.requestAnimationFrame
+  const previousCancelRAF = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = callback => { const id = ++nextFrame; frames.set(id, callback); return id }
+  globalThis.cancelAnimationFrame = id => frames.delete(id)
+  const flushFrame = () => { const batch = [...frames.values()]; frames.clear(); for (const callback of batch) callback() }
+  const pressTest = () => input(tree, 'server-profile-test').props.onPress()
+  const resultLayout = () => input(tree, 'server-profile-test-result').props.onLayout
+  try {
+    await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
+      profiles: [profile], activeProfileId: profile.id, initialMode: 'edit-active', ...noActions,
+      onTestConnection: async request => {
+        requests.push(request)
+        if (rejectTest) throw new Error('Connection refused')
+        if (deferTest) return await new Promise(resolve => { deferredResolve = resolve })
+        return { ok: true, server_identity: profile.serverIdentity }
+      },
+    }), { createNodeMock: node => node.type === 'Scroll' ? { scrollToEnd: options => scrolls.push(options) } : null }) })
+    assert.equal(input(tree, 'server-profile-token').props.value, '')
+    await act(async () => pressTest())
+    assert.equal(requests[0].profileId, profile.id)
+    assert.equal(Object.hasOwn(requests[0], 'accessToken'), false, 'blank saved token must use the existing profile credential')
+    assert.equal(frames.size, 0, 'no scroll before the native result layout')
+    const firstLayout = resultLayout()
+    firstLayout(); firstLayout()
+    assert.equal(frames.size, 1, 'duplicate native layout events coalesce')
+    flushFrame()
+    firstLayout()
+    assert.equal(frames.size, 0, 'consumed result lease cannot replay')
+    assert.deepEqual(scrolls, [{ animated: false }])
+
+    rejectTest = true
+    await act(async () => pressTest())
+    const failedLayout = input(tree, 'server-profile-feedback').props.onLayout
+    failedLayout()
+    assert.equal(frames.size, 1, 'a settled failed Test also exposes its retry result')
+    await act(async () => input(tree, 'server-profile-url').props.onChangeText('http://changed.invalid:7850'))
+    assert.equal(frames.size, 0, 'editing the connection cancels the pending reveal')
+    failedLayout()
+    assert.equal(frames.size, 0)
+
+    rejectTest = false
+    deferTest = true
+    await act(async () => pressTest())
+    input(tree, 'server-profile-scroll').props.onScrollBeginDrag()
+    await act(async () => deferredResolve({ ok: true, server_identity: profile.serverIdentity }))
+    const draggedPendingLayout = resultLayout()
+    draggedPendingLayout()
+    assert.equal(frames.size, 0, 'dragging while Test is pending opts out of its later result reveal')
+    assert.equal(scrolls.length, 1)
+
+    deferTest = false
+    await act(async () => pressTest())
+    const draggedFrameLayout = resultLayout()
+    draggedFrameLayout()
+    assert.equal(frames.size, 1, 'a new explicit Test restores its own reveal allowance')
+    input(tree, 'server-profile-scroll').props.onScrollBeginDrag()
+    assert.equal(frames.size, 0, 'dragging after layout cancels the scheduled reveal')
+    draggedFrameLayout()
+    flushFrame()
+    assert.equal(frames.size, 0, 'a duplicate result layout cannot override a user drag')
+    assert.equal(scrolls.length, 1)
+
+    await act(async () => pressTest())
+    const oldLayout = resultLayout()
+    deferTest = true
+    await act(async () => pressTest())
+    oldLayout()
+    assert.equal(frames.size, 0, 'an older result cannot reveal a newer pending request')
+    await act(async () => deferredResolve({ ok: true, server_identity: profile.serverIdentity }))
+    const latestLayout = resultLayout()
+    latestLayout()
+    assert.equal(frames.size, 1)
+    await act(async () => input(tree, 'server-editor-back').props.onPress())
+    assert.equal(frames.size, 0, 'leaving the editor cancels the pending result frame')
+    latestLayout()
+    assert.equal(frames.size, 0)
+
+    await act(async () => button(tree, 'Add server').props.onPress())
+    await act(async () => input(tree, 'server-profile-url').props.onChangeText('http://new.invalid:7850'))
+    deferTest = false
+    await act(async () => pressTest())
+    const dismissingLayout = resultLayout()
+    dismissingLayout()
+    await act(async () => tree.unmount())
+    tree = null
+    assert.equal(frames.size, 0, 'sheet unmount cancels the RAF')
+    dismissingLayout()
+    assert.equal(frames.size, 0, 'late native layout cannot act after dismissal')
+    assert.equal(scrolls.length, 1)
+  } finally {
+    if (tree) await act(async () => tree.unmount())
+    globalThis.requestAnimationFrame = previousRAF
+    globalThis.cancelAnimationFrame = previousCancelRAF
   }
 })
 
@@ -274,25 +449,35 @@ for (const initialMode of ['add', 'edit-active']) {
   })
 }
 
-for (const outcome of ['success', 'failed', 'dismissed']) {
-  test(`server row ${outcome} only closes the current drawer after successful switching`, async () => {
-    let tree, finish, closed = 0
+for (const outcome of ['success', 'superseded', 'failed', 'dismissed']) {
+  test(`server selection (${outcome}) closes only after success, and reports errors inline`, async () => {
+    let tree, resolveSwitch, rejectSwitch, closed = 0
     await act(async () => { tree = TestRenderer.create(React.createElement(ServerProfilesManager, {
       profiles: [profile], activeProfileId: 'other', ...noActions,
-      onSwitchProfile: () => new Promise(resolve => { finish = resolve }),
+      onSwitchProfile: () => new Promise((resolve, reject) => { resolveSwitch = resolve; rejectSwitch = reject }),
       onSelected: () => { closed++ },
     })) })
-    await act(async () => button(tree, 'Use Saved server').props.onPress())
-    assert.equal(closed, 0)
-    assert.equal(button(tree, 'Use Saved server').props.disabled, true)
-    if (outcome === 'dismissed') await act(async () => tree.unmount())
-    await act(async () => finish(outcome !== 'failed'))
-    assert.equal(closed, outcome === 'success' ? 1 : 0)
-    if (outcome === 'failed') {
-      assert.match(JSON.stringify(tree.toJSON()), /was not activated/)
+    try {
+      await act(async () => button(tree, 'Use Saved server').props.onPress())
+      assert.equal(closed, 0)
+      assert.equal(button(tree, 'Use Saved server').props.disabled, true)
+      if (outcome === 'dismissed') await act(async () => tree.unmount())
+      const error = 'Failed to install the selected connection.'
+      await act(async () => {
+        if (outcome === 'failed') rejectSwitch(new Error(error))
+        else resolveSwitch(outcome !== 'superseded')
+      })
+      assert.equal(closed, outcome === 'success' ? 1 : 0)
+      if (outcome === 'dismissed') return
       assert.equal(button(tree, 'Use Saved server').props.disabled, false)
-    }
-    if (outcome !== 'dismissed') await act(async () => tree.unmount())
+      if (outcome === 'failed') {
+        const feedback = input(tree, 'server-profile-feedback')
+        assert.equal(feedback.props.accessibilityRole, 'alert')
+        assert.equal(feedback.findByType('Text').props.children, error)
+      } else {
+        assert.equal(tree.root.findAllByProps({ testID: 'server-profile-feedback' }).length, 0)
+      }
+    } finally { if (outcome !== 'dismissed') await act(async () => tree.unmount()) }
   })
 }
 

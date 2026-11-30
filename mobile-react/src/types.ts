@@ -693,6 +693,42 @@ export interface TeamReference {
   grant_intent: true
 }
 
+export type ChatInboxState = 'unread' | 'read' | 'cancelled' | 'deleted'
+
+export interface ChatInboxMessage {
+  message_id: string
+  conversation_id: string
+  conversation_mode: 'async_route_v1'
+  delivery_mode: 'mailbox'
+  source_session_id: string
+  source_title: string
+  target_session_id: string
+  state: ChatInboxState
+  created_at: string
+  received_at: string | null
+  read_at: string | null
+  reply_to_message_id: string | null
+  body: string
+  body_chars: number
+  body_sha256: string
+  message_revision: number
+}
+
+export interface ChatInboxPage {
+  session_id: string
+  messages: ChatInboxMessage[]
+  next_cursor: string | null
+  has_more: boolean
+  senders: Array<{ source_session_id: string; source_title: string; unread_count: number }>
+}
+
+export interface ChatInboxDeleteReceipt {
+  ok: true
+  session_id: string
+  message_id: string
+  state: 'deleted'
+}
+
 export interface CrossChatHandoffSummary {
   id: string
   kind: ChatReferenceAction
@@ -701,6 +737,8 @@ export interface CrossChatHandoffSummary {
   target_session_id: string
   action: ChatReferenceAction
   conversation_mode?: 'async_route_v1' | null
+  delivery_mode?: 'mailbox' | null
+  inbox_state?: ChatInboxState | null
   conversation_id?: string | null
   message_id?: string | null
   status: string
@@ -713,6 +751,9 @@ export interface CrossChatHandoffSummary {
 }
 
 export interface CrossChatHandoff extends CrossChatHandoffSummary {
+  target_body?: string | null
+  message_edited_by_user?: boolean | null
+  message_revision?: number | null
   body: string
   body_chars: number
   body_sha256: string
@@ -866,6 +907,13 @@ export interface Event {
   cross_chat_envelope_id?: string | null
   watch_id?: string | null
   conversation_mode?: 'async_route_v1' | null
+  delivery_mode?: 'mailbox' | null
+  inbox_state?: ChatInboxState | null
+  message_body?: string | null
+  reply_to_message_id?: string | null
+  received_at?: string | null
+  message_edited_by_user?: boolean | null
+  message_revision?: number | null
   conversation_id?: string | null
   message_id?: string | null
   correlation_id?: string | null
@@ -1225,7 +1273,19 @@ export interface AgentTeamMailCapability extends ServerCapability {
   }
 }
 
+export interface SideQuestionsCapability {
+  available: boolean
+  version: number
+  backends: Array<'codex' | 'claude'>
+  max_question_chars: number
+  native_context?: boolean
+  sync?: boolean
+  multiple?: boolean
+  runtime_settings?: boolean
+}
+
 export interface HealthCapabilities {
+  side_questions?: SideQuestionsCapability
   opencode_backend?: { available?: boolean; version?: number; permission_modes?: string[] }
   gemini_backend?: { available?: boolean; version?: number; client_capability?: string; permission_modes?: string[]; features?: Record<string, boolean> }
   codex_provider_v1?: { available?: boolean; per_chat?: boolean; per_chat_models?: boolean }
@@ -1247,7 +1307,7 @@ export interface HealthCapabilities {
   team_hub_v1?: TeamHubV1Capability
   server_updates?: ServerUpdatesCapability
   working_directory_completion?: WorkingDirectoryCompletionCapability
-  [key: string]: JsonValue | InteractiveProviderCapability | CursorBackendCapability | ScheduledJobsCapability | AgentEmergencyAlertsCapability | ProviderJobsAccessControlCapability | AgentTeamMailCapability | CrossChatHandoffsCapability | TeamHubV1Capability | ServerUpdatesCapability | WorkingDirectoryCompletionCapability | undefined
+  [key: string]: JsonValue | SideQuestionsCapability | InteractiveProviderCapability | CursorBackendCapability | ScheduledJobsCapability | AgentEmergencyAlertsCapability | ProviderJobsAccessControlCapability | AgentTeamMailCapability | CrossChatHandoffsCapability | TeamHubV1Capability | ServerUpdatesCapability | WorkingDirectoryCompletionCapability | undefined
 }
 
 export interface Health {

@@ -160,3 +160,18 @@ const digestTagged = event(1, 'turn_started', { purpose: 'handoff_digest_deliver
 assert.equal(projectTimeline([digestTagged], []).length, 0, 'the historical cross-chat exception must not change digest suppression')
 
 console.log('imported cross-chat delivery regressions passed')
+
+const currentHeader = prompt('reply').replace('origin=route from=', 'origin=route mode=async_route_v1 from=')
+const editedHeader = currentHeader.replace('[Source user instruction —', '[Server provenance: the recipient user edited this queued message; sender identity and routing permissions are unchanged.]\n[Source user instruction —')
+for (const backend of ['codex', 'claude'] as const) {
+  const start = event(1, 'turn_started', { backend, prompt: editedHeader })
+  const delivery = importedCrossChatDelivery(start)
+  assert.equal(delivery?.editedByUser, true)
+  assert.equal(delivery?.sender, 'AgentsDock Sept')
+  assert.equal(delivery?.body, 'The renderer audit is complete.')
+  for (const user of [{ provider_user_authored: true }, { clientUserMessageId: 'real-input' }, { provider_origin: { kind: 'human' } }]) {
+    const authored = { ...start, ...user }
+    assert.equal(importedCrossChatDelivery(authored), null)
+    assert.ok(projectTimeline([authored], [])[0]?.kind === 'message', 'a human-authored pasted wrapper stays a normal turn')
+  }
+}

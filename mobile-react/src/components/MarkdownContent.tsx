@@ -28,6 +28,7 @@ export function MarkdownContent({
   value,
   fontScale = 1,
   compact = false,
+  fitContent = false,
   color,
   inlineChatReferences = EMPTY_CHAT_REFERENCES,
   sourceSessionId,
@@ -36,6 +37,7 @@ export function MarkdownContent({
   value: string
   fontScale?: number
   compact?: boolean
+  fitContent?: boolean
   color?: string
   inlineChatReferences?: readonly ChatReference[]
   sourceSessionId?: string
@@ -43,15 +45,22 @@ export function MarkdownContent({
 }) {
   const colors = usePalette()
   const textColor = color ?? colors.text
-  const markdownStyle = useMemo(
-    () => createMarkdownStyle(color === undefined ? colors : { ...colors, text: color }, fontScale, compact),
-    [colors, color, compact, fontScale],
-  )
   const prepared = useMemo(
     () => prepareInlineRouteMarkdown(value, inlineChatReferences, sourceSessionId),
     [inlineChatReferences, sourceSessionId, value],
   )
   const ast = useMemo(() => stableMarkdownAst(prepared.text, mathMarkdown), [prepared.text])
+  const fitParagraphs = fitContent && ast.every(node => node.type === 'paragraph')
+  const markdownStyle = useMemo(() => {
+    const style = createMarkdownStyle(color === undefined ? colors : { ...colors, text: color }, fontScale, compact)
+    // The Markdown library stretches paragraphs and our selectable text fills wrapped lists.
+    // A paragraph-only message can use its measured text width inside a conversation card.
+    if (fitParagraphs) {
+      style.paragraph = { ...style.paragraph, width: 'auto', alignSelf: 'flex-start', maxWidth: '100%' }
+      style.textgroup = { ...style.textgroup, width: 'auto' }
+    }
+    return style
+  }, [colors, color, compact, fontScale, fitParagraphs])
   const defaultMathFontSize = scaleChatFont(compact ? 12 : 15.5, fontScale)
   const openLink = useCallback((url: string) => {
     void Linking.openURL(url).catch(() => undefined)

@@ -1,5 +1,140 @@
 # Public development log
 
+## 2026-11-30 — Image paste and the unfolded Duo toolbar
+
+- Paste a copied image in the iOS message box with the system Paste command or
+  Command-V. Images enter the same attachment tray as photos and files. The
+  draft stays editable and Send waits for the upload. The Add menu also
+  offers **Paste image**.
+- The unfolded Duo moves Refresh, Find, Files, context usage, provider status
+  and Live to the right rail. Side chat stays at the bottom. The header takes
+  the actions back when folding or the keyboard leaves insufficient space.
+
+## 2026-11-29 — Mobile cross-chat messages and saved Side chats
+
+- Mobile shows outgoing cross-chat messages in purple on the left. Incoming
+  mail appears in purple on the right as soon as it arrives. Adjacent mail
+  from the same chat shares a sender heading and can be expanded individually.
+- Type `@` or `@@` in the message box to choose a chat or Team Network
+  recipient. The selected name stays highlighted in the text, including when
+  editing a queued message.
+- Codex and Claude chats can each keep multiple Side chats. The tab strip
+  preserves each conversation, its draft and its running status on the Duo
+  side panel and in the folded phone layout.
+- The archive from `ede7adf2` passed the iOS 27.2 Duo checks in both themes.
+  App Store Connect confirmed **0.1.4 (203)** is available to Zenith Tester.
+
+## 2026-11-29 — Mobile chat navigation and Side chat placement
+
+- The open Duo has its Side chat button at the bottom of the right rail. The
+  button moves clear of the keyboard when typing.
+- Opening Codex Running and receiving status updates preserve the current
+  reading position. An earlier send no longer scrolls later messages into view.
+- A pending send follows its original chat. Switching chats keeps any failure
+  and retry draft there. A requested server switch proceeds after outstanding
+  sends settle, without a warning or a second tap.
+- On the iOS 27.2 Duo simulator, native taps opened and closed Side chat with
+  either keyboard visible. The divider resized the pane and the composer entry
+  worked when the device folded. Repeated visits to Codex Running, a late send
+  acknowledgement and toggling the goal timer retained the same message at the
+  same screen position. Latest still reached the newest message.
+- Delayed success and failure were exercised across chats and two isolated
+  servers with matching chat IDs. Each accepted prompt reached its origin once.
+  A rejection restored its draft and explanation only in the originating chat.
+- TestFlight **0.1.4 (202)** from `bbf6cc1c` passed the signed-archive
+  checks. App Store Connect confirmed the build is valid and available to the
+  Zenith Tester internal group.
+
+## 2026-11-29 — Resizable Side chat on the open Duo
+
+- Open a contextual Side chat from the right edge of a fully open iPhone Duo
+  and read both conversations together. Drag the divider to change the width
+  or use the accessibility adjustment actions. The chat-list sidebar can
+  also be resized when space permits.
+- Preserve the current message through sidebar toggles and divider drags.
+  At the bottom, the timeline stays with the latest turn. In earlier history
+  and search, it keeps the current passage in view.
+- On the Duo simulator, the packaged release passed touch tests for both
+  dividers, opening and closing Side chat, reading and searching history, and
+  keeping the main draft focused. Side questions sent above the software
+  keyboard in book mode and both tabletop orientations. The folded close
+  control cleared the system indicators in portrait and landscape.
+- On the iPhone simulator, an isolated AgentsServer and stock Codex exercised
+  side questions, contextual follow-ups, Stop and switching chats during a
+  reply using a deterministic local model endpoint.
+- Apple accepted iOS 0.1.4 (201) from `c95671c5`. Verified the build is
+  available to the internal TestFlight group.
+
+## 2026-11-29 — Fix clipped iOS chat paragraphs and composer controls
+
+- Lay out selectable message text in its measured native frame as a paragraph
+  grows or the chat changes width. Check the rendered final words of wrapped
+  user and assistant messages in the installed-app sidebar test.
+- Size the composer toolbar to the space available beside Stop, Steer and Send.
+  Align its access and Stop controls while preserving their touch targets.
+  Timeline status cards share the outer inset used by message and trace cards.
+- On an iOS 27.2 Duo simulator, build 199 displayed only the first line of
+  both messages after scrolling through short rows and jumping to the latest
+  messages. Build 200 displayed every word with both cached and newly arrived
+  messages. Native text selection, access controls and Stop also passed.
+  An iOS 27.0 iPhone loaded complete paragraphs from an isolated AgentsServer
+  in portrait and landscape.
+- Apple accepted iOS 0.1.4 (200) from commit `983b4ea7` for internal
+  TestFlight. Verified the build is available to the internal testing group.
+
+## 2026-11-29 — Prepare adaptive mobile layout and keyboard-safe server setup
+
+- Use available safe-area width for stacked or sidebar navigation, including
+  the 669-point expanded phone viewport. Add a 44-point Show/Hide sidebar
+  control, size the header for its chat column, and reserve sufficient chat
+  width before showing the details panel. Full desktop workspace tabs and
+  multiple chat panes are not included.
+- Keep the active chat mounted through rotation, resizing, and sidebar toggles
+  so layout changes do not discard unsent composer state.
+- Observe active UIKit division and occlusion regions for folded displays.
+  Place book-mode chat and navigation in separate usable panels and keep
+  tabletop content in the usable upper panel. Bound composer, goal, queue and
+  interaction shelves by the space remaining after keyboard avoidance; very
+  short windows retain a scrollable input and toolbar.
+- Require Xcode 27 and iOS SDK 27.1 or newer in both Simulator and TestFlight
+  packaging, including verification of the compiled application's SDK metadata.
+- Adopt Expo's supported iOS scene lifecycle for SDK 27 startup, retaining
+  single-window behavior and forwarding app links and foreground transitions.
+  Compile the image library against the installed native core and verify its
+  packaged framework imports before release.
+- Refresh only native text paragraphs whose measured width changes, preventing
+  right-edge clipping after rotation while retaining the chat, draft and
+  streaming paragraphs at unchanged widths.
+- Make server setup scroll the focused field above the keyboard, with explicit
+  Next navigation through name/address/token and Done dismissal. Connection
+  authentication, successful-test requirements, and saved-token behavior stay
+  unchanged.
+- Native fast-typing tests also reproduced dropped characters in controlled
+  text fields. Backport the narrowly scoped attribute-comparison fix from
+  [React Native #59197](https://github.com/react/react-native/pull/59197),
+  preserving genuine text/style changes and input-method handling. Build the
+  patched runtime from source and verify the compiled helper in each package;
+  a JavaScript reload cannot deliver this correction. Fast native entry in the
+  rebuilt candidate preserved the name, URL and complete access token.
+- In native phone and iPad simulators, the entire focused access-token field
+  stayed visible and tappable above the software keyboard in portrait and
+  both landscape orientations. The iPhone Duo simulator also passed the
+  portrait clearance check.
+- On iPad, server setup connected to an isolated AgentsServer 1.0.12-beta.3,
+  added the profile, and rejected an incorrect token with Save disabled.
+  Clearing the incorrect entry reused the saved credential. The renamed profile
+  authenticated again after closing and reopening the editor.
+- Keep the chat pane in the same native view order during rotation so UIKit
+  preserves the focused composer. On iPhone and iPad simulators, tapping
+  software keys in both landscapes and again in portrait added each letter
+  to the original draft without refocusing. Switching chats and returning
+  restored the complete edited draft.
+- On the iOS 27.2 iPhone Duo simulator, the draft stayed focused through
+  flat, book, both tabletop orientations and the return to the cover display.
+  A tap on a software letter key in closed landscape edited the same draft.
+- Released iOS 0.1.4 (199) to internal TestFlight and verified that Apple
+  associated the processed build with the internal tester group.
+
 ## 2026-11-28 — Keep workspace tab dragging within the tab strip
 
 - Constrain workspace reordering to the horizontal tab strip. Keep its height
@@ -189,6 +324,59 @@
   tests, TypeScript and production compilation/output verification now pass.
   This is an app-only source change; no server update is required. It is not
   included in the frozen beta.7 package and has not been installed or published.
+
+## 2026-11-24 — Side chat in the bottom composer, iOS 0.1.4 (198)
+
+- Move Side chat beside Quick messages in the existing composer toolbar.
+  Remove the extra phone header strip and the tablet header action; keep the
+  conversation area available for messages. Provider context, synchronized
+  history, and side-only cancellation are unchanged.
+- Preserve 44-point controls and pin Send, Stop, and Steer while only the
+  leading actions can scroll on narrow screens. Focused component/interaction
+  tests, layout regressions, TypeScript, and release workflow checks passed.
+- Verified source `63b3ae83` in the actual Release iPhone/iPad Simulator app
+  through real AgentsServer and native Codex/Claude. Checked bottom entry,
+  native-context replies and follow-ups, close/reopen with the main draft and
+  keyboard intact, and Side replies while the main task continued normally.
+  Narrow-screen scrolling kept Send, Stop and Steer visible; Quick messages
+  opened correctly and sent exactly one selected preset without losing the draft.
+- Native layout checks covered 375-point and 402-point phones and iPad,
+  including light/dark surfaces. Physical-device acceptance was not performed;
+  320-point layout and unsupported-provider gating have source-test coverage.
+  Unchanged cancellation, Clear and stalled-request recovery retain the build
+  197 evidence below; these were not repeated as build 198 checks.
+- [TestFlight upload](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/45519724351)
+  succeeded on attempt 1. Signed archive validation, Apple processing, exact
+  internal tester-group verification and temporary-key cleanup passed.
+  Independent Apple metadata confirms 0.1.4 (198) is valid, unexpired and
+  in beta testing for the existing internal group. No external beta review,
+  App Store production submission, server deployment or Android publication.
+
+## 2026-11-24 — iOS native Side chat, 0.1.4 (197)
+
+- Add a Side chat entry and separate conversation sheet for supported Codex
+  and Claude chats. Use the server's native context and synchronized history;
+  never create a main turn or substitute a copied visible transcript.
+- Support follow-ups, streamed side activity, reopening saved replies, and
+  stopping only the side reply. Clearing requires confirmation and leaves the
+  main chat unchanged. Hide the feature on unsupported servers/providers.
+- Fence reads and actions to the selected server/profile/chat, reconcile
+  ambiguous submissions without automatic replay, and refresh through existing
+  revision events and foreground/reconnect events rather than polling.
+- Verified source `98d696dd` in the actual Release iPhone/iPad Simulator app
+  through real AgentsServer and native Codex/Claude: tool-result context,
+  follow-ups, shared history, side-only cancellation while main work continued,
+  confirmed Clear, keyboard focus after closing, and stalled-request recovery
+  retaining an unsent draft. Main native identity and history stayed intact.
+- Focused tests, TypeScript, broader mobile checks, hosted native build/parity,
+  and signed archive validation passed. Physical-device and physical network
+  disconnection testing are not claimed; the timeout test used an isolated
+  stalled server. Codex used full-access permissions and Claude used Default.
+- [TestFlight upload](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/45491535384)
+  succeeded on attempt 1. Apple verified 0.1.4 (197) as valid, unexpired and
+  in beta testing, associated with the existing internal tester group.
+  Requires the existing native-context v2 synchronized server capability.
+  No server deployment, Android publication, or App Store production submission.
 
 ## 2026-11-24 — Matched 1.0.12-beta.7 candidate preparation
 

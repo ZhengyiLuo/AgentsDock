@@ -123,7 +123,12 @@ test('audited keyboard and failure paths cannot swallow the first tap silently',
   assert.match(artifactViewer, /touchSize=\{48\}/)
   assert.doesNotMatch(media, /testID="media-viewer-close"/)
   assert.doesNotMatch(media, /video-close-inline|videoClose: \{/)
-  assert.match(controls, /setOpen\(true\); requestAnimationFrame\(dismissAppKeyboard\)/)
+  for (const id of ['codex-status', 'codex-context-usage']) {
+    const start = controls.indexOf(`testID="${id}"`)
+    assert.notEqual(start, -1)
+    const button = controls.slice(start, controls.indexOf('style=', start))
+    assert.match(button, /onPress=\{\(\) => \{[^}]*?setOpen\(true\);?\s+requestAnimationFrame\(dismissAppKeyboard\)/)
+  }
   assert.match(inspector, /const openChoices = \(\) => \{[\s\S]*?if \(disabled\) return[\s\S]*?dismissAppKeyboard\(\)[\s\S]*?if \(Platform\.OS === 'ios'\)[\s\S]*?ActionSheetIOS\.showActionSheetWithOptions[\s\S]*?setOpen\(true\)/)
 })
 

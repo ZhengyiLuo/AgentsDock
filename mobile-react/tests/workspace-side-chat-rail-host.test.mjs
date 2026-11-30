@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict'
+import { mkdir, unlink } from 'node:fs/promises'
+import path from 'node:path'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import React from 'react'
+import { act, create } from 'react-test-renderer'
+import { build } from 'esbuild'
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+test('the rail follows folds, health and frontmost surfaces while preserving the current side chat', async () => {
+  const calls = []
+  const capability = { side_questions: { available: true, version: 2, native_context: true, sync: true, backends: ['codex'] } }
+  const state = { initialized: true, activeProfileId: 'profile', profileGeneration: 1, selectedSessionId: 'a',
+    connected: true, connecting: false, syncSessionId: 'a', syncStatus: 'live', syncRetryAttempt: 0,
+    retryConnection: () => { calls.push('refresh') },
+    sessions: [{ id: 'a', title: 'Current chat', backend: 'codex' }, { id: 'b', title: 'Another chat', backend: 'codex' }], health: { capabilities: capability } }
+  globalThis.railKeyboard = {}
+  globalThis.workspaceRailFixture = state
+  const outfile = path.resolve('build/tmp', `workspace-side-chat-rail-${process.pid}.mjs`)
+  await mkdir(path.dirname(outfile), { recursive: true })
+  const mocks = {
+    'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},Pressable='Button',View='View',ScrollView='Scroll',ActivityIndicator='Activity',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>({width:951,height:669});",
+    'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({top:0,bottom:34,left:0,right:84});',
+    '../../modules/agentsdock-layout-geometry/src': "export const LayoutGeometryObserver='Geometry';",
+    '../store/useAppStore': 'export const useAppStore=select=>select(globalThis.workspaceRailFixture);',
+    '../theme': 'export const spacing={xs:4,sm:8,md:12},typography={title:{},caption:{}},radius={md:8,sheet:16},usePalette=()=>({});',
+    './ui': "import React from 'react'; export const IconButton = ({label,...props}) => React.createElement('Button',{...props,accessibilityLabel:label})",
+    './CodexControls': "export const CodexStatusButton=()=>null,CodexContextIndicator=()=>null",
+    './ClaudeContextIndicator': "export const ClaudeContextIndicator=()=>null",
+    'expo-image': "export const Image='Image';",
+    '../i18n': 'export const t=x=>x;',
+    './AppText': "export const Text='Text';",
+    'lucide-react-native': "export const MessageSquareText='Icon', ArrowLeft='Icon', Ellipsis='Icon', FolderOpen='Icon', PanelLeft='Icon', PanelRight='Icon', RefreshCw='Icon', Search='Icon', Server='Icon';",
+  }
+  await build({ stdin: { contents: "export * from './src/components/WorkspaceSideChatRailHost'; export * from './src/components/WorkspaceSideChatRail'; export * from './src/components/ChatHeader'", resolveDir: process.cwd() },
+    outfile, bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic', loader: { '.png': 'dataurl' },
+    plugins: [{ name: 'rail-device', setup(context) {
+      context.onResolve({ filter: /.*/ }, args => Object.hasOwn(mocks, args.path) ? { path: args.path, namespace: 'device' } : undefined)
+      context.onLoad({ filter: /.*/, namespace: 'device' }, args => ({ contents: mocks[args.path], resolveDir: process.cwd() }))
+    } }],
+  })
+  const { ChatHeader, WorkspaceChatActionSlot, WorkspaceSideChatRailHost, useSideChatRail, useSetWorkspaceRailCovered } = await import(pathToFileURL(outfile).href)
+  function Status() { return React.createElement('Status', { ...useSideChatRail(), cover: useSetWorkspaceRailCovered() }) }
+  function Workspace() {
+    const [details, setDetails] = React.useState(false)
+    return React.createElement('Header', null, React.createElement(Status),
+      React.createElement(ChatHeader, { sessionId: state.selectedSessionId, compact: false, contentWidth: 650,
+        onSearch: () => calls.push('search'), onFiles: () => calls.push('files'), onOptions: () => calls.push('options') }),
+      React.createElement(WorkspaceChatActionSlot, { slot: 'runtime' },
+        React.createElement('Button', { testID: 'runtime-fixture', onPress: () => setDetails(true) })),
+      details && React.createElement('Dialog'))
+  }
+  const render = () => React.createElement(WorkspaceSideChatRailHost, null, React.createElement(Workspace))
+  const byId = (node, id) => node.findAll(entry => typeof entry.type === 'string' && entry.props.testID === id)
+  const actions = ['chat-refresh', 'chat-search', 'chat-workspace-files', 'runtime-fixture', 'chat-details']
+  const checkLocation = (root, parent) => {
+    for (const id of actions) {
+      assert.equal(byId(root, id).length, 1, id + ' is accessible exactly once')
+      assert.equal(byId(parent, id).length, 1, id + ' belongs to the expected region')
+    }
+  }
+  const press = (root, id) => act(async () => byId(root, id)[0].props.onPress())
+  let tree
+  try {
+    await act(async () => { tree = create(render()) })
+    const status = () => tree.root.findByType('Status').props
+    const changeState = patch => act(async () => { Object.assign(state, patch); tree.update(render()) })
+    const geometry = { available: true, bounds: { x: 0, y: 0, width: 951, height: 669 },
+      occlusions: [{ x: 867, y: 0, width: 84, height: 124 }], divisions: [] }
+    const report = value => act(async () => tree.root.findByType('Geometry').props.onGeometryChange(value))
+    checkLocation(tree.root, tree.root.findByType('Header'))
+    await report(geometry)
+    const rail = () => byId(tree.root, 'workspace-chat-actions-rail')[0]
+    checkLocation(tree.root, rail())
+    assert.equal(tree.root.findByType('Header').findAllByType('Text').some(text => text.props.children === 'Current chat'), true)
+    for (const id of actions) await press(rail(), id)
+    assert.deepEqual(calls, ['refresh', 'search', 'files', 'options'])
+    assert.equal(tree.root.findAllByType('Dialog').length, 1)
+    await changeState({ syncStatus: 'error' })
+    await press(rail(), 'chat-details')
+    assert.equal(calls.at(-1), 'refresh', 'the moved sync button retries an offline or paused connection')
+    assert.equal(status().available, true)
+    const firstChatToggle = status().toggle
+    await act(async () => { firstChatToggle(); status().setPreferredWidth(284) })
+    const keyboard = coords => act(async () => globalThis.railKeyboard.keyboardWillChangeFrame({ endCoordinates: coords }))
+    await keyboard({ screenX: 0, screenY: 400, width: 951, height: 269 })
+    checkLocation(tree.root, rail())
+    assert.equal(rail().props.keyboardShouldPersistTaps, 'always')
+    assert.ok(rail().props.style.maxHeight >= 44 && rail().props.style.maxHeight < 6 * 48)
+    await keyboard({ screenX: 0, screenY: 100, width: 951, height: 569 })
+    assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 0)
+    checkLocation(tree.root, tree.root.findByType('Header'))
+    assert.equal(tree.root.findAllByType('Dialog').length, 1, 'moving triggers cannot dismiss their presenter')
+    assert.equal(status().open && status().available, true)
+    await act(async () => globalThis.railKeyboard.keyboardWillHide())
+    assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 1)
+    await changeState({ health: null })
+    assert.equal(status().open, true)
+    assert.equal(status().available, true)
+    await act(async () => status().cover(true))
+    assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 0)
+    assert.equal(status().available, true, 'covering the workspace keeps the same underlying presenter')
+    await act(async () => status().cover(false))
+    assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 1)
+    await report({ ...geometry, divisions: [{ x: 455.5, y: 0, width: 40, height: 669 }] })
+    assert.equal(status().open, true)
+    assert.equal(status().available, false)
+    checkLocation(tree.root, tree.root.findByType('Header'))
+    await report(geometry)
+    await act(async () => status().toggle())
+    assert.equal(status().open, false)
+    await act(async () => firstChatToggle())
+    assert.equal(status().open, false, 'a stale trigger cannot open after capability loss')
+    await changeState({ selectedSessionId: 'b', health: { capabilities: capability } })
+    await act(async () => firstChatToggle())
+    assert.equal(status().open, false, 'a previous chat callback cannot open another session')
+    assert.equal(status().preferredWidth, 284)
+    await changeState({ health: null })
+    assert.equal(status().available, false)
+    checkLocation(tree.root, rail()) // Runtime-independent tools remain available without Side chat.
+    await act(async () => status().cover(true))
+    assert.equal(byId(tree.root, 'workspace-chat-actions-rail').length, 0)
+    await act(async () => status().cover(false))
+    checkLocation(tree.root, rail())
+  } finally {
+    if (tree) await act(async () => tree.unmount())
+    delete globalThis.railKeyboard
+    delete globalThis.workspaceRailFixture
+    await unlink(outfile)
+  }
+})

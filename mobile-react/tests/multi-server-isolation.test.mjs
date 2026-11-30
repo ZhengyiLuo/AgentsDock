@@ -93,8 +93,10 @@ test('every durable workspace cache call is namespace-scoped', () => {
 
 test('profile activation serializes durable preparation and releases cached state before background validation', () => {
   const activate = section(store, 'async function activateServerProfile(', '\nasync function completeServerProfileActivation(')
-  assert.match(activate, /activation = await withProfileMutation\(\(\) => withActiveConnectionMutation\([\s\S]*?\(\) => prepareServerProfileActivation\(profileId, force, set, get\),[\s\S]*?\)\)/)
-  assert.match(activate, /if \(!activation\) return true/)
+  assert.match(activate, /const selection = \+\+requestedProfileSelection/)
+  const locked = section(activate, 'activation = await withProfileMutation(async () => {', '\n    })')
+  assert.match(locked, /while \(selection === requestedProfileSelection && hasPendingSend\(get\(\)\)\) await nextSendSettlement\(\)\s+if \(selection !== requestedProfileSelection\) return null\s+return withActiveConnectionMutation\(set, get, \(\) => prepareServerProfileActivation\(profileId, force, set, get\)\)/)
+  assert.match(activate, /if \(!activation\) return selection === requestedProfileSelection/)
   assert.match(activate, /return completeServerProfileActivation\(activation, set, get\)/)
 
   const complete = section(store, 'async function completeServerProfileActivation(', '\nasync function prepareServerProfileActivation(')
@@ -119,6 +121,8 @@ test('profile activation serializes durable preparation and releases cached stat
   assert.match(prepare, /scope\.client\.revokeValidation\(\)/)
   assert.ok(prepare.indexOf('await saveProfileSettings(') < prepare.indexOf('const scope = installConnection('), 'Active-profile metadata must commit before installing its connection')
 
+  assert.match(prepare, /const saved = profileId \? inactiveComposers\.get\(profileId\) : undefined/)
+  assert.match(prepare, /const composer = saved\?\.namespace === namespace && saved\.credentialVersion === profile\?\.credentialVersion \? saved : undefined/)
   const resets = [
     /activeProfileId: profileId/,
     /profileGeneration: scope\.generation/,
@@ -133,7 +137,8 @@ test('profile activation serializes durable preparation and releases cached stat
     /activeSessionIds: new Set\(\)/,
     /jobs: \[\]/,
     /drafts: workspace\.drafts/,
-    /uploads: \{\}/,
+    /uploads: composer\?\.uploads \?\? \{\}/,
+    /sendErrorsBySession: composer\?\.sendErrorsBySession \?\? \{\}/,
     /uploadPending: \{\}/,
     /uploadFailed: \{\}/,
     /pins,/,

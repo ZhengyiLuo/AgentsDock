@@ -37,19 +37,19 @@ function scaledStyle(style: StyleProp<TextStyle> | undefined, scale: number, fal
 }
 
 export type Text = ComponentRef<typeof NativeText>
-type AppTextProps = TextProps & { localize?: boolean }
+type AppTextProps = TextProps & { localize?: boolean; inheritTextStyle?: boolean }
 
 function LocalizedContent({ children }: { children: ReactNode }) {
   const locale = useLanguageStore(state => state.locale)
   return <>{Children.map(children, child => typeof child === 'string' ? translate(child, locale) : child)}</>
 }
 
-export const Text = forwardRef<Text, AppTextProps>(function AppText({ children, style, localize = false, ...props }, ref) {
+export const Text = forwardRef<Text, AppTextProps>(function AppText({ children, style, localize = false, inheritTextStyle = false, ...props }, ref) {
   const fontScale = useContext(AppFontScaleContext)
   const inheritedSize = useContext(InheritedTextSizeContext)
   const currentSize = baseTextSize(style, inheritedSize)
   return <InheritedTextSizeContext.Provider value={currentSize}>
-    <NativeText ref={ref} style={scaledStyle(style, fontScale, inheritedSize)} {...props}>
+    <NativeText ref={ref} style={inheritTextStyle ? style : scaledStyle(style, fontScale, inheritedSize)} {...props}>
       {localize ? <LocalizedContent>{children}</LocalizedContent> : children}
     </NativeText>
   </InheritedTextSizeContext.Provider>

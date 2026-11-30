@@ -31,7 +31,7 @@ test('the welcome surface has no server-backed dead controls or requests', () =>
   assert.match(sidebar, /if \(welcome \|\| Platform\.OS === 'ios'\) return pressableRow/)
   assert.match(sidebar, /if \(isWelcomeSession\(session\.id\)\) \{[\s\S]*?selectedSessionId: session\.id,[\s\S]*?syncStatus: 'cached',[\s\S]*?onOpenChat\?\.\(\)[\s\S]*?return[\s\S]*?const selection = select/)
   assert.match(composer, /if \(welcome\) \{[\s\S]*?appendWelcomeExchange\(snapshot, text\)[\s\S]*?return[\s\S]*?remoteComposerScopeIsCurrent/)
-  assert.match(composer, /\{!welcome \? <IconButton icon=\{Paperclip\}/)
+  assert.match(composer, /\{!welcome && Platform\.OS === 'android' && !attachmentDisabled \? <MenuView[\s\S]*?testID="chat-attach"[\s\S]*?<\/MenuView> : !welcome \? <IconButton icon=\{Paperclip\}[\s\S]*?testID="chat-attach" \/> : null\}/)
   assert.match(composer, /\{!welcome \? quickMessageControl : null\}/)
   assert.match(composer, /<ChatTargetPicker\s+visible=\{!welcome && pickerTrigger != null && pickerTrigger.kind !== '@@'\}/)
   assert.match(composer, /<TeamTargetPicker\s+visible=\{!welcome && pickerTrigger\?\.kind === '@@'\}/)

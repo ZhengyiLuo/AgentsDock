@@ -36,7 +36,7 @@ permission prompts and platform language metadata require a rebuilt app; a JS
 reload alone cannot update them. App Store listing language is managed
 separately in App Store Connect.
 
-The pnpm patch for `expo@57.0.4` backports the platform-aware HMR reload from
+The pnpm patch for `expo@57.0.23` backports the platform-aware HMR reload from
 [Expo #48944](https://github.com/expo/expo/pull/48944). Without it, opening a lazy
 file viewer after Metro disconnects calls the browser-only `window.location`
 on native and throws. The patch changes only JavaScript; it does not change the
@@ -45,6 +45,47 @@ installed Expo version includes that fix, and run
 `node --test tests/expo-hmr-recovery.test.mjs` after dependency changes.
 Restart Metro and reload the Dev app after applying the patch. A stale dev
 bundle can still require one full reload; release builds do not use HMR.
+
+The pinned `react-native@0.86.0` patch backports the narrow native TextInput fix
+from [React Native #59197](https://github.com/react/react-native/pull/59197),
+commit `a91468ffe62122bc49d964a08b493374f0af4775`. This is an unmerged upstream
+proposal under native acceptance, not a released React Native fix. It avoids
+rewriting unchanged controlled text when UIKit supplies default attributes or
+single-line paragraph metrics, which can otherwise discard keys delivered
+during that write. Real text/color/alignment changes, multiline paragraph
+styles, and the existing marked-text, dictation and secure-entry behavior are
+preserved. The broader genuine-write changes in #59198 are not included.
+
+The patch retains the original four-argument comparison ABI and adds its
+five-argument overload. Its three production changes are unchanged from that
+commit; the two upstream native test files are included, with only insertion
+context adjusted for 0.86.0. React Native's MIT notices remain in those files.
+`patches/react-native@0.86.0.metadata.json` records exact installed-file hashes.
+`ios.buildReactNativeFromSource` must remain enabled: modifying `.mm` files
+does not change a precompiled React Native framework. Expo autolinking also
+builds its modules from source in this mode; expect longer native builds.
+
+`verify:ios-native` checks the installed patch and actual CocoaPods source
+phases. `node scripts/verify-ios-text-input-patch.mjs --app APP_PATH` additionally
+requires the linked native overload, using UUID-matched archive dSYMs if the
+application was stripped. The focused Node tests validate these build guards;
+they do not execute the upstream Objective-C++ tests. Native acceptance must
+exercise fast `XCTest.typeText` into an initially empty server Name, verify the
+exact value before and after Next, then cover URL, secure token retry, multiline
+draft retention and navigation in the packaged app. Do not replace that burst
+with slower per-character input that can hide the race. Until those checks pass,
+the backport remains a candidate rather than a verified fix.
+
+iOS enables Expo's supported scene lifecycle through `expo-build-properties`.
+The iOS 27 SDK requires this at launch. Keep Expo and ExpoModulesCore aligned
+with the scene-support backport, and verify the generated native project and
+packaged scene manifest when updating dependencies. The app uses one scene;
+adaptive navigation does not create additional app windows.
+Constants, file-system, and DOM WebView are aligned with this Expo patch so
+autolinking and JavaScript consumers resolve compatible installed packages.
+Expo Image also builds from source against the installed core; its precompiled
+framework targets a different Swift ABI. Native parity and archive ABI checks
+must pass before an image-library or runtime update can ship.
 
 `@expo/ui` is pinned to 57.0.7 for the iOS hosted-view touch-handler cleanup
 ([Expo #47713](https://github.com/expo/expo/pull/47713)). Older native builds can
@@ -68,6 +109,21 @@ Configure credentials on the server machine, not on the phone. Permission
 choices follow the server catalog, and changing OpenCode permissions starts a
 new native context while preserving the displayed chat history. Unsupported
 Gemini fork and provider-reload controls are not offered.
+
+Supported Codex and Claude chats expose **Side chat** beside **Quick messages**
+in the bottom composer toolbar on compact screens. On a fully open iPhone Duo,
+use the Side chat button at the bottom of the right edge. It moves above a
+docked keyboard so you can still reach it while typing. Drag
+the divider to adjust how much space each conversation gets. On wide
+workspaces you can also drag the chat-list divider. Questions
+use the provider's native context, not a copied transcript; replies and follow-ups
+synchronize through AgentsServer. Closing the sheet does not stop a reply.
+**Stop side reply** cancels only that request, while confirmed **Clear** removes
+the side conversation from connected devices without changing the main chat.
+Codex captures main context on its first side question; Clear starts fresh from
+the latest context. The entry requires native-context v2 synchronized side-chat
+capability and is hidden for other providers or older servers. Mobile inherits
+the side conversation's model/effort; a separate side-model picker is not included.
 
 Gemini API availability does not imply workspace trust. Cross-chat mentions
 require its native AgentsDock MCP tool to load in that chat's directory. If
@@ -198,6 +254,22 @@ paths for your own workstation; never commit signing material or release logs.
 Publishing to TestFlight requires explicit user authorization; local validation
 alone does not authorize an upload. See [Mac parity audit](docs/MAC_PARITY_AUDIT.md)
 for the implemented goal/chat controls and remaining desktop differences.
+
+If a fresh runner reaches Apple's development-certificate limit, a Mac with
+the app's existing Apple Development identity and matching provisioning profile
+can build the Release archive. Use automatic signing and leave provisioning
+updates off for the archive. Run the checks from the iOS TestFlight workflow
+and verify the signed app's push entitlement against its embedded profile.
+Hermes publishes its release symbols separately in Maven Central's
+`com.facebook.hermes:hermes-ios` package. Before uploading, extract the
+`hermes-framework-dSYM-release` archive for the installed Hermes version
+and pass its iPhoneOS directory to `scripts/collect-ios-archive-symbols.mjs`
+as the second argument after the archive path. The collector checks the
+device binary's UUID before copying its dSYM.
+The subsequent App Store Connect export uses
+`../scripts/config/ios-app-store-upload.plist` with provisioning updates enabled.
+`scripts/ios-testflight-metadata.mjs` in this package checks the build number,
+Apple processing and internal tester group.
 
 ## Architecture
 

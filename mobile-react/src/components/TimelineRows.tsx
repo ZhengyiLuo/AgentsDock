@@ -43,6 +43,7 @@ import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
 import { Text } from './AppText'
 import { ChatReferenceChips, CrossChatExchangeCard, CrossChatHandoffCard, CrossChatMessageCard } from './CrossChatTimelineCards'
+import { ChatInboxGroup } from './ChatInboxGroup'
 import { ImportedCrossChatDeliveryCard } from './ImportedCrossChatDeliveryCard'
 import { IconButton } from './ui'
 import { MarkdownContent } from './MarkdownContent'
@@ -62,13 +63,14 @@ export const TimelineRowView = memo(function TimelineRowView({ row, sessionId, o
   if (row.kind === 'progress') return <ProgressRowView row={row} fontScale={fontScale} />
   if (row.kind === 'media') return <MediaRowView row={row} sessionId={sessionId} />
   if (row.kind === 'job') return <JobRowView row={row} sessionId={sessionId} onReview={onReview} fontScale={fontScale} />
-  if (row.importedDelivery) return <ImportedCrossChatDeliveryCard row={row} fontScale={fontScale} />
+  if (row.importedDelivery) return <ImportedCrossChatDeliveryCard row={row} fontScale={fontScale} layoutWidth={layoutWidth} />
+  if (row.mailboxMessages) return <ChatInboxGroup row={row} sessionId={sessionId} layoutWidth={layoutWidth} fontScale={fontScale} />
   if (row.crossChatMessage) return <CrossChatMessageCard event={row.event} events={row.events} rowKey={row.key} anchorTs={row.anchorTs} sessionId={sessionId} fontScale={fontScale} layoutWidth={layoutWidth} />
   if (codexLifecycleSemanticKey(row.event)) return <CodexLifecycleRowView row={row} fontScale={fontScale} />
   if (row.key.startsWith('provider-interaction-audit:')) return <ProviderInteractionAuditView row={row} />
   const exchangeId = row.event.exchange_id?.trim() || row.event.cross_chat_exchange_id?.trim()
-  if (row.event.type.startsWith('cross_chat_exchange_') && exchangeId) return <CrossChatExchangeCard event={row.event} events={row.events} rowKey={row.key} sessionId={sessionId} fontScale={fontScale} />
-  if (row.event.type.startsWith('cross_chat_')) return <CrossChatHandoffCard event={row.event} rowKey={row.key} sessionId={sessionId} />
+  if (row.event.type.startsWith('cross_chat_exchange_') && exchangeId) return <CrossChatExchangeCard event={row.event} events={row.events} rowKey={row.key} sessionId={sessionId} fontScale={fontScale} layoutWidth={layoutWidth} legId={row.crossChatLegId} anchorTs={row.anchorTs} />
+  if (row.event.type.startsWith('cross_chat_')) return <CrossChatHandoffCard event={row.event} rowKey={row.key} sessionId={sessionId} layoutWidth={layoutWidth} fontScale={fontScale} />
   if (row.event.type === 'emergency_alert_raised') return <EmergencyAlertView event={row.event} sessionId={sessionId} />
   return <SystemRowView row={row} fontScale={fontScale} />
 })
@@ -896,11 +898,11 @@ const styles = StyleSheet.create({
   traceDetailError: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 7 },
   traceDetailErrorText: { flex: 1, fontSize: 11, lineHeight: 15 },
   traceDetailLimitText: { fontSize: 10.5, lineHeight: 15 },
-  progressWrap: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingTop: 5, paddingBottom: 3, overflow: 'hidden' },
+  progressWrap: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingTop: 5, paddingBottom: 3, overflow: 'hidden' },
   progressMeta: { paddingTop: 5, paddingBottom: 3, fontSize: 10, fontWeight: '700' },
   progressItem: { paddingTop: 4, paddingBottom: 5 }, progressActivity: { fontSize: 11, lineHeight: 16, fontWeight: '600' },
-  mediaRow: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: 10, gap: 10 }, mediaTitle: { fontSize: 12, fontWeight: '800' },
-  job: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 9 },
+  mediaRow: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: 10, gap: 10 }, mediaTitle: { fontSize: 12, fontWeight: '800' },
+  job: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 9 },
   emergencyAcknowledge: { minHeight: 38, alignSelf: 'flex-start', borderRadius: radius.md, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   jobDisclosure: { gap: 9 },
   jobHeader: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -929,8 +931,8 @@ const styles = StyleSheet.create({
   jobHistoryAction: { fontSize: 11, fontWeight: '800' },
   jobHistoryRetry: { minWidth: 52, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   jobHistoryMore: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
-  system: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: 12, flexDirection: 'row', gap: 10 }, systemTitle: { fontSize: 10, fontWeight: '800', textTransform: 'capitalize' }, systemText: { fontSize: 13.5, lineHeight: 19, marginTop: 4 },
-  interactionAudit: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  system: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: 12, flexDirection: 'row', gap: 10 }, systemTitle: { fontSize: 10, fontWeight: '800', textTransform: 'capitalize' }, systemText: { fontSize: 13.5, lineHeight: 19, marginTop: 4 },
+  interactionAudit: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   interactionAuditHeader: { minHeight: 52, paddingHorizontal: 11, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 },
   interactionAuditHeading: { flex: 1, minWidth: 0, gap: 2 },
   interactionAuditTitle: { fontSize: 11.5, fontWeight: '800' },
@@ -943,7 +945,7 @@ const styles = StyleSheet.create({
   interactionAuditEntryLabel: { fontSize: 11.5, fontWeight: '700' },
   interactionAuditEntryStatus: { fontSize: 10.5, fontWeight: '700' },
   interactionAuditEntryTime: { flexShrink: 0, fontSize: 9.5 },
-  lifecycle: { marginHorizontal: 14, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  lifecycle: { marginHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   lifecycleSummary: { minHeight: 44, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 7 },
   lifecycleTitle: { flex: 1, minWidth: 0, fontSize: 11.5, fontWeight: '800' }, lifecycleTime: { fontSize: 9.5 },
   lifecycleDetail: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 9 },

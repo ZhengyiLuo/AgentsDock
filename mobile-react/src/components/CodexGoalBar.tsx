@@ -13,7 +13,7 @@ import { Text, TextInput } from './AppText'
 import { useCodexRuntime } from './CodexRuntimeContext'
 import { SheetCloseButton } from './ui'
 
-export function CodexGoalBar({ keyboardVisible = false }: { keyboardVisible?: boolean }) {
+export function CodexGoalBar({ keyboardVisible = false, onInspect }: { keyboardVisible?: boolean; onInspect?: () => void }) {
   const colors = usePalette()
   const { supported, goalsSupported, goalsEnabled, runtime, session, mutating, error, scopeKey, refresh, updateGoal } = useCodexRuntime()
   const lifecycleActive = useAppStore(state => session ? state.activeSessionIds.has(session.id) : false)
@@ -78,6 +78,7 @@ export function CodexGoalBar({ keyboardVisible = false }: { keyboardVisible?: bo
   }
   const closeEditor = () => { setEditorOpen(false); requestAnimationFrame(dismissAppKeyboard) }
   const toggleDetails = () => {
+    onInspect?.()
     if (keyboardVisible) {
       setExpanded(true)
       dismissAppKeyboard()

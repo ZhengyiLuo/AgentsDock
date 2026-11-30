@@ -21,7 +21,9 @@ export interface SystemRow {
   /** Read-only imported content; contains no recovered route authority. */
   importedDelivery?: ImportedCrossChatDelivery
   /** Independent async messages use delivery-time placement and ordinary replies. */
+  mailboxMessages?: SystemRow[]
   crossChatMessage?: boolean
+  crossChatLegId?: string
   anchorTs?: string
 }
 export interface JobRow { kind: 'job'; key: string; seq: number; title: string; events: Event[]; jobId?: string; timelineGroupId?: string | null }
@@ -579,17 +581,40 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
     mediaRow: MediaRow | null
     displaySeq: number
   }> = []
-  // Pending incoming messages belong exclusively to the ordinary queue. Once
-  // admitted, anchor them at execution start before ordering around user work.
-  const displayItems = items.flatMap(item => {
-    if (!('kind' in item) || item.kind !== 'system' || !isAsyncCrossChatMessage(item.event)) return [item]
+  const displayItems = items.flatMap<Turn | SystemRow | JobRow>(item => {
+    if (!('kind' in item) || item.kind !== 'system') return [item]
+    if (item.event.type.startsWith('cross_chat_exchange_')) {
+      const legs = new Map<string, Event[]>()
+      const summaries: Event[] = []
+      for (const event of item.events ?? [item.event]) {
+        const legId = event.exchange_leg_id?.trim() || event.cross_chat_exchange_leg_id?.trim()
+        if (!legId || event.exchange_leg_kind === 'status') { summaries.push(event); continue }
+        const events = legs.get(legId)
+        if (events) events.push(event)
+        else legs.set(legId, [event])
+      }
+      const lastLeg = [...legs.keys()].at(-1)
+      if (lastLeg) return [...legs].map(([legId, events]) => {
+        const represented = legId === lastLeg ? [...events, ...summaries] : events
+        return {
+          ...item, key: `${item.key}:message:${legId}`, seq: events[0].seq, anchorTs: events[0].ts,
+          crossChatLegId: legId, representedEventIds: represented.map(event => event.id), representedEventSeqs: represented.map(event => event.seq),
+        }
+      })
+    }
+    if (!isAsyncCrossChatMessage(item.event)) return [item]
     const lifecycle = (item.events ?? [item.event]).filter(isAsyncCrossChatMessage)
     const latest = lifecycle.at(-1)!
     const incoming = latest.target_session_id === latest.session_id && latest.source_session_id !== latest.session_id
+    const mailbox = lifecycle.some(event => event.delivery_mode === 'mailbox')
+    // Mailbox delivery is visible at receipt. Older queued deliveries become
+    // visible when execution starts, avoiding a second copy of the queue row.
+    if (mailbox && incoming && lifecycle.some(event => event.inbox_state === 'deleted')) return []
     const arrived = incoming ? lifecycle.find(event => (
-      event.type === 'chat_conversation_message_started' || event.type === 'chat_conversation_message_delivered'
+      mailbox && (event.type === 'chat_conversation_message_received' || event.type === 'chat_conversation_message_mailbox_migrated')
+      || event.type === 'chat_conversation_message_started' || event.type === 'chat_conversation_message_delivered'
     )) : lifecycle[0]
-    return arrived ? [{ ...item, seq: arrived.seq, anchorTs: arrived.ts, crossChatMessage: true }] : []
+    return arrived ? [{ ...item, seq: arrived.seq, anchorTs: mailbox ? (latest.received_at || arrived.received_at || arrived.ts) : arrived.ts, crossChatMessage: true }] : []
   })
   for (const item of displayItems.sort((a, b) => a.seq - b.seq)) {
     if ('kind' in item) { rows.push(item); continue }
@@ -696,7 +721,34 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   // Live commentary belongs at the physical edge of the active turn. Keeping
   // it after lifecycle markers and already-positioned completed answers mirrors
   // Mac without allowing a successor's progress to reshuffle older rows.
-  return liveProgress ? [...orderedRows, liveProgress] : orderedRows
+  return groupMailboxRows(liveProgress ? [...orderedRows, liveProgress] : orderedRows)
+}
+
+function groupMailboxRows(rows: TimelineRow[]): TimelineRow[] {
+  const grouped: TimelineRow[] = []
+  for (const row of rows) {
+    if (row.kind !== 'system' || !row.crossChatMessage || row.event.delivery_mode !== 'mailbox'
+      || !row.event.source_session_id || row.event.source_session_id === row.event.session_id
+      || row.event.target_session_id !== row.event.session_id) {
+      grouped.push(row)
+      continue
+    }
+    const previous = grouped.at(-1)
+    if (previous?.kind === 'system' && previous.mailboxMessages
+      && previous.event.source_session_id === row.event.source_session_id
+      && previous.event.target_session_id === row.event.target_session_id) {
+      previous.mailboxMessages.push(row)
+      previous.representedEventIds!.push(...row.representedEventIds ?? [row.event.id])
+      previous.representedEventSeqs!.push(...row.representedEventSeqs ?? [row.event.seq])
+    } else {
+      grouped.push({
+        ...row, mailboxMessages: [row],
+        representedEventIds: [...row.representedEventIds ?? [row.event.id]],
+        representedEventSeqs: [...row.representedEventSeqs ?? [row.event.seq]],
+      })
+    }
+  }
+  return grouped
 }
 
 function jobOccurrenceIdentity(event: Event): string {
@@ -1384,7 +1436,8 @@ export function crossChatSemanticKey(event: Event): string | null {
 /** Only the exact negotiated one-way protocol uses independent message cards. */
 export function isAsyncCrossChatMessage(event: Event): boolean {
   return event.conversation_mode === 'async_route_v1'
-    && /^chat_conversation_message_(registered|received|queued|started|delivered|cancelled|failed)$/u.test(event.type)
+    && (/^chat_conversation_message_(registered|received|queued|started|delivered|cancelled|failed)$/u.test(event.type)
+      || event.delivery_mode === 'mailbox' && /^chat_conversation_message_(mailbox_migrated|read|deleted)$/u.test(event.type))
 }
 
 function crossChatExchangeId(event: Event): string {

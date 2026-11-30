@@ -52,7 +52,7 @@ test('settings and primary selectors expose app-wide text sizing', () => {
 test('large app text keeps narrow navigation and chat controls usable', () => {
   assert.match(sidebar, /<KeyboardAvoidingView[\s\S]*?style=\{\[styles\.root[\s\S]*?<View style=\{styles\.topRow\}>/)
   assert.match(sidebar, /topRow: \{ minHeight: 44[^\n]*justifyContent: 'space-between'/)
-  assert.match(sidebar, /serverSelector: \{ flex: 1, maxWidth: '50%', minWidth: 0 \}/)
+  assert.match(sidebar, /serverSelector: \{ flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140, maxWidth: '100%' \}/)
   assert.match(dialogs, /settingsRowTitle: \{ \.\.\.typography\.body, flex: 1 \}/)
   assert.match(chatHeader, /<Text style=\{\[styles\.statusLabel[\s\S]*?numberOfLines=\{1\}>\{visibleStatusLabel\}<\/Text>/)
   assert.match(chatHeader, /onlineCompact: \{ minWidth: 78/)

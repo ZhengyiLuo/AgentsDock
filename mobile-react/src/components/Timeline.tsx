@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Keyboard, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react-native'
 import { codexLifecycleSemanticKey, isHandoffDigestEvent, isTimelineError, projectPresentableHistory, projectTimeline, type TimelineRow } from '../lib/timeline'
 import { shouldFinishTimelineKeyboardDismissal } from '../lib/keyboard-gesture'
-import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimelineLatest, timelineMaintainVisiblePosition, timelineTargetRowIndex } from '../lib/timeline-history-navigation'
+import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimelineLatest, timelineMaintainVisiblePosition, timelineReadingPosition, timelineResizeTarget, timelineTargetRowIndex, type TimelineReadingPosition } from '../lib/timeline-history-navigation'
 import { mergeHistoryWithLiveSnapshot } from '../lib/timeline-memory'
 import { reuseStableTimelineRows } from '../lib/timeline-row-reuse'
 import { useAppStore } from '../store/useAppStore'
-import { radius, usePalette } from '../theme'
+import { radius, spacing, usePalette } from '../theme'
 import { Text } from './AppText'
 import { Loading } from './ui'
 import { TimelineRowView } from './TimelineRows'
@@ -20,8 +20,9 @@ const TIMELINE_DRAW_DISTANCE = 250
 // Bound recycled UITextView/Markdown/media trees after a long fling. Row-local
 // state uses FlashList's semantic-key-aware recycling hooks.
 const MAX_RECYCLED_TIMELINE_ITEMS = 18
+const TIMELINE_BOTTOM_PADDING = 68
 
-export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { sessionId: string; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
+export function Timeline({ holdPosition, sessionId, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { holdPosition: RefObject<boolean>; sessionId: string; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
   const colors = usePalette()
   const liveSnapshot = useAppStore(state => state.snapshots[sessionId])
   const selectedSession = useAppStore(state => state.sessions.find(session => session.id === sessionId))
@@ -65,6 +66,19 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
   const [searchTargetAlignmentLocked, setSearchTargetAlignmentLocked] = useState(false)
   const nearBottomRef = useRef(true)
   const [viewportWidth, setViewportWidth] = useState(0)
+  const timelineScope = activeHistoryWindow?.detached ? `${sessionId}:seek:${activeHistoryWindow.anchorRevision ?? 0}` : sessionId
+  const measuredWidth = useRef(0)
+  const reading = useRef<{ scope: string; position: TimelineReadingPosition } | null>(null)
+  const pendingResize = useRef<{ scope: string; width: number; position: TimelineReadingPosition } | null>(null)
+  const restoringList = useRef<FlashListRef<TimelineRow> | null>(null)
+  // FlashList can receive a native offset of zero when iOS changes the
+  // presenting window underneath a page sheet. Keep the real first row and
+  // its viewport Y independently of the live edge and width-resize anchors.
+  const inspectionAnchor = useRef<{ scope: string; key: string; viewportY: number } | null>(null)
+  const nativeScrollRange = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    pendingResize.current = null
+  }, [timelineScope])
   const stableRows = useRef<TimelineRow[]>([])
   const projectedRows = useMemo(
     () => activeHistoryWindow
@@ -81,6 +95,10 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     return next
   }, [projectedRows])
   const latestLiveSeq = liveSnapshot?.latestSeq ?? liveSnapshot?.events.at(-1)?.seq ?? 0
+  const visibleTail = rows.at(-1)
+  const lastObservedTail = useRef(visibleTail)
+  const consumedSendRequest = useRef(0)
+  const liveFollowFrame = useRef<number | null>(null)
   const lastSession = useRef(sessionId)
   const lastKeyboardVisible = useRef(keyboardVisible)
   const keyboardBottomAnchor = useRef(false)
@@ -109,8 +127,8 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     if (lastKeyboardVisible.current === keyboardVisible) return
     lastKeyboardVisible.current = keyboardVisible
     keyboardAnchorToken.current += 1
-    keyboardBottomAnchor.current = !userScrolling.current && nearBottomRef.current
-  }, [keyboardVisible])
+    keyboardBottomAnchor.current = !userScrolling.current && nearBottomRef.current && !holdPosition.current
+  }, [keyboardVisible, holdPosition])
 
   useEffect(() => {
     if (lastSession.current !== sessionId) {
@@ -138,40 +156,68 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     }
   }, [cancelSeekAlignment, latestLiveSeq, sessionId])
   useEffect(() => cancelSeekAlignment, [cancelSeekAlignment])
+  useEffect(() => () => {
+    if (liveFollowFrame.current != null) cancelAnimationFrame(liveFollowFrame.current)
+    liveFollowFrame.current = null
+  }, [timelineScope, loadingOlder, scrollRequest])
   useEffect(() => {
     // FlashList preserves the viewport while rows above it resize, which is
     // essential for older-page loading. At the live edge we want the inverse:
     // follow new progress/final output, but only while the user is already at
     // the bottom and has not taken control of the scroll.
     const previousLiveSeq = lastObservedLiveSeq.current
+    const previousTail = lastObservedTail.current
+    lastObservedTail.current = visibleTail
     lastObservedLiveSeq.current = latestLiveSeq
     if (
       activeHistoryWindow?.detached
       || loadingOlder
       || olderRequestInFlight.current
+      || holdPosition.current
+      || !visibleTail || visibleTail === previousTail
+      || consumedSendRequest.current !== scrollRequest
       || !liveTimelineAdvanced(previousLiveSeq, latestLiveSeq)
       || !nearBottomRef.current
       || userScrolling.current
     ) return
-    const frame = requestAnimationFrame(() => {
+    // A status-only packet can arrive before the scheduled frame. Keep the
+    // one visible update, cancelling it only for navigation, paging or a drag.
+    if (liveFollowFrame.current != null) return
+    const host = list.current
+    const interaction = scrollInteractionToken.current
+    liveFollowFrame.current = requestAnimationFrame(() => {
+      liveFollowFrame.current = null
       if (
-        !loadingOlder
+        host === list.current && interaction === scrollInteractionToken.current
+        && !holdPosition.current
+        && !loadingOlder
         && !olderRequestInFlight.current
         && nearBottomRef.current
         && !userScrolling.current
       ) {
-        list.current?.scrollToEnd({ animated: false })
+        host?.scrollToEnd({ animated: false })
       }
     })
-    return () => cancelAnimationFrame(frame)
-  }, [activeHistoryWindow, latestLiveSeq, loadingOlder])
+  }, [activeHistoryWindow, holdPosition, latestLiveSeq, loadingOlder, scrollRequest, visibleTail])
   useEffect(() => {
     if (matchingHistoryWindow && !loadingOlder && !projectedHistoryRows) exitHistory()
   }, [exitHistory, loadingOlder, matchingHistoryWindow, projectedHistoryRows])
+  // A send is a one-time navigation request. A later status packet, trace,
+  // or history page may change the list length while the reader is elsewhere.
+  const hasRows = rows.length > 0
   useEffect(() => {
-    if (!scrollRequest || !rows.length) return
-    requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }))
-  }, [rows.length, scrollRequest])
+    if (!hasRows || consumedSendRequest.current === scrollRequest) return
+    consumedSendRequest.current = scrollRequest
+    if (holdPosition.current || userScrolling.current) return
+    const interaction = scrollInteractionToken.current
+    const host = list.current
+    const frame = requestAnimationFrame(() => {
+      if (host === list.current && !holdPosition.current && interaction === scrollInteractionToken.current) {
+        host?.scrollToEnd({ animated: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [hasRows, holdPosition, scrollRequest])
   useEffect(() => {
     if (activeHistoryWindow?.detached) {
       // The search sheet's keyboard can finish hiding after the detached
@@ -187,14 +233,14 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     let secondFrame: number | null = null
     const firstFrame = requestAnimationFrame(() => {
       secondFrame = requestAnimationFrame(() => {
-        if (keyboardAnchorToken.current === anchorToken) list.current?.scrollToEnd({ animated: false })
+        if (keyboardAnchorToken.current === anchorToken && !holdPosition.current) list.current?.scrollToEnd({ animated: false })
       })
     })
     return () => {
       cancelAnimationFrame(firstFrame)
       if (secondFrame != null) cancelAnimationFrame(secondFrame)
     }
-  }, [activeHistoryWindow?.detached, keyboardSettleRequest])
+  }, [activeHistoryWindow?.detached, keyboardSettleRequest, holdPosition])
 
   const seekTargetIndex = activeHistoryWindow?.detached && activeHistoryWindow.anchorSeq != null
     ? timelineTargetRowIndex(rows, {
@@ -204,6 +250,9 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     : -1
   const alignSeekTarget = useCallback((revision: number, index: number) => {
     cancelSeekAlignment()
+    pendingResize.current = null
+    const row = list.current?.props.data?.[index]
+    if (row) reading.current = { scope: timelineScope, position: { kind: 'row', key: row.key, fraction: 0.5 } }
     setSearchTargetAlignmentLocked(true)
     const token = seekAlignmentToken.current
     // FlashList lays out in two phases, and native Markdown/UITextView rows can
@@ -214,12 +263,14 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       const timer = setTimeout(() => {
         if (
           token !== seekAlignmentToken.current
+          || holdPosition.current
           || userScrolling.current
           || activeHistoryWindow?.anchorRevision !== revision
         ) return
         requestAnimationFrame(() => {
           if (
             token === seekAlignmentToken.current
+            && !holdPosition.current
             && !userScrolling.current
             && activeHistoryWindow?.anchorRevision === revision
           ) list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 })
@@ -231,13 +282,14 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       if (token === seekAlignmentToken.current) setSearchTargetAlignmentLocked(false)
     }, 900)
     seekAlignmentTimers.current.push(releaseTimer)
-  }, [activeHistoryWindow?.anchorRevision, cancelSeekAlignment])
+  }, [activeHistoryWindow?.anchorRevision, cancelSeekAlignment, holdPosition, timelineScope])
   useEffect(() => {
     const revision = activeHistoryWindow?.detached ? activeHistoryWindow.anchorRevision : null
     if (revision == null || revision === consumedSeekRevision.current || seekTargetIndex < 0) return
     consumedSeekRevision.current = revision
+    holdPosition.current = false
     alignSeekTarget(revision, seekTargetIndex)
-  }, [activeHistoryWindow?.anchorRevision, activeHistoryWindow?.detached, alignSeekTarget, seekTargetIndex])
+  }, [activeHistoryWindow?.anchorRevision, activeHistoryWindow?.detached, alignSeekTarget, holdPosition, seekTargetIndex])
 
   const requestOlder = useCallback(async (force = false) => {
     if (!canLoadOlder || loadingOlder || olderRequestInFlight.current || (!force && !topLoadArmed.current)) return
@@ -255,6 +307,9 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
   }, [canLoadOlder, loadOlder, loadingOlder, sessionId])
 
   const scrollToLatest = useCallback(() => {
+    holdPosition.current = false
+    pendingResize.current = null
+    reading.current = { scope: sessionId, position: { kind: 'latest' } }
     scrollInteractionToken.current += 1
     momentumInteractionToken.current = null
     userScrolling.current = false
@@ -274,7 +329,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       return
     }
     list.current?.scrollToEnd({ animated: true })
-  }, [activeHistoryWindow, exitHistory])
+  }, [activeHistoryWindow, exitHistory, holdPosition, sessionId])
   const finishScrollInteraction = useCallback((interactionToken: number) => {
     if (interactionToken !== scrollInteractionToken.current) return
     momentumInteractionToken.current = null
@@ -292,14 +347,17 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       scrollSettleFrame.current = null
       if (
         interactionToken === scrollInteractionToken.current
+        && !holdPosition.current
         && nearBottomRef.current
         && !userScrolling.current
       ) {
         list.current?.scrollToEnd({ animated: false })
       }
     })
-  }, [requestOlder])
+  }, [holdPosition, requestOlder])
   const handleScrollBeginDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    holdPosition.current = false
+    pendingResize.current = null
     // Timeline movement must not blur the composer. It also cancels a
     // pending post-keyboard anchor so the user's chosen position wins.
     const offset = Math.max(0, event.nativeEvent.contentOffset.y)
@@ -322,7 +380,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     if (offset <= TOP_LOAD_TRIGGER && topLoadArmed.current && canLoadOlder && !loadingOlder) {
       pendingAutomaticOlder.current = true
     }
-  }, [canLoadOlder, cancelSeekAlignment, keyboardVisible, loadingOlder])
+  }, [canLoadOlder, cancelSeekAlignment, holdPosition, keyboardVisible, loadingOlder])
   const handleScrollEndDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const finishKeyboardDismissal = Platform.OS === 'ios'
       && shouldFinishTimelineKeyboardDismissal(dragStartedWithKeyboard.current, event.nativeEvent.velocity?.y)
@@ -350,33 +408,95 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     const interactionToken = momentumInteractionToken.current
     if (interactionToken != null) finishScrollInteraction(interactionToken)
   }, [finishScrollInteraction])
+  const keepInspectedPosition = useCallback((offset?: number) => {
+    const host = list.current
+    if (!host || !host.getLayout(0)) return
+    const rows = host.props.data ?? []
+    const current = offset ?? host.getAbsoluteLastScrollOffset()
+    if (!holdPosition.current) {
+      const index = host.computeVisibleIndices().startIndex
+      const row = rows[index]
+      const layout = row && host.getLayout(index)
+      if (layout) inspectionAnchor.current = { scope: timelineScope, key: row.key,
+        viewportY: host.getFirstItemOffset() + layout.y - current }
+      return
+    }
+    const anchor = inspectionAnchor.current
+    if (anchor?.scope !== timelineScope || userScrolling.current) return
+    const index = rows.findIndex(row => row.key === anchor.key)
+    const layout = index >= 0 && host.getLayout(index)
+    if (!layout) return
+    const target = Math.max(0, Math.min(nativeScrollRange.current ?? Infinity,
+      host.getFirstItemOffset() + layout.y - anchor.viewportY))
+    if (Math.abs(current - target) > 2) host.scrollToOffset({ offset: target, animated: false })
+  }, [holdPosition, timelineScope])
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = Math.max(0, event.nativeEvent.contentOffset.y)
     if (userScrolling.current && offset <= TOP_LOAD_TRIGGER && topLoadArmed.current && canLoadOlder && !loadingOlder) {
       pendingAutomaticOlder.current = true
     }
-    const next = distanceFromBottom(event) < 120
+    nativeScrollRange.current = Math.max(0, event.nativeEvent.contentSize.height - event.nativeEvent.layoutMeasurement.height)
+    keepInspectedPosition(offset)
+    const next = distanceFromBottom(event) <= 2
+    const viewport = event.nativeEvent.layoutMeasurement
+    const host = list.current
+    if (host && !pendingResize.current && !searchTargetAlignmentLocked && Math.abs(viewport.width - measuredWidth.current) < 2) {
+      const position = next && !activeHistoryWindow?.detached ? { kind: 'latest' as const }
+        : timelineReadingPosition(host.props.data ?? [], host.computeVisibleIndices(), host.getLayout,
+            offset + viewport.height / 2 - host.getFirstItemOffset())
+      if (position) reading.current = { scope: timelineScope, position }
+    }
     // At a 32 ms throttle a five-second fling can deliver roughly 156 events.
     // Schedule React work only when this boolean boundary actually changes.
     if (nearBottomRef.current !== next) {
       nearBottomRef.current = next
       setNearBottom(next)
     }
-  }, [canLoadOlder, loadingOlder])
+  }, [activeHistoryWindow?.detached, canLoadOlder, keepInspectedPosition, loadingOlder, searchTargetAlignmentLocked, timelineScope])
+  const restoreReadingPosition = useCallback(function restore() {
+    const pending = pendingResize.current
+    const host = list.current
+    if (!host || !pending || restoringList.current === host || pending.scope !== timelineScope || !host.getLayout(0)) return
+    const size = host.getWindowSize()
+    if (Math.abs(size.width - pending.width) >= 2) return
+    const target = timelineResizeTarget(pending.position, host.props.data ?? [], size.height, bottomInset + TIMELINE_BOTTOM_PADDING)
+    if (!target) {
+      pendingResize.current = null
+      return
+    }
+    // FlashList settles one scrollToIndex over several layout passes. A divider
+    // drag can report a new width every frame. Finish one operation and then
+    // apply the latest width, keeping intermediate jumps out of the queue.
+    restoringList.current = host
+    void host.scrollToIndex(target).finally(() => {
+      if (restoringList.current !== host) return
+      restoringList.current = null
+      if (pendingResize.current === pending) pendingResize.current = null
+      else if (list.current === host) restore()
+    })
+  }, [bottomInset, timelineScope])
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const width = Math.round(event.nativeEvent.layout.width)
-    if (!width || Math.abs(width - viewportWidth) < 2) return
+    const previous = measuredWidth.current
+    if (!width || Math.abs(width - previous) < 2) return
+    measuredWidth.current = width
+    if (previous > 0) {
+      const saved = reading.current?.scope === timelineScope ? reading.current.position : null
+      const position = saved ?? (!activeHistoryWindow?.detached && nearBottomRef.current ? { kind: 'latest' as const } : null)
+      if (position) pendingResize.current = { scope: timelineScope, width, position }
+    }
     setViewportWidth(width)
-    requestAnimationFrame(() => {
-      list.current?.recomputeViewableItems()
-    })
-  }, [viewportWidth])
+  }, [activeHistoryWindow?.detached, timelineScope])
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(restoreReadingPosition)
+    return () => cancelAnimationFrame(frame)
+  }, [restoreReadingPosition, viewportWidth])
   const renderRow = useCallback(
     ({ item }: { item: TimelineRow }) => <TimelineRowView row={item} sessionId={sessionId} onReview={onReview} fontScale={fontScale} layoutWidth={viewportWidth} />,
     [fontScale, onReview, sessionId, viewportWidth],
   )
   const contentContainerStyle = useMemo(
-    () => ({ paddingTop: 12, paddingBottom: bottomInset + 68 }),
+    () => ({ paddingTop: 12, paddingBottom: bottomInset + TIMELINE_BOTTOM_PADDING }),
     [bottomInset],
   )
 
@@ -391,15 +511,19 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     return <Loading label={selectedSyncStatus === 'reconnecting' ? 'Reconnecting to this chat' : 'Loading latest messages'} />
   }
   return (
-    <View style={styles.root} onLayout={handleLayout}>
+    <View testID="chat-timeline" style={styles.root} onLayout={handleLayout}>
       <FlashList
-        key={activeHistoryWindow?.detached ? `${sessionId}:seek:${activeHistoryWindow.anchorRevision ?? 0}` : sessionId}
+        key={timelineScope}
         ref={list}
         data={rows}
         keyExtractor={timelineRowKey}
         getItemType={timelineRowType}
         renderItem={renderRow}
         extraData={`${fontScale}:${viewportWidth}`}
+        onCommitLayoutEffect={() => {
+          restoreReadingPosition()
+          if (holdPosition.current || inspectionAnchor.current?.scope !== timelineScope) keepInspectedPosition()
+        }}
         ItemSeparatorComponent={Separator}
         contentContainerStyle={contentContainerStyle}
         keyboardDismissMode="interactive"
@@ -465,7 +589,7 @@ function timelineRowType(row: TimelineRow): string {
 function Separator() { return <View style={{ height: 10 }} /> }
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  older: { minHeight: 44, marginHorizontal: 14, marginBottom: 10, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  older: { minHeight: 44, marginHorizontal: spacing.lg, marginBottom: 10, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   empty: { minHeight: 220, paddingHorizontal: 28, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { fontSize: 15, fontWeight: '800', marginBottom: 7 },
   emptyDetail: { fontSize: 12, lineHeight: 17, textAlign: 'center', maxWidth: 360 },

@@ -21,7 +21,7 @@ import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
 import { useShallow } from 'zustand/react/shallow'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
-import { AlertCircle, ArrowDown, ArrowUp, Check, ChevronDown, CornerDownRight, File as FileIcon, Mail, MessageCircleMore, MessageSquareShare, Paperclip, Search, Send, Square, Trash2, Video as VideoIcon, X } from 'lucide-react-native'
+import { AlertCircle, ArrowDown, ArrowUp, Check, ChevronDown, CornerDownRight, File as FileIcon, Mail, MessageCircleMore, MessageSquareShare, MessageSquareText, Paperclip, Search, Send, Square, Trash2, Video as VideoIcon, X } from 'lucide-react-native'
 import { client, useAppStore } from '../store/useAppStore'
 import { useLanguageStore } from '../store/useLanguageStore'
 import { translate } from '../i18n'
@@ -38,6 +38,7 @@ import { FULLSCREEN_HEADER_GUTTER, FULLSCREEN_HEADER_MIN_HEIGHT, fullscreenModal
 import { isAsyncQueuedChatMessage, isCrossChatDeliveryQueuedTurn, isUserQueuedTurn, isVisibleQueuedTurn, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier } from '../lib/queue'
 import { isImageUpload, isVideoUpload, mediaAssetsToUploads } from '../lib/uploads'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
+import { sideChatSupported } from '../lib/side-chat'
 import { awaitCodexPermissionUpdates } from '../lib/codex-permission-updates'
 import { awaitClaudePermissionUpdates } from '../lib/claude-permission-updates'
 import { awaitCursorPermissionUpdates } from '../lib/cursor-permission-updates'
@@ -96,6 +97,8 @@ import { OptionalAgentPermissionMenu } from './OptionalAgentPermissionMenu'
 import { awaitOptionalPermissionUpdates } from '../lib/optional-agent-permissions'
 import { IconButton, Pill, SheetCloseButton } from './ui'
 import { FullscreenViewerCloseButton, SwipeDismissImage } from './FullscreenImageViewer'
+import { ComposerImagePaste, readClipboardImages } from './ComposerImagePaste'
+import { MentionText, MentionTextInput, setMentionCaret } from './MentionTextInput'
 import { TeamTargetPicker } from './TeamTargetPicker'
 
 const EMPTY_FILES: AgentFile[] = []
@@ -113,7 +116,7 @@ type AttachmentImageSource = { uri: string; headers?: Record<string, string> }
 type ComposerSelection = { start: number; end: number }
 type ComposerMentionTrigger = ChatMentionTrigger | TeamMentionTrigger
 
-export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { sessionId: string; keyboardVisible: boolean; onSent: () => void; onOpenMcp: () => void }) {
+export function Composer({ sessionId, keyboardVisible, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat, onInspectGoal, onSendStart }: { sessionId: string; keyboardVisible: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void; onInspectGoal?: () => void; onSendStart?: () => void }) {
   const welcome = isWelcomeSession(sessionId)
   const colors = usePalette()
   const locale = useLanguageStore(state => state.locale)
@@ -148,6 +151,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
     } : null
   }))
   const backend = sourceSession?.backend
+  const showSideChat = !welcome && Boolean(onSideChat) && sideChatSupported(health, backend)
   const model = sourceSession?.model
   const effort = sourceSession?.effort
   const active = useAppStore(state => state.activeSessionIds.has(sessionId))
@@ -165,7 +169,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   const reloadProvider = useAppStore(state => state.reloadProvider)
   const updateSession = useAppStore(state => state.updateSession)
   const runtime = useAppStore(state => state.runtime)
-  const { refresh: refreshCodexRuntime } = useCodexRuntime()
+  const { refresh: refreshCodexRuntime, supported: codexSupported, runtime: codexRuntime, session: codexSession } = useCodexRuntime()
   const { refresh: refreshClaudeRuntime } = useClaudeRuntime()
   const attachFiles = useAppStore(state => state.attachFiles)
   const removeUpload = useAppStore(state => state.removeUpload)
@@ -174,24 +178,29 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   const admitting = useAppStore(state => Boolean(state.turnAdmissionTokens[sessionId]))
   const admissionPreflight = admitting && !sending
   const stopping = useAppStore(state => state.stoppingSessionIds.has(sessionId))
+  const [preparingImages, setPreparingImages] = useState(0)
+  const preparingImagesRef = useRef(0)
+  const pasteOwner = useMemo(() => Symbol('composer'), [activeProfileId, profileGeneration, sessionId])
+  const activePasteOwner = useRef<symbol | null>(pasteOwner)
+  useEffect(() => {
+    activePasteOwner.current = pasteOwner
+    return () => { activePasteOwner.current = null }
+  }, [pasteOwner])
   const [pickingAttachment, setPickingAttachment] = useState(false)
   const [providerReloading, setProviderReloading] = useState(false)
   const [attachmentSendGuarded, setAttachmentSendGuarded] = useState(false)
   const [preview, setPreview] = useState<{ name: string; source: AttachmentImageSource } | null>(null)
   const [pickerTrigger, setPickerTrigger] = useState<ComposerMentionTrigger | null>(null)
-  const [pickerQuery, setPickerQuery] = useState('')
   const [inputHeight, setInputHeight] = useState(COMPOSER_INPUT_MIN_HEIGHT)
   const [composerWidth, setComposerWidth] = useState(0)
+  const [leadingActionsWidth, setLeadingActionsWidth] = useState(0)
   const inputRef = useRef<TextInput>(null)
   const draftRef = useRef(draft)
   const referencesRef = useRef<ChatReference[]>(references)
   const teamReferencesRef = useRef<TeamReference[]>(teamReferences)
   const pickerTriggerRef = useRef<ComposerMentionTrigger | null>(pickerTrigger)
-  const mentionOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingTeamPicker = useRef<TeamMentionTrigger | null>(null)
   const selectionRef = useRef<ComposerSelection>({ start: draft.length, end: draft.length })
   const pendingCaretRef = useRef<number | null>(null)
-  const restoreInputAfterPickerRef = useRef(false)
   const dismissedMentionStartRef = useRef<number | null>(null)
   const attachmentSendGuardedRef = useRef(false)
   const attachmentSendGuardTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -233,9 +242,9 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   const mcpCommand = !welcome && isClaudeMcpCommand(draft)
   const mailCommandSuggested = !welcome && isTeamMailCommandCandidate(draft)
   const mcpCommandLabel = backend === 'claude' ? 'Open Claude MCP servers' : 'Run /mcp command'
-  const sendDisabled = welcome ? false : (networkDisabled || pending.length > 0 || failed.length > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
+  const sendDisabled = welcome ? false : (networkDisabled || pending.length > 0 || failed.length > 0 || preparingImages > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
   const effectiveSendDisabled = mcpCommand ? switching || admitting : sendDisabled
-  const effectiveSendBusy = !mcpCommand && (sending || admitting)
+  const effectiveSendBusy = !mcpCommand && (sending || admitting || preparingImages > 0)
   const attachmentDisabled = networkDisabled || pickingAttachment || admissionPreflight
   const quickMessageDisabled = networkDisabled || sending || admitting
   const providerReloadDisabled = networkDisabled || active || sending || admitting || stopping || providerReloading || (backend !== 'codex' && backend !== 'claude')
@@ -250,9 +259,13 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   // labeled controls; the first render stays compact to avoid a clipped flash.
   const compactToolbar = composerWidth === 0 || isCompactComposerToolbar(composerWidth)
   const denseToolbar = compactToolbar && (composerWidth === 0 ? width < 352 : isDenseComposerToolbar(composerWidth))
-  const viewportLimits = composerViewportLimits(width, height, keyboardVisible)
+  const viewportLimits = composerViewportLimits(availableWidth ?? width, viewportHeight ?? height, keyboardVisible, availableHeight)
   const displayedInputHeight = Math.min(composerInputHeight(draft, inputHeight), viewportLimits.inputMaxHeight)
-  const hasAuxiliaryContent = mailCommandSuggested || references.length > 0 || teamReferences.length > 0 || queued.length > 0 || Boolean(queuedRunStatus) || uploads.length > 0 || pending.length > 0 || failed.length > 0
+  const exceptionalChats = references.filter(reference => reference.action !== 'route' || !referenceSupported(reference))
+  const exceptionalTeams = teamReferences.filter(reference => !teamReferenceContractSupported(health, reference))
+  const suggestionHeight = Math.max(48, Math.min(188, (availableHeight ?? height * 0.65) - displayedInputHeight - 78))
+  const hasAuxiliaryContent = mailCommandSuggested || exceptionalChats.length > 0 || exceptionalTeams.length > 0 || queued.length > 0 || Boolean(queuedRunStatus) || uploads.length > 0 || pending.length > 0 || failed.length > 0
+  const hasCodexGoal = !welcome && backend === 'codex' && codexSupported && Boolean(codexSession && (codexRuntime ? codexRuntime.goal : codexSession.codex_goal))
   const validationRevision = client.validationRevision
   useEffect(() => {
     if (welcome || networkDisabled || !routeHintsSupported) return
@@ -276,21 +289,23 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   useEffect(() => {
     setPreview(null)
     setPickerTrigger(null)
-    setPickerQuery('')
+    pickerTriggerRef.current = null
     selectionRef.current = { start: draft.length, end: draft.length }
     pendingCaretRef.current = null
-    pendingTeamPicker.current = null
-    restoreInputAfterPickerRef.current = false
     dismissedMentionStartRef.current = null
-    if (mentionOpenTimer.current) clearTimeout(mentionOpenTimer.current)
-    mentionOpenTimer.current = null
-    return () => { if (mentionOpenTimer.current) clearTimeout(mentionOpenTimer.current) }
   }, [activeProfileId, profileGeneration, sessionId])
   useEffect(() => setInputHeight(COMPOSER_INPUT_MIN_HEIGHT), [activeProfileId, profileGeneration, sessionId])
   useEffect(() => {
-    if (!draft.length) setInputHeight(COMPOSER_INPUT_MIN_HEIGHT)
+    if (!draft.length) {
+      setInputHeight(COMPOSER_INPUT_MIN_HEIGHT)
+      setPickerTrigger(null)
+      pickerTriggerRef.current = null
+    }
   }, [draft.length])
   useEffect(() => {
+    preparingImagesRef.current = 0
+    setPreparingImages(0)
+    setPickingAttachment(false)
     attachmentSendGuardedRef.current = false
     setAttachmentSendGuarded(false)
     if (attachmentSendGuardTimer.current) clearTimeout(attachmentSendGuardTimer.current)
@@ -324,25 +339,19 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   }, [activeProfileId, profileGeneration, sessionId, setTeamReferencesForSession])
 
   const discoverMention = useCallback((trigger: ComposerMentionTrigger | null) => {
-    if (mentionOpenTimer.current) clearTimeout(mentionOpenTimer.current)
-    mentionOpenTimer.current = null
-    if (!trigger) { dismissedMentionStartRef.current = null; return }
-    if (pickerTriggerRef.current || dismissedMentionStartRef.current === trigger.start) return
-    if (trigger.kind !== '@@' && !crossChatSupported) return
-    const show = () => {
-      mentionOpenTimer.current = null
-      if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId) || pickerTriggerRef.current) return
-      setPickerQuery(trigger.query)
-      pickerTriggerRef.current = trigger
-      setPickerTrigger(trigger)
-    }
-    // Native @ opens a sheet; leave a brief window for the second @ first.
-    if (trigger.kind === '@') mentionOpenTimer.current = setTimeout(show, 250)
-    else show()
+    if (!trigger) dismissedMentionStartRef.current = null
+    const next = trigger && dismissedMentionStartRef.current !== trigger.start
+      && (trigger.kind === '@@' || crossChatSupported)
+      && remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId) ? trigger : null
+    const previous = pickerTriggerRef.current
+    if (previous?.kind === next?.kind && previous?.start === next?.start && previous?.end === next?.end && previous?.query === next?.query) return
+    pickerTriggerRef.current = next
+    setPickerTrigger(next)
   }, [activeProfileId, profileGeneration, sessionId, crossChatSupported])
 
   const updateComposerDraft = useCallback((text: string) => {
     if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    pendingCaretRef.current = null
     const previousDraft = draftRef.current
     const nextReferences = reconcileChatReferences(previousDraft, text, referencesRef.current)
     const nextTeamReferences = reconcileTeamReferences(previousDraft, text, teamReferencesRef.current)
@@ -360,73 +369,39 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
     discoverMention(trigger)
   }, [activeProfileId, discoverMention, profileGeneration, sessionId, setChatReferencesForSession, setTeamReferencesForSession, setSessionDraft])
 
-  const finishTargetPickerDismissal = useCallback(() => {
-    if (!restoreInputAfterPickerRef.current) return
-    restoreInputAfterPickerRef.current = false
-    if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-      pendingCaretRef.current = null
-      pendingTeamPicker.current = null
-      return
-    }
-    const teamTrigger = pendingTeamPicker.current
-    if (teamTrigger) {
-      pendingTeamPicker.current = null
-      dismissedMentionStartRef.current = null
-      pickerTriggerRef.current = teamTrigger
-      setPickerTrigger(teamTrigger)
-      setPickerQuery(teamTrigger.query)
-      return
-    }
-    const pendingCaret = pendingCaretRef.current
-    pendingCaretRef.current = null
-    const selection = pendingCaret == null
-      ? selectionRef.current
-      : { start: pendingCaret, end: pendingCaret }
+  const placeCaret = useCallback((caret: number, text: string) => {
+    selectionRef.current = { start: caret, end: caret }
+    pendingCaretRef.current = caret
     requestAnimationFrame(() => {
-      if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+      if (pendingCaretRef.current !== caret || draftRef.current !== text || !composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
       inputRef.current?.focus()
-      inputRef.current?.setNativeProps({ selection })
-      selectionRef.current = selection
+      setMentionCaret(inputRef.current, caret)
+      pendingCaretRef.current = null
     })
   }, [activeProfileId, profileGeneration, sessionId])
 
   const closeTargetPicker = useCallback(() => {
-    const currentTrigger = pickerTriggerRef.current
-    if (!currentTrigger) return
-    dismissedMentionStartRef.current = currentTrigger.start
-    restoreInputAfterPickerRef.current = true
+    dismissedMentionStartRef.current = pickerTriggerRef.current?.start ?? null
     pickerTriggerRef.current = null
     setPickerTrigger(null)
-    setPickerQuery('')
-    requestAnimationFrame(dismissAppKeyboard)
-    if (Platform.OS !== 'ios') requestAnimationFrame(finishTargetPickerDismissal)
-  }, [finishTargetPickerDismissal])
-
-  const openTeamFromChatPicker = useCallback((query = '') => {
-    const trigger = pickerTriggerRef.current
-    if (!trigger || trigger.kind === '@@') return
-    pendingTeamPicker.current = { ...trigger, kind: '@@', query }
-    closeTargetPicker()
-  }, [closeTargetPicker])
+  }, [])
 
   const openTargetPicker = useCallback((trigger?: ComposerMentionTrigger) => {
     if (trigger?.kind !== '@@' && !crossChatSupported) {
       Alert.alert('Chat handoffs unavailable', 'Update the active AgentsServer to use agent-to-agent chat handoffs.')
       return
     }
-    const selection = selectionRef.current
-    const nextTrigger = trigger ?? {
-      kind: '@' as const,
-      start: Math.min(selection.start, selection.end),
-      end: Math.max(selection.start, selection.end),
-      query: '',
-    }
+    const text = draftRef.current
+    const start = trigger?.start ?? selectionRef.current.start
+    const end = trigger?.end ?? selectionRef.current.end
+    const leadingSpace = start > 0 && !/\s|[([{]/u.test(text[start - 1]) ? ' ' : ''
+    const token = leadingSpace + (trigger?.kind === '@@' ? '@@' : '@')
+    const next = text.slice(0, start) + token + text.slice(end)
     dismissedMentionStartRef.current = null
-    if (mentionOpenTimer.current) clearTimeout(mentionOpenTimer.current)
-    setPickerQuery(nextTrigger.query)
-    pickerTriggerRef.current = nextTrigger
-    setPickerTrigger(nextTrigger)
-  }, [crossChatSupported])
+    selectionRef.current = { start, end }
+    updateComposerDraft(next)
+    placeCaret(start + token.length, next)
+  }, [crossChatSupported, placeCaret, updateComposerDraft])
 
   const chooseTarget = useCallback((target: Session): boolean => {
     const currentTrigger = pickerTriggerRef.current
@@ -454,24 +429,23 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
       return false
     }
     const currentDraft = draftRef.current
-    const inserted = insertChatReference(currentDraft, currentTrigger, target, action)
+    if (currentTarget.title.trim().startsWith('@')) {
+      Alert.alert('Cannot reference this chat', 'Rename this chat so its name does not start with @.')
+      return false
+    }
+    const inserted = insertChatReference(currentDraft, currentTrigger, currentTarget, action)
     const shifted = reconcileChatReferences(currentDraft, inserted.text, currentReferences)
     const nextReferences = [...shifted, inserted.reference]
       .sort((left, right) => left.source_text_start - right.source_text_start)
-    pendingCaretRef.current = inserted.caret
-    selectionRef.current = { start: inserted.caret, end: inserted.caret }
+    placeCaret(inserted.caret, inserted.text)
     draftRef.current = inserted.text
-    restoreInputAfterPickerRef.current = true
     pickerTriggerRef.current = null
     setSessionDraft(sessionId, inserted.text, profileGeneration)
     storeReferences(nextReferences)
     storeTeamReferences(reconcileTeamReferences(currentDraft, inserted.text, teamReferencesRef.current))
     setPickerTrigger(null)
-    setPickerQuery('')
-    requestAnimationFrame(dismissAppKeyboard)
-    if (Platform.OS !== 'ios') requestAnimationFrame(finishTargetPickerDismissal)
     return true
-  }, [activeProfileId, backend, crossChatSupported, finishTargetPickerDismissal, health, profileGeneration, sessionId, setSessionDraft, storeReferences, storeTeamReferences])
+  }, [activeProfileId, backend, crossChatSupported, placeCaret, health, profileGeneration, sessionId, setSessionDraft, storeReferences, storeTeamReferences])
 
   const chooseTeamTarget = useCallback((candidate: TeamMentionCandidate) => {
     const trigger = pickerTriggerRef.current
@@ -486,19 +460,14 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
     if (!teamReferenceContractSupported(useAppStore.getState().health, inserted.reference)) return false
     const nextTeamReferences = [...reconcileTeamReferences(previousText, inserted.text, teamReferencesRef.current), inserted.reference]
     pickerTriggerRef.current = null
-    pendingCaretRef.current = inserted.caret
-    selectionRef.current = { start: inserted.caret, end: inserted.caret }
+    placeCaret(inserted.caret, inserted.text)
     draftRef.current = inserted.text
-    restoreInputAfterPickerRef.current = true
     setSessionDraft(sessionId, inserted.text, profileGeneration)
     storeReferences(reconcileChatReferences(previousText, inserted.text, referencesRef.current))
     storeTeamReferences(nextTeamReferences)
     setPickerTrigger(null)
-    setPickerQuery('')
-    requestAnimationFrame(dismissAppKeyboard)
-    if (Platform.OS !== 'ios') requestAnimationFrame(finishTargetPickerDismissal)
     return true
-  }, [activeProfileId, profileGeneration, sessionId, finishTargetPickerDismissal, setSessionDraft, storeReferences, storeTeamReferences])
+  }, [activeProfileId, profileGeneration, sessionId, placeCaret, setSessionDraft, storeReferences, storeTeamReferences])
 
   const changeReferenceAction = useCallback((reference: ChatReference) => {
     showReferenceActionPicker({
@@ -577,6 +546,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
       || currentState.sendingSessionIds.has(sessionId)
       || Boolean(currentState.turnAdmissionTokens[sessionId])
       || attachmentSendGuardedRef.current
+      || preparingImagesRef.current > 0
       || !currentReferencesSupported
       || (currentTeamReferences.length > 0 && !teamMessagesAvailable(currentState.health))
     if (consumeComposer && (currentSendDisabled || !currentHasReadyContent)) return
@@ -604,43 +574,27 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
     }
     const admissionToken = useAppStore.getState().beginTurnAdmission(sessionId)
     if (!admissionToken) return
+    onSendStart?.()
     const admittedDraft = consumeComposer ? currentDraft : undefined
     const admittedFiles = consumeComposer ? currentUploads : undefined
     try {
-      if (backend === 'codex' && activeProfileId) {
-        try {
+      try {
+        if (backend === 'codex' && activeProfileId) {
           await awaitCodexPermissionUpdates({ profileId: activeProfileId, profileGeneration, sessionId })
-        } catch (error) {
-          if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-            useAppStore.setState({ error: error instanceof Error ? error.message : String(error) })
-          }
-          return
-        }
-        if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-      }
-      if (backend === 'claude' && activeProfileId) {
-        try {
+        } else if (backend === 'claude' && activeProfileId) {
           await awaitClaudePermissionUpdates({ profileId: activeProfileId, profileGeneration, sessionId })
-        } catch (error) {
-          if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-            useAppStore.setState({ error: error instanceof Error ? error.message : String(error) })
-          }
-          return
-        }
-        if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-      }
-      if ((backend === 'cursor' || backend === 'opencode' || backend === 'gemini') && activeProfileId) {
-        try {
+        } else if ((backend === 'cursor' || backend === 'opencode' || backend === 'gemini') && activeProfileId) {
           const wait = backend === 'cursor' ? awaitCursorPermissionUpdates : awaitOptionalPermissionUpdates
           await wait({ profileId: activeProfileId, profileGeneration, sessionId })
-        } catch (error) {
-          if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
-            useAppStore.setState({ error: error instanceof Error ? error.message : String(error) })
-          }
-          return
         }
-        if (!remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+      } catch (error) {
+        useAppStore.getState().reportTurnAdmissionError(sessionId, admissionToken, error instanceof Error ? error.message : String(error))
+        return
       }
+      const state = useAppStore.getState()
+      if (state.activeProfileId !== activeProfileId || state.profileGeneration !== profileGeneration
+        || state.turnAdmissionTokens[sessionId] !== admissionToken || state.switchingProfileId || state.workspaceAdopting
+        || !state.connected || state.connecting || !client.isValidated || !state.sessions.some(chat => chat.id === sessionId)) return
       let nativeAdmissionObserved = false
       const beforeConsumption = useAppStore.getState()
       const clearConsumedInput = (state: ReturnType<typeof useAppStore.getState>, previous: ReturnType<typeof useAppStore.getState>) => {
@@ -725,29 +679,51 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
       if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) setPickingAttachment(false)
     }
   }
+  const imagePreparationChanged = (started: boolean) => {
+    if (activePasteOwner.current !== pasteOwner || (started && !composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId))) return
+    preparingImagesRef.current = Math.max(0, preparingImagesRef.current + (started ? 1 : -1))
+    setPreparingImages(preparingImagesRef.current)
+  }
+  const attachPastedImages = (images: UploadRef[]) => {
+    if (activePasteOwner.current !== pasteOwner || welcome || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    if (images.length) void attachFiles(images, profileGeneration, sessionId)
+  }
+  const pasteImage = async () => {
+    if (attachmentDisabled || preparingImagesRef.current > 0 || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    imagePreparationChanged(true)
+    try {
+      const { files, failures } = await readClipboardImages()
+      if (activePasteOwner.current !== pasteOwner || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+      if (files.length) attachPastedImages(files)
+      if (failures) Alert.alert(translate('Could not paste image', locale))
+      else if (!files.length) Alert.alert(translate('No image on the clipboard', locale))
+    } catch (error) {
+      if (activePasteOwner.current === pasteOwner && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), pickerError(error))
+    } finally {
+      imagePreparationChanged(false)
+    }
+  }
+  const attachmentActions = [
+    { id: 'chat', title: 'Reference another chat', run: () => openTargetPicker() },
+    { id: 'photos', title: 'Photos and Videos', run: () => void pickMedia() },
+    { id: 'files', title: 'Files', run: () => void pickFiles() },
+    { id: 'server', title: 'Reference a server (@@)', run: () => openTargetPicker({
+      kind: '@@', start: Math.min(selectionRef.current.start, selectionRef.current.end),
+      end: Math.max(selectionRef.current.start, selectionRef.current.end), query: '',
+    }) },
+    { id: 'paste', title: 'Paste image', run: () => void pasteImage() },
+  ]
   const chooseAttachment = () => {
     if (attachmentDisabled || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-    const choose = (index: number) => {
-      if (index === 0) openTargetPicker()
-      else if (index === 1) void pickMedia()
-      else if (index === 2) void pickFiles()
-      else if (index === 3) openTargetPicker({ kind: '@@', start: Math.min(selectionRef.current.start, selectionRef.current.end), end: Math.max(selectionRef.current.start, selectionRef.current.end), query: '' })
-    }
+    const options = [...attachmentActions.map(action => translate(action.title, locale)), translate('Cancel', locale)]
     if (Platform.OS === 'ios' && width < 720) {
-      const options = ['Reference another chat', 'Photos and Videos', 'Files', 'Reference a server (@@)', 'Cancel']
-      ActionSheetIOS.showActionSheetWithOptions({
-        title: 'Add',
-        options,
-        cancelButtonIndex: options.length - 1,
-      }, choose)
+      ActionSheetIOS.showActionSheetWithOptions({ title: translate('Add', locale), options, cancelButtonIndex: attachmentActions.length },
+        index => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) attachmentActions[index]?.run() })
       return
     }
-    Alert.alert('Add', undefined, [
-      { text: 'Reference another chat', onPress: () => choose(0) },
-      { text: 'Photos and Videos', onPress: () => choose(1) },
-      { text: 'Files', onPress: () => choose(2) },
-      { text: 'Reference a server (@@)', onPress: () => choose(3) },
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert(translate('Add', locale), undefined, [
+      ...attachmentActions.map((action, index) => ({ text: options[index], onPress: action.run })),
+      { text: translate('Cancel', locale), style: 'cancel' },
     ])
   }
   const quickMessageTrigger = <View
@@ -774,6 +750,12 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
   >
     {quickMessageTrigger}
   </MenuView>
+  const openSideChat = () => {
+    if (!onSideChat || !composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
+    const current = useAppStore.getState()
+    if (!sideChatSupported(current.health, current.sessions.find(session => session.id === sessionId)?.backend)) return
+    onSideChat()
+  }
   const chooseMailCommand = () => {
     if (networkDisabled || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
     const capabilityError = teamMailCapabilityError(health)
@@ -788,7 +770,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
     requestAnimationFrame(() => {
       if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
       inputRef.current?.focus()
-      inputRef.current?.setNativeProps({ selection: { start: caret, end: caret } })
+      setMentionCaret(inputRef.current, caret)
       pendingCaretRef.current = null
     })
   }
@@ -842,7 +824,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
     style={[styles.runtime, compactToolbar && styles.runtimeCompact, denseToolbar && styles.runtimeDense, { opacity: runtimeInteractive ? 1 : 0.45 }]}
   >
     {providerReloading ? <ActivityIndicator size="small" color={colors.muted} /> : <BackendMark backend={backend} size={21} />}
-    {!compactToolbar ? <><Text style={[styles.backend, { color: colors.text }]}>{providerName}</Text><Pill tone="neutral">{model || translate('Server model', locale)}{effort ? ` · ${effort}` : ''}</Pill></> : null}
+    {!compactToolbar ? <><Text style={[styles.backend, { color: colors.text }]} numberOfLines={1}>{providerName}</Text><Pill tone="neutral">{model || translate('Server model', locale)}{effort ? ` · ${effort}` : ''}</Pill></> : null}
   </View> : null
   const runtimeControl = welcome || !runtimeTrigger || !runtimeInteractive || !providerChoice ? runtimeTrigger : <AgentPicker
     key={`${activeProfileId}:${profileGeneration}:${sessionId}`}
@@ -859,14 +841,17 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
 
   return (
     <View testID="chat-composer" style={[styles.shell, { backgroundColor: colors.background }]}>
-      {!welcome && backend === 'codex' ? <CodexGoalBar keyboardVisible={keyboardVisible} /> : null}
-      {hasAuxiliaryContent && viewportLimits.auxiliaryMaxHeight > 0 ? <ScrollView
+      {preparingImages > 0 ? <View testID="composer-image-preparing" style={styles.preparingImage} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.muted} /><Text style={{ color: colors.muted }} localize>Preparing image…</Text>
+      </View> : null}
+      {!pickerTrigger && (hasAuxiliaryContent || hasCodexGoal) ? <ScrollView
         testID="composer-auxiliary-scroll"
-        style={[styles.auxiliaryScroll, { maxHeight: viewportLimits.auxiliaryMaxHeight }]}
+        style={[styles.auxiliaryScroll, { maxHeight: viewportLimits.auxiliaryMaxHeight }, viewportLimits.auxiliaryMaxHeight === 0 && { display: 'none' }]}
         contentContainerStyle={styles.auxiliaryContent}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
+        {hasCodexGoal ? <CodexGoalBar keyboardVisible={keyboardVisible} onInspect={onInspectGoal} /> : null}
         {mailCommandSuggested ? <Pressable
           testID="chat-mail-command-suggestion"
           accessibilityRole="button"
@@ -882,16 +867,16 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
             <Text style={[styles.commandSuggestionSyntax, { color: colors.muted }]}>{TEAM_MAIL_COMMAND_SYNTAX}</Text>
           </View>
         </Pressable> : null}
-        {references.length ? <ChatReferenceShelf
-          references={references}
+        {exceptionalChats.length ? <ChatReferenceShelf
+          references={exceptionalChats}
           referenceSupported={referenceSupported}
           onChangeAction={changeReferenceAction}
           onRemove={revokeReference}
           warning={!referencesSupported ? 'This server cannot deliver one or more selected actions or target chats.' : null}
           testID="composer-chat-references"
         /> : null}
-        {teamReferences.length ? <View testID="composer-team-references" accessibilityLabel="Team Network recipients" style={styles.referenceShelfWrap}>
-          {teamReferences.map(reference => <View key={`${reference.team_id}:${reference.target_id}`} style={[styles.referenceShelf, { borderColor: colors.border }]}>
+        {exceptionalTeams.length ? <View testID="composer-team-references" accessibilityLabel="Team Network recipients" style={styles.referenceShelfWrap}>
+          {exceptionalTeams.map(reference => <View key={`${reference.team_id}:${reference.target_id}`} style={[styles.referenceShelf, { borderColor: colors.border }]}>
             <Mail size={16} color={colors.blue} /><Text style={{ flex: 1, color: colors.text }} localize>@@{reference.display_name_snapshot} · Server inbox</Text>
             <IconButton icon={X} size={16} touchSize={44} label={`Remove reference to ${reference.display_name_snapshot}`} onPress={() => storeTeamReferences(teamReferencesRef.current.filter(candidate => candidate.team_id !== reference.team_id || candidate.target_id !== reference.target_id))} />
           </View>)}
@@ -917,34 +902,81 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
           const nextWidth = Math.floor(event.nativeEvent.layout.width)
           setComposerWidth(current => current === nextWidth ? current : nextWidth)
         }}
-        style={[styles.composer, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        style={[styles.composer, { backgroundColor: colors.surface, borderColor: colors.border }, pickerTrigger && { maxHeight: COMPOSER_CARD_MAX_HEIGHT + suggestionHeight }]}
       >
-        <TextInput
-          ref={inputRef}
-          testID="chat-composer-input"
-          accessibilityLabel="Message"
-          value={draft}
-          onChangeText={updateComposerDraft}
-          onSelectionChange={handleSelectionChange}
-          onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
-          placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : active ? 'Queue a follow-up…' : 'Message'}
-          placeholderTextColor={colors.muted}
-          multiline
-          editable={!switching && !admissionPreflight}
-          textAlignVertical="top"
-          scrollEnabled
-          autoCorrect
-          style={[styles.input, { color: colors.text, height: displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
+        <ChatTargetPicker
+          visible={!welcome && pickerTrigger != null && pickerTrigger.kind !== '@@'}
+          width={width}
+          inlineHeight={suggestionHeight}
+          query={pickerTrigger?.query ?? ''}
+          sourceSessionId={sessionId}
+          supportedTargetBackends={supportedTargetBackends}
+          references={references}
+          requestReplySupported={requestReplySupportedForSource}
+          referenceLimitReached={references.length >= MAX_CHAT_REFERENCES}
+          onTeamNetwork={() => { if (pickerTrigger) openTargetPicker({ ...pickerTrigger, kind: '@@' }) }}
+          onSelect={chooseTarget}
+          onClose={closeTargetPicker}
         />
-        <View style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
-          {!welcome ? <IconButton icon={Paperclip} disabled={attachmentDisabled} onPress={chooseAttachment} label="Add files, photos, videos, or another chat" testID="chat-attach" /> : null}
+        <TeamTargetPicker
+          visible={!welcome && pickerTrigger?.kind === '@@'}
+          width={width}
+          inlineHeight={suggestionHeight}
+          query={pickerTrigger?.query ?? ''}
+          sourceSessionId={sessionId}
+          referenceLimitReached={teamReferences.length >= MAX_TEAM_REFERENCES}
+          onSelect={chooseTeamTarget}
+          onClose={closeTargetPicker}
+        />
+        <ComposerImagePaste key={JSON.stringify([activeProfileId, profileGeneration, sessionId])}
+          enabled={!welcome && !networkDisabled && !admissionPreflight}
+          onPreparing={imagePreparationChanged}
+          onImagePaste={file => attachPastedImages([file])}
+          onError={message => { if (activePasteOwner.current === pasteOwner && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) Alert.alert(translate('Could not paste image', locale), message) }}
+        >
+          <MentionTextInput
+            ref={inputRef}
+            chatReferences={references}
+            teamReferences={teamReferences}
+            sourceSessionId={sessionId}
+            testID="chat-composer-input"
+            accessibilityLabel="Message"
+            value={draft}
+            onChangeText={updateComposerDraft}
+            onSelectionChange={handleSelectionChange}
+            onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
+            placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : active ? 'Queue a follow-up…' : 'Message'}
+            placeholderTextColor={colors.muted}
+            multiline
+            editable={!switching && !admissionPreflight}
+            textAlignVertical="top"
+            scrollEnabled
+            autoCorrect
+            style={[styles.input, { color: colors.text, height: displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
+          />
+        </ComposerImagePaste>
+        <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
+          {/* Bound the labeled row to the space left by Stop, Steer and Send so the model pill can shrink.
+              The compact row can still scroll in very narrow panes. */}
+          <ScrollView testID="chat-composer-actions" horizontal keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsHorizontalScrollIndicator={false}
+            onLayout={event => setLeadingActionsWidth(Math.floor(event.nativeEvent.layout.width))}
+            style={styles.toolbarActions} contentContainerStyle={[styles.toolbarActionsContent, !compactToolbar && leadingActionsWidth > 0 && { width: leadingActionsWidth }, compactToolbar && styles.toolbarActionsCompact, denseToolbar && styles.toolbarActionsDense, compactToolbar && showSideChat && styles.toolbarActionsWithSideChat]}>
+          {!welcome && Platform.OS === 'android' && !attachmentDisabled ? <MenuView
+            title={translate('Add', locale)} actions={attachmentActions.map(({ id, title }) => ({ id, title: translate(title, locale) }))}
+            onPressAction={event => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) attachmentActions.find(action => action.id === event.nativeEvent.event)?.run() }}
+          ><View testID="chat-attach" accessible accessibilityRole="button" accessibilityLabel={translate('Add files, photos, videos, or another chat', locale)} style={styles.attachmentMenuTrigger}>
+            <Paperclip size={20} color={colors.muted} />
+          </View></MenuView> : !welcome ? <IconButton icon={Paperclip} disabled={attachmentDisabled} onPress={chooseAttachment} label="Add files, photos, videos, or another chat" testID="chat-attach" /> : null}
           {runtimeControl}
           {!welcome ? quickMessageControl : null}
+          {showSideChat ? <IconButton icon={MessageSquareText} onPress={openSideChat} label="Open side chat" testID="chat-side-chat" /> : null}
           {!welcome && backend === 'codex' ? <CodexPermissionMenu sessionId={sessionId} compact={compactToolbar} /> : null}
           {!welcome && backend === 'claude' ? <ClaudePermissionMenu sessionId={sessionId} compact={compactToolbar} /> : null}
           {!welcome && backend === 'cursor' ? <CursorPermissionMenu sessionId={sessionId} compact={compactToolbar} /> : null}
           {!welcome && (backend === 'opencode' || backend === 'gemini') ? <OptionalAgentPermissionMenu sessionId={sessionId} /> : null}
           <View style={styles.toolbarSpacer} />
+          </ScrollView>
+          <View testID="chat-composer-send-actions" style={[styles.sendActions, compactToolbar && styles.sendActionsCompact, denseToolbar && styles.sendActionsDense]}>
           {active ? <Pressable
             accessibilityRole="button"
             accessibilityLabel={stopping ? 'Stopping agent' : 'Stop agent'}
@@ -952,8 +984,17 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
             testID="chat-stop"
             disabled={networkDisabled || stopping}
             onPress={() => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) void stopTurn(profileGeneration, sessionId) }}
-            style={({ pressed }) => [styles.stop, !compactToolbar && styles.stopWide, { backgroundColor: compactToolbar ? 'transparent' : colors.red, opacity: networkDisabled || stopping ? 0.35 : pressed ? 0.65 : 1 }]}
-          >{compactToolbar ? <View style={[styles.compactStopFace, { backgroundColor: `${colors.red}18`, borderColor: `${colors.red}55` }]}>{stopping ? <ActivityIndicator size="small" color={colors.red} /> : <Square size={14} color={colors.red} fill={colors.red} strokeWidth={2} />}</View> : <>{stopping ? <ActivityIndicator size="small" color="white" /> : <Square size={17} color="white" fill="white" strokeWidth={2.2} />}<Text style={styles.stopLabel} localize>{stopping ? 'Stopping' : 'Stop'}</Text></>}</Pressable> : null}
+            style={({ pressed }) => [styles.stop, !compactToolbar && styles.stopWide, { opacity: networkDisabled || stopping ? 0.35 : pressed ? 0.65 : 1 }]}
+          >
+            <View style={[!compactToolbar && styles.wideStopFace, { backgroundColor: compactToolbar ? 'transparent' : colors.red }]}>
+              {compactToolbar ? <View style={[styles.compactStopFace, { backgroundColor: `${colors.red}18`, borderColor: `${colors.red}55` }]}>
+                {stopping ? <ActivityIndicator size="small" color={colors.red} /> : <Square size={14} color={colors.red} fill={colors.red} strokeWidth={2} />}
+              </View> : <>
+                {stopping ? <ActivityIndicator size="small" color="white" /> : <Square size={17} color="white" fill="white" strokeWidth={2.2} />}
+                <Text style={styles.stopLabel} localize>{stopping ? 'Stopping' : 'Stop'}</Text>
+              </>}
+            </View>
+          </Pressable> : null}
           {active && hasReadyContent && !mcpCommand ? <Pressable
             accessibilityRole="button"
             accessibilityLabel="Steer current turn"
@@ -974,6 +1015,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
           >
             <View style={[styles.sendFace, { backgroundColor: !effectiveSendDisabled && hasReadyContent ? colors.blue : colors.raised }]}>{effectiveSendBusy ? <ActivityIndicator size="small" color={!effectiveSendDisabled && hasReadyContent ? 'white' : colors.muted} /> : <Send size={17} color={!effectiveSendDisabled && hasReadyContent ? 'white' : colors.muted} />}</View>
           </Pressable>
+          </View>
         </View>
       </View>
       <Modal visible={preview != null} animationType="fade" presentationStyle="fullScreen" onRequestClose={closePreview}>
@@ -984,32 +1026,7 @@ export function Composer({ sessionId, keyboardVisible, onSent, onOpenMcp }: { se
           </SwipeDismissImage>
         </View> : null}
       </Modal>
-      <ChatTargetPicker
-        visible={!welcome && pickerTrigger != null && pickerTrigger.kind !== '@@'}
-        width={width}
-        query={pickerQuery}
-        sourceSessionId={sessionId}
-        supportedTargetBackends={supportedTargetBackends}
-        references={references}
-        requestReplySupported={requestReplySupportedForSource}
-        referenceLimitReached={references.length >= MAX_CHAT_REFERENCES}
-        onQueryChange={query => { if (query.startsWith('@')) openTeamFromChatPicker(query.replace(/^@+/u, '')); else setPickerQuery(query) }}
-        onTeamNetwork={() => openTeamFromChatPicker()}
-        onSelect={chooseTarget}
-        onClose={closeTargetPicker}
-        onDidDismiss={finishTargetPickerDismissal}
-      />
-      <TeamTargetPicker
-        visible={!welcome && pickerTrigger?.kind === '@@'}
-        width={width}
-        query={pickerQuery}
-        sourceSessionId={sessionId}
-        referenceLimitReached={teamReferences.length >= MAX_TEAM_REFERENCES}
-        onQueryChange={setPickerQuery}
-        onSelect={chooseTeamTarget}
-        onClose={closeTargetPicker}
-        onDidDismiss={finishTargetPickerDismissal}
-      />
+
     </View>
   )
 }
@@ -1056,7 +1073,9 @@ function ChatReferenceShelf({ references, referenceSupported, onChangeAction, on
   </View>
 }
 
-export function ChatTargetPicker({ visible, width, query, sourceSessionId, supportedTargetBackends, references, requestReplySupported, referenceLimitReached, onQueryChange, onTeamNetwork, onSelect, onClose, onDidDismiss }: {
+export function ChatTargetPicker({ visible, width, query, inlineHeight, grantedOnly = false, sourceSessionId, supportedTargetBackends, references, requestReplySupported, referenceLimitReached, onQueryChange, onTeamNetwork, onSelect, onClose, onDidDismiss }: {
+  inlineHeight?: number
+  grantedOnly?: boolean
   visible: boolean
   width: number
   query: string
@@ -1065,11 +1084,11 @@ export function ChatTargetPicker({ visible, width, query, sourceSessionId, suppo
   references: readonly ChatReference[]
   requestReplySupported: boolean
   referenceLimitReached: boolean
-  onQueryChange: (query: string) => void
-  onTeamNetwork: () => void
+  onQueryChange?: (query: string) => void
+  onTeamNetwork?: () => void
   onSelect: (target: Session) => boolean
   onClose: () => void
-  onDidDismiss: () => void
+  onDidDismiss?: () => void
 }) {
   const colors = usePalette()
   const tablet = width >= 720
@@ -1104,6 +1123,7 @@ export function ChatTargetPicker({ visible, width, query, sourceSessionId, suppo
     state.sessions.filter(candidate => (
       candidate.id !== sourceSessionId
       && !candidate.archived
+      && (!grantedOnly || grantByTarget.get(candidate.id)?.actions.includes('instruction'))
       && supportedTargetBackends.includes(candidate.backend)
     )),
     query,
@@ -1125,18 +1145,13 @@ export function ChatTargetPicker({ visible, width, query, sourceSessionId, suppo
     const disabled = busy || !connected || !client.isValidated
     return <Pressable testID={`chat-route-revoke-${route.route_id}`} accessibilityRole="button" accessibilityLabel={`Revoke access to ${route.target.title || route.alias || 'chat'}`} accessibilityState={{ disabled, busy }} disabled={disabled} onPress={() => void revoke(route)} style={({ pressed }) => [styles.routeRevoke, { opacity: disabled || pressed ? 0.5 : 1 }]}>{busy ? <ActivityIndicator size="small" color={colors.red} /> : <Text style={{ color: colors.red, fontSize: 12, fontWeight: '700' }} localize>Revoke</Text>}</Pressable>
   }
-  return <Modal
-    visible={visible}
-    animationType="slide"
-    presentationStyle={Platform.OS === 'ios' ? tablet ? 'formSheet' : 'pageSheet' : 'fullScreen'}
-    allowSwipeDismissal
-    onShow={() => searchInputRef.current?.focus()}
-    onRequestClose={onClose}
-    onDismiss={onDidDismiss}
-  >
-    {visible ? <SafeAreaView edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']} onAccessibilityEscape={onClose} style={[styles.targetPickerSafe, { backgroundColor: colors.background }]}>
-      <View style={styles.targetPickerGrabber} />
-      <View style={[styles.targetPickerPanel, tablet && styles.targetPickerPanelTablet]}>
+  if (!visible) return null
+  const inline = inlineHeight !== undefined
+  const body = <>
+      {inline ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 6 }}>
+        {onTeamNetwork && inlineHeight >= 96 ? <Pressable testID="chat-target-team-network" accessibilityRole="button" accessibilityLabel="Reference a server inbox with @@" onPress={onTeamNetwork} style={{ minHeight: 40, justifyContent: 'center' }}><Text style={{ color: colors.blue }} localize>Team Network (@@)</Text></Pressable> : null}
+        <SheetCloseButton onPress={onClose} label="Close chat picker" testID="chat-target-picker-close" />
+      </View> : <>
         <View style={[styles.targetPickerHeader, { borderColor: colors.border }]}>
           <View style={styles.targetPickerHeading}>
             <Text style={[styles.targetPickerTitle, { color: colors.text }]} localize>Reference another chat</Text>
@@ -1161,20 +1176,22 @@ export function ChatTargetPicker({ visible, width, query, sourceSessionId, suppo
             style={[styles.targetSearchInput, { color: colors.text }]}
           />
         </View>
+        </>}
         {referenceLimitReached ? <View accessibilityRole="alert" testID="chat-target-reference-limit" style={[styles.referenceWarning, styles.targetLimitWarning]}><AlertCircle size={14} color={colors.red} /><Text style={[styles.referenceWarningText, { color: colors.red }]} localize>Maximum {MAX_CHAT_REFERENCES} chat references reached. Remove one before adding another.</Text></View> : null}
         {loading ? <View testID="chat-routes-loading" style={styles.routeNotice}><ActivityIndicator size="small" color={colors.blue} /><Text style={{ color: colors.muted }} localize>Refreshing granted access…</Text></View> : null}
         {error ? <View testID="chat-routes-error" accessibilityRole="alert" style={styles.routeNotice}><Text style={{ color: colors.red, flex: 1 }}>{error}</Text><Pressable testID="chat-routes-retry" accessibilityRole="button" accessibilityLabel="Retry loading granted chat access" disabled={!connected || loading} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, generation, sourceSessionId)) void useAppStore.getState().refreshAgentRoutes(sourceSessionId, generation) }} style={styles.routeRevoke}><Text style={{ color: colors.blue }} localize>Retry</Text></Pressable></View> : null}
-        <Pressable testID="chat-target-team-network" accessibilityRole="button" accessibilityLabel="Reference a server inbox with @@" onPress={onTeamNetwork} style={[styles.targetRow, { marginHorizontal: 16, backgroundColor: colors.surface, borderColor: colors.border }]}><Mail size={20} color={colors.blue} /><Text style={{ color: colors.blue }} localize>Servers (@@) · Team Network inbox</Text></Pressable>
+        {!inline && onTeamNetwork ? <Pressable testID="chat-target-team-network" accessibilityRole="button" accessibilityLabel="Reference a server inbox with @@" onPress={onTeamNetwork} style={[styles.targetRow, { marginHorizontal: 16, backgroundColor: colors.surface, borderColor: colors.border }]}><Mail size={20} color={colors.blue} /><Text style={{ color: colors.blue }} localize>Servers (@@) · Team Network inbox</Text></Pressable> : null}
         <FlatList
           testID="chat-target-list"
           data={targets}
           keyExtractor={target => target.id}
           keyboardShouldPersistTaps="always"
-          keyboardDismissMode="on-drag"
-          onScrollBeginDrag={dismissAppKeyboard}
-          contentContainerStyle={[styles.targetList, !targets.length && styles.targetListEmpty]}
+          keyboardDismissMode={inline ? 'none' : 'on-drag'}
+          onScrollBeginDrag={inline ? undefined : dismissAppKeyboard}
+          style={{ flex: 1 }}
+          contentContainerStyle={inline ? { gap: 2 } : [styles.targetList, !targets.length && styles.targetListEmpty]}
           ListEmptyComponent={<View style={styles.targetEmpty}><MessageSquareShare size={28} color={colors.muted} /><Text style={[styles.targetEmptyTitle, { color: colors.text }]} localize>No matching chats</Text><Text style={[styles.targetEmptyBody, { color: colors.muted }]} localize>Try another title, folder, backend, or chat ID.</Text></View>}
-          ListFooterComponent={<View style={{ gap: 8 }}>
+          ListFooterComponent={inline ? null : <View style={{ gap: 8 }}>
             {detachedGrants.map(route => <View key={route.route_id} testID={`chat-detached-route-${route.route_id}`} style={[styles.targetRow, { borderColor: colors.border, backgroundColor: colors.surface }]}><View style={styles.targetIdentity}><Text style={[styles.targetTitle, { color: colors.text }]}>{route.target.title || route.alias || 'Unavailable chat'}</Text><Text style={[styles.targetMeta, { color: colors.muted }]} localize>Granted · {routeActionLabel(route)} · {route.target.available ? 'Available' : 'Target unavailable'}</Text></View>{routeRevokeButton(route)}</View>)}
             {routeSnapshot && routeCapacityReached(routes, routeSnapshot.max_routes, references) ? <Text testID="chat-route-capacity" style={{ color: colors.orange, fontSize: 12 }} localize>Route access limit reached. Granted chats remain available; revoke one to grant another.</Text> : null}
             {routes.length ? <Text style={{ color: colors.muted, fontSize: 12 }} localize>Revoke removes this chat’s granted cross-chat access. Removing a draft reference does not revoke access.</Text> : null}
@@ -1195,17 +1212,22 @@ export function ChatTargetPicker({ visible, width, query, sourceSessionId, suppo
               disabled={disabled}
               onPress={() => {
                 if (selected.current || disabled || !remoteComposerScopeIsCurrent(profileId, generation, sourceSessionId) || composerActionScopeKey(useAppStore.getState(), sourceSessionId) !== actionScopeKey) return
+                if (grantedOnly && !useAppStore.getState().agentRoutesBySession?.[sourceSessionId]?.routes.some(route => route.target_session_id === item.id && route.actions.includes('instruction') && !useAppStore.getState().revokingAgentRouteIds?.has(`${sourceSessionId}:${route.route_id}`))) return
                 selected.current = onSelect(item)
               }}
-              style={({ pressed }) => [styles.targetRow, styles.routeTarget, tablet && styles.targetRowTablet, { backgroundColor: pressed ? colors.raised : colors.surface, opacity: disabled ? 0.45 : 1 }]}
+              style={({ pressed }) => [styles.targetRow, styles.routeTarget, tablet && styles.targetRowTablet, inline && { minHeight: 44, paddingVertical: 4, paddingHorizontal: 8 }, { backgroundColor: pressed ? colors.raised : colors.surface, opacity: disabled ? 0.45 : 1 }]}
             >
               <View style={[styles.targetBackend, { backgroundColor: colors.raised }]}><BackendMark backend={item.backend} size={22} /></View>
-              <View style={styles.targetIdentity}><Text style={[styles.targetTitle, { color: colors.text }]} numberOfLines={1}>{item.title || item.id}</Text><Text style={[styles.targetMeta, { color: colors.muted }]}>{grant ? `Granted · ${routeActionLabel(grant)}` : `Will grant when sent · ${requestReplySupported ? 'Send + Ask' : 'Send'}`}</Text><Text style={[styles.targetMeta, { color: colors.muted }]} numberOfLines={1} localize>{meta} · {status}</Text></View>
-            </Pressable>{grant ? routeRevokeButton(grant) : null}</View>
+              <View style={styles.targetIdentity}><Text style={[styles.targetTitle, { color: colors.text }]} numberOfLines={1}>{item.title || item.id}</Text>{!inline ? <Text style={[styles.targetMeta, { color: colors.muted }]}>{grant ? `Granted · ${routeActionLabel(grant)}` : `Will grant when sent · ${requestReplySupported ? 'Send + Ask' : 'Send'}`}</Text> : null}<Text style={[styles.targetMeta, { color: colors.muted }]} numberOfLines={1} localize>{meta} · {status}</Text></View>
+            </Pressable>{grant && !grantedOnly ? routeRevokeButton(grant) : null}</View>
           }}
         />
-      </View>
-    </SafeAreaView> : null}
+    </>
+  if (inline) return <View testID="chat-target-inline" onAccessibilityEscape={onClose} style={{ height: inlineHeight, flexDirection: inlineHeight < 96 ? 'row-reverse' : 'column', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>{body}</View>
+  return <Modal visible={visible} animationType="slide" presentationStyle={Platform.OS === 'ios' ? tablet ? 'formSheet' : 'pageSheet' : 'fullScreen'} allowSwipeDismissal onShow={() => searchInputRef.current?.focus()} onRequestClose={onClose} onDismiss={onDidDismiss}>
+    <SafeAreaView edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']} onAccessibilityEscape={onClose} style={[styles.targetPickerSafe, { backgroundColor: colors.background }]}>
+      <View style={styles.targetPickerGrabber} /><View style={[styles.targetPickerPanel, tablet && styles.targetPickerPanelTablet]}>{body}</View>
+    </SafeAreaView>
   </Modal>
 }
 
@@ -1373,7 +1395,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     ? { background: '#f4effb', accent: '#8566bd', sender: '#7050aa' }
     // Mac mixes #9d7ac9 at 12% over #222 for a pending agent message.
     : { background: '#312d36', accent: '#9d7ac9', sender: '#c3a9e4' }
-  const { width } = useWindowDimensions()
+  const { width, height } = useWindowDimensions()
   const allTurns = useAppStore(state => state.snapshots[sessionId]?.queuedTurns) ?? EMPTY_QUEUE
   const turns = useMemo(() => allTurns.filter(isVisibleQueuedTurn), [allTurns])
   const health = useAppStore(state => state.health)
@@ -1398,6 +1420,14 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   const sourceTitles = useAppStore(useShallow(state => Object.fromEntries(turns.filter(isAsyncQueuedChatMessage).map(turn => [turn.source_session_id ?? '', state.sessions.find(session => session.id === turn.source_session_id)?.title ?? 'Unknown agent']))))
   const clearRunStatus = useAppStore(state => state.clearQueuedRunStatus)
   const [editing, setEditing] = useState<string | null>(null)
+  const editorRef = useRef<TextInput>(null)
+  const editSelection = useRef({ start: 0, end: 0 })
+  const [mention, setMention] = useState<ComposerMentionTrigger | null>(null)
+  const mentionRef = useRef<ComposerMentionTrigger | null>(null)
+  const setEditMention = (next: ComposerMentionTrigger | null) => {
+    mentionRef.current = next
+    setMention(next)
+  }
   const [editText, setEditText] = useState('')
   const [editReferences, setEditReferences] = useState<ChatReference[]>([])
   const [editTeamReferences, setEditTeamReferences] = useState<TeamReference[]>([])
@@ -1444,6 +1474,8 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       Alert.alert('Recipient unavailable', 'This queued item has a Team Network reference that Mobile cannot edit. Edit it from Mac.')
       return
     }
+    setEditMention(null)
+    editSelection.current = { start: text.length, end: text.length }
     editTextRef.current = text
     editingQueuedIdRef.current = turn.queued_id
     editReferencesRef.current = nextReferences
@@ -1454,6 +1486,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     setEditReferences(nextReferences)
   }
   const cancelEdit = () => {
+    setEditMention(null)
     editingQueuedIdRef.current = null
     editTextRef.current = ''
     editReferencesRef.current = []
@@ -1462,6 +1495,77 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     setEditing(null)
     setEditText('')
     setEditReferences([])
+  }
+  const findMention = (text: string, caret: number, chats: ChatReference[], teams: TeamReference[]) => {
+    const team = teamMentionTrigger(text, caret, chats, teams)
+    if (team) return teamMessagesAvailable(health) ? team : null
+    return routeHintMentionsAvailable(health) ? chatMentionTrigger(text, caret, chats) : null
+  }
+  const editorCurrent = (queuedId: string) => editingQueuedIdRef.current === queuedId
+    && !networkDisabled && !actionInFlight.current && actionScopeCurrent()
+    && useAppStore.getState().snapshots[sessionId]?.queuedTurns.some(turn => turn.queued_id === queuedId && isUserQueuedTurn(turn))
+  const changeEditedText = (text: string, caret: number, chat?: ChatReference, team?: TeamReference) => {
+    const previous = editTextRef.current
+    const chats = reconcileChatReferences(previous, text, editReferencesRef.current)
+    if (chat) chats.push(chat)
+    const teams = reconcileTeamReferences(previous, text, editTeamReferencesRef.current)
+    if (team) teams.push(team)
+    const nextChats = validChatReferences(text, chats, sessionId)
+    const nextTeams = validTeamReferences(text, teams, nextChats)
+    editSelection.current = { start: caret, end: caret }
+    editTextRef.current = text
+    editReferencesRef.current = nextChats
+    editTeamReferencesRef.current = nextTeams
+    setEditText(text)
+    setEditReferences(nextChats)
+    setEditTeamReferences(nextTeams)
+    setEditMention(chat || team ? null : findMention(text, caret, nextChats, nextTeams))
+  }
+  const restoreEditorCaret = (queuedId: string, caret: number, text: string) => {
+    // The picker shares the editor's keyboard. Only move the caret if this
+    // insertion is still the latest edit when the native input has laid out.
+    requestAnimationFrame(() => {
+      if (!editorCurrent(queuedId) || editTextRef.current !== text) return
+      editorRef.current?.focus()
+      setMentionCaret(editorRef.current, caret)
+    })
+  }
+  const grantedForQueue = (targetId: string) => {
+    const state = useAppStore.getState()
+    return state.agentRoutesBySession?.[sessionId]?.routes.some(route => route.target_session_id === targetId
+      && route.actions.includes('instruction') && !state.revokingAgentRouteIds?.has(`${sessionId}:${route.route_id}`))
+  }
+  const chooseQueuedTarget = (queuedId: string, target: Session) => {
+    if (!editorCurrent(queuedId) || !mention || mentionRef.current !== mention || mention.kind === '@@') return false
+    const state = useAppStore.getState()
+    const exact = state.sessions.find(candidate => candidate.id === target.id && !candidate.archived)
+    if (!exact || exact.id === sessionId || !routeHintMentionsAvailable(state.health)
+      || !supportedCrossChatTargetBackends(state.health).includes(exact.backend) || !grantedForQueue(exact.id)
+      || editReferencesRef.current.length >= MAX_CHAT_REFERENCES || editReferencesRef.current.some(ref => ref.session_id === exact.id)) return false
+    try {
+      const inserted = insertChatReference(editTextRef.current, mention, exact, 'route')
+      changeEditedText(inserted.text, inserted.caret, inserted.reference)
+      restoreEditorCaret(queuedId, inserted.caret, inserted.text)
+      return true
+    } catch (error) {
+      Alert.alert('Chat reference unavailable', error instanceof Error ? error.message : 'Choose another chat.')
+      return false
+    }
+  }
+  const chooseQueuedTeamTarget = (queuedId: string, candidate: TeamMentionCandidate) => {
+    if (!editorCurrent(queuedId) || !mention || mentionRef.current !== mention || mention.kind !== '@@'
+      || editTeamReferencesRef.current.length >= MAX_TEAM_REFERENCES || editTeamReferencesRef.current.some(ref =>
+        ref.recipient_kind === candidate.target.recipient_kind && ref.team_id === candidate.target.team_id && ref.target_id === candidate.target.target_id)) return false
+    try {
+      const inserted = insertTeamReference(editTextRef.current, mention, candidate.target)
+      if (!teamReferenceContractSupported(useAppStore.getState().health, inserted.reference)) return false
+      changeEditedText(inserted.text, inserted.caret, undefined, inserted.reference)
+      restoreEditorCaret(queuedId, inserted.caret, inserted.text)
+      return true
+    } catch (error) {
+      Alert.alert('Team reference unavailable', error instanceof Error ? error.message : 'Choose another recipient.')
+      return false
+    }
   }
   const commitEdit = async (turn: QueuedTurn) => {
     if (networkDisabled || actionInFlight.current || editingQueuedIdRef.current !== turn.queued_id || !actionScopeCurrent()) return
@@ -1485,6 +1589,12 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     }
     if (!currentReferences.every(referenceSupported)) {
       Alert.alert('Chat handoff unavailable', 'This server cannot deliver one or more queued actions or target chats.')
+      return
+    }
+    const stored = parseStoredChatReferences(turn.chat_references, turn.display_prompt || turn.prompt, sessionId)
+    if (references.some(ref => ref.action === 'route' && !stored.some(old => old.session_id === ref.session_id && old.action === 'route')
+      && !grantedForQueue(ref.session_id))) {
+      Alert.alert('Chat access changed', 'Queue edits can reference chats that still have Send access.')
       return
     }
     const teamReferences = validTeamReferences(currentText, currentTeamReferences, currentReferences).map(reference => ({ ...reference, source_text_start: reference.source_text_start - leadingWhitespace, source_text_end: reference.source_text_end - leadingWhitespace }))
@@ -1567,30 +1677,57 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         const turnText = turn.display_prompt || turn.prompt
         const storedReferences = parseStoredChatReferences(turn.chat_references, turnText, sessionId)
         const rowReferences = editing === turn.queued_id ? editReferences : storedReferences
+        const fallbackReferences = rowReferences.filter(ref => ref.action !== 'route' || !referenceSupported(ref))
         const validEditReferences = editing !== turn.queued_id
           || (validChatReferences(editText, editReferences, sessionId).length === editReferences.length && editReferences.every(referenceSupported)
             && validTeamReferences(editText, editTeamReferences, editReferences).length === editTeamReferences.length
             && editTeamReferences.every(reference => teamReferenceContractSupported(health, reference)))
         return <View key={turn.queued_id} testID={`queued-row-${turn.queued_id}`} style={[styles.queueRow, { backgroundColor: agentMessage ? agentPalette.background : colors.queued, borderColor: agentMessage ? agentPalette.accent : colors.yellow, borderLeftWidth: agentMessage ? 2 : StyleSheet.hairlineWidth }]}>
-          {editing === turn.queued_id && !crossChatDelivery ? <TextInput
-            autoFocus
-            editable={!networkDisabled && !busy}
-            value={editText}
-            onChangeText={next => {
-              const nextReferences = reconcileChatReferences(editTextRef.current, next, editReferencesRef.current)
-              const nextTeamReferences = reconcileTeamReferences(editTextRef.current, next, editTeamReferencesRef.current)
-              editTeamReferencesRef.current = nextTeamReferences
-              setEditTeamReferences(nextTeamReferences)
-              editTextRef.current = next
-              editReferencesRef.current = nextReferences
-              setEditReferences(nextReferences)
-              setEditText(next)
-            }}
-            multiline
-            style={[styles.queueInput, { color: colors.text }]}
-          /> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || networkDisabled || queueBusy }} disabled={crossChatDelivery || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<Text style={[styles.queueText, { color: colors.text }]} numberOfLines={3}>{turnText}</Text>{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text style={{ color: colors.orange, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
-          {!crossChatDelivery && rowReferences.length ? <ChatReferenceShelf
-            references={rowReferences}
+          {editing === turn.queued_id && !crossChatDelivery ? <>
+            <MentionTextInput
+              ref={editorRef}
+              testID={`queued-editor-${turn.queued_id}`}
+              accessibilityLabel="Edit queued message text"
+              autoFocus
+              editable={!networkDisabled && !busy}
+              value={editText}
+              chatReferences={editReferences}
+              teamReferences={editTeamReferences}
+              sourceSessionId={sessionId}
+              onChangeText={next => {
+                if (editorCurrent(turn.queued_id)) changeEditedText(next, caretAfterTextChange(editTextRef.current, next, editSelection.current))
+              }}
+              onSelectionChange={({ nativeEvent: { selection } }) => {
+                if (!editorCurrent(turn.queued_id) || (selection.start === editSelection.current.start && selection.end === editSelection.current.end)) return
+                editSelection.current = selection
+                setEditMention(selection.start === selection.end ? findMention(editTextRef.current, selection.start, editReferencesRef.current, editTeamReferencesRef.current) : null)
+              }}
+              multiline
+              style={[styles.queueInput, { color: colors.text }]}
+            />
+            {mention && !networkDisabled && !busy ? mention.kind === '@@' ? <TeamTargetPicker
+              inlineHeight={Math.min(210, Math.max(96, height * 0.24))}
+              visible width={width} query={mention.query} sourceSessionId={sessionId}
+              referenceLimitReached={editTeamReferences.length >= MAX_TEAM_REFERENCES}
+              onQueryChange={() => {}} onSelect={candidate => chooseQueuedTeamTarget(turn.queued_id, candidate)}
+              onClose={() => setEditMention(null)} onDidDismiss={() => {}}
+            /> : <ChatTargetPicker
+              inlineHeight={Math.min(210, Math.max(96, height * 0.24))} grantedOnly
+              visible width={width} query={mention.query} sourceSessionId={sessionId}
+              supportedTargetBackends={supportedTargetBackends} references={editReferences}
+              requestReplySupported={requestReplySupportedForSource} referenceLimitReached={editReferences.length >= MAX_CHAT_REFERENCES}
+              onQueryChange={() => {}} onTeamNetwork={teamMessagesAvailable(health) ? () => {
+                if (!editorCurrent(turn.queued_id) || mentionRef.current !== mention || !teamMessagesAvailable(health)) return
+                const text = editTextRef.current
+                changeEditedText(text.slice(0, mention.start) + '@@' + mention.query + text.slice(mention.end), mention.start + 2 + mention.query.length)
+                restoreEditorCaret(turn.queued_id, editSelection.current.end, editTextRef.current)
+              } : undefined}
+              onSelect={target => chooseQueuedTarget(turn.queued_id, target)}
+              onClose={() => setEditMention(null)} onDidDismiss={() => {}}
+            /> : null}
+          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || networkDisabled || queueBusy }} disabled={crossChatDelivery || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<MentionText value={turnText} chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences} teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES} sourceSessionId={sessionId} style={[styles.queueText, { color: colors.text }]} numberOfLines={3} />{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text style={{ color: colors.orange, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
+          {!crossChatDelivery && fallbackReferences.length ? <ChatReferenceShelf
+            references={fallbackReferences}
             referenceSupported={referenceSupported}
             onChangeAction={reference => chooseQueuedAction(turn, reference, rowReferences)}
             onRemove={reference => {
@@ -1672,13 +1809,23 @@ const styles = StyleSheet.create({
   referenceWarning: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4 },
   referenceWarningText: { minWidth: 0, flex: 1, fontSize: 10.5, lineHeight: 14, fontWeight: '600' },
   composer: { maxHeight: COMPOSER_CARD_MAX_HEIGHT, minHeight: COMPOSER_EMPTY_CARD_MIN_HEIGHT, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  preparingImage: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
+  attachmentMenuTrigger: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   input: { ...typography.body, minHeight: COMPOSER_INPUT_MIN_HEIGHT, maxHeight: COMPOSER_INPUT_MAX_HEIGHT, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   toolbar: { minHeight: 48, flexShrink: 0, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   toolbarCompact: { minHeight: COMPOSER_COMPACT_TOOLBAR_HEIGHT, paddingHorizontal: COMPOSER_COMPACT_TOOLBAR_PADDING, gap: COMPOSER_COMPACT_TOOLBAR_GAP },
   toolbarDense: { paddingHorizontal: COMPOSER_DENSE_TOOLBAR_PADDING, gap: COMPOSER_DENSE_TOOLBAR_GAP },
+  toolbarActions: { flex: 1, minWidth: 0 },
+  toolbarActionsContent: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  toolbarActionsCompact: { gap: COMPOSER_COMPACT_TOOLBAR_GAP },
+  toolbarActionsDense: { gap: COMPOSER_DENSE_TOOLBAR_GAP },
+  toolbarActionsWithSideChat: { gap: 0 },
+  sendActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 0 },
+  sendActionsCompact: { gap: COMPOSER_COMPACT_TOOLBAR_GAP },
+  sendActionsDense: { gap: COMPOSER_DENSE_TOOLBAR_GAP },
   quickMessagesMenu: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, quickMessages: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  runtimeMenu: { minWidth: 0, flexShrink: 1 }, runtimeMenuCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, runtimeMenuDense: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' }, runtime: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }, runtimeCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, justifyContent: 'center', gap: 0 }, runtimeDense: { width: COMPOSER_DENSE_BACKEND_SLOT_WIDTH }, backend: { fontSize: 12, fontWeight: '700' }, toolbarSpacer: { flex: 1, minWidth: 0 },
-  stop: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, stopWide: { width: 76 }, compactStopFace: { width: COMPOSER_STOP_FACE_SIZE, height: COMPOSER_STOP_FACE_SIZE, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, stopLabel: { color: 'white', fontSize: 11, fontWeight: '800' }, send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' }, steer: { minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }, steerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, paddingHorizontal: 0 },
+  runtimeMenu: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, justifyContent: 'center', flexShrink: 1 }, runtimeMenuCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, runtimeMenuDense: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' }, runtime: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }, runtimeCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, justifyContent: 'center', gap: 0 }, runtimeDense: { width: COMPOSER_DENSE_BACKEND_SLOT_WIDTH }, backend: { minWidth: 0, flexShrink: 1, fontSize: 12, fontWeight: '700' }, toolbarSpacer: { flex: 1, minWidth: 0 },
+  stop: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, stopWide: { width: 76 }, wideStopFace: { width: '100%', height: COMPOSER_SEND_FACE_SIZE, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, compactStopFace: { width: COMPOSER_STOP_FACE_SIZE, height: COMPOSER_STOP_FACE_SIZE, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, stopLabel: { color: 'white', fontSize: 11, fontWeight: '800' }, send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' }, steer: { minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }, steerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, paddingHorizontal: 0 },
   uploadRail: { flexGrow: 0, minHeight: 64, maxHeight: 64 }, uploads: { flexDirection: 'row', gap: 7, paddingRight: 2 }, upload: { width: 216, height: 64, flexShrink: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingLeft: 7, flexDirection: 'row', alignItems: 'center' }, uploadIdentity: { minWidth: 0, flex: 1, height: 62, flexDirection: 'row', alignItems: 'center', gap: 8 }, fileIconWell: { width: 48, height: 48, minWidth: 48, flexShrink: 0, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }, uploadText: { minWidth: 0, flex: 1, gap: 2 }, uploadName: { fontSize: 12, fontWeight: '700' }, uploadMeta: { fontSize: 10.5 }, uploadActionSpacer: { width: 44, height: 44, flexShrink: 0 }, uploadBusy: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, uploadError: { position: 'absolute', right: 3, bottom: 3, width: 19, height: 19, borderRadius: radius.round, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
   previewModal: { flex: 1 }, previewHeader: { minHeight: FULLSCREEN_HEADER_MIN_HEIGHT, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: FULLSCREEN_HEADER_GUTTER, flexDirection: 'row', alignItems: 'center', gap: 8 }, previewTitle: { minWidth: 0, flex: 1, fontSize: 14, fontWeight: '700' }, previewImage: { flex: 1, margin: 12 },
   targetPickerSafe: { flex: 1 },

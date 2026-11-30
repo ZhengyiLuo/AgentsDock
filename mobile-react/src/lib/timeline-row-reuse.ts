@@ -48,6 +48,9 @@ export function sameTimelineRow(left: TimelineRow, right: TimelineRow): boolean 
     // their bodies: previews may be 48k across hundreds of lifecycle cards.
     && left.event === right.event
     && left.crossChatMessage === right.crossChatMessage
+    && (left.mailboxMessages === right.mailboxMessages || Boolean(left.mailboxMessages && right.mailboxMessages
+      && left.mailboxMessages.length === right.mailboxMessages.length
+      && left.mailboxMessages.every((child, index) => sameTimelineRow(child, right.mailboxMessages![index]))))
     && left.anchorTs === right.anchorTs
     && sameOptionalReferences(left.events, right.events)
     && sameOptionalReferences(left.representedEventIds, right.representedEventIds)

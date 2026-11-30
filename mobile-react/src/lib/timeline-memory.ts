@@ -107,6 +107,11 @@ export function sanitizeTimelineEvent(event: Event): Event {
     message: truncateText(event.message, MESSAGE_FIELD_LIMIT),
     digest: truncateText(event.digest, MESSAGE_FIELD_LIMIT),
     handoff_preview: truncateText(event.handoff_preview, MESSAGE_FIELD_LIMIT),
+    // A clipped inline mailbox body cannot be presented as the complete text.
+    // Retain its bounded preview and let the authenticated detail action fetch it.
+    ...(typeof event.message_body === 'string' && event.message_body.length > MESSAGE_FIELD_LIMIT
+      ? { message_body: null, handoff_preview: truncateText(event.handoff_preview || event.message_body, MESSAGE_FIELD_LIMIT), handoff_body_truncated: true }
+      : {}),
     source_title: truncateText(event.source_title, TIMELINE_LABEL_LIMIT),
     target_title: truncateText(event.target_title, TIMELINE_LABEL_LIMIT),
     requester_title: truncateText(event.requester_title, TIMELINE_LABEL_LIMIT),
@@ -249,7 +254,7 @@ function eventCharacterCost(event: Event): number {
   const cached = eventCharacterCosts.get(event)
   if (cached != null) return cached
   let total = 256
-  for (const value of [event.prompt, event.request_prompt, event.display_prompt, event.text, event.result_text, event.message, event.digest, event.handoff_preview, event.source_title, event.target_title, event.requester_title, event.responder_title, event.output]) {
+  for (const value of [event.prompt, event.request_prompt, event.display_prompt, event.text, event.result_text, event.message, event.digest, event.handoff_preview, event.message_body, event.source_title, event.target_title, event.requester_title, event.responder_title, event.output]) {
     if (typeof value === 'string') total += value.length
   }
   total += jsonLength(event.error)

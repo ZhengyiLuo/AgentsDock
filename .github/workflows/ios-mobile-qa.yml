@@ -1,0 +1,568 @@
+name: Prepare unsigned iOS Simulator QA app
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full reviewed SHA, exactly the selected workflow commit
+        required: true
+        type: string
+      artifact_run_id:
+        description: Optional canonical unsigned QA run to reuse without rebuilding the app
+        required: false
+        type: string
+        default: ''
+      artifact_source_sha:
+        description: Full source SHA of the existing unsigned artifact; requires artifact_run_id
+        required: false
+        type: string
+        default: ''
+      artifact_device_target:
+        description: Explicit installed runtime/device target for artifact reuse; never substitutes models
+        required: false
+        type: choice
+        options: [duo, duo-27-1, phone, ipad, phone-and-ipad, all-supported]
+        default: duo
+      artifact_suite:
+        description: Explicit installed-app suite; authenticated fixture runs separately from layout
+        required: false
+        type: choice
+        options: [layout, offline-chat, server-setup, devicehub-discovery, duo-postures, devicehub-host-access]
+        default: layout
+  # Register this workflow only. A push must never prepare an app.
+  push:
+    branches: [release/mobile-goal-queue-190]
+    paths: [.github/workflows/ios-mobile-qa.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+        inputs.source_sha == github.sha && inputs.artifact_run_id != '' && inputs.artifact_source_sha != '' &&
+        (((inputs.artifact_suite == 'layout' || inputs.artifact_suite == 'offline-chat') && contains(fromJSON('["duo","duo-27-1","phone","ipad","phone-and-ipad","all-supported"]'), inputs.artifact_device_target)) ||
+         (inputs.artifact_suite == 'server-setup' && contains(fromJSON('["phone","ipad","phone-and-ipad"]'), inputs.artifact_device_target)) ||
+         ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && contains(fromJSON('["duo","duo-27-1"]'), inputs.artifact_device_target))) &&
+        ((inputs.artifact_suite == 'devicehub-discovery' || inputs.artifact_suite == 'duo-postures') && 'agentsdock-ios-devicehub-discovery' ||
+         format('agentsdock-ios-{0}-qa', inputs.artifact_suite)) ||
+        'agentsdock-ios-mobile-qa' }}
+  cancel-in-progress: false
+
+jobs:
+  simulator:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && inputs.artifact_run_id == '' && inputs.artifact_source_sha == '' && inputs.artifact_suite != 'devicehub-host-access'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      AGENTSDOCK_APP_VARIANT: production
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require a canonical hosted dispatch and exact reviewed source
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = ZhengyiLuo/AgentsDock
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = macOS
+          [[ "$GITHUB_REF" = refs/heads/main || "$GITHUB_REF" = refs/heads/release/* ]] || exit 1
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ZhengyiLuo/AgentsDock
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+        with:
+          version: 11.9.0
+          run_install: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Verify the checkout and workflow guards
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          node --test scripts/tests/ios_mobile_qa_workflow.test.mjs scripts/tests/ios_toolchain_guard.test.mjs
+
+      - name: Require Xcode 27 and iOS 27.1 or newer SDKs
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          const xcodeOutput = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).trim();
+          const xcode = /^Xcode ([0-9]+)(?:\.[0-9]+){1,2}\nBuild version [A-Za-z0-9]+$/.exec(xcodeOutput);
+          assert.ok(xcode && Number(xcode[1]) >= 27, 'Duo requires Xcode 27 or newer');
+          for (const platform of ['iphoneos', 'iphonesimulator']) {
+            const version = execFileSync('xcrun', ['--sdk', platform, '--show-sdk-version'], { encoding: 'utf8' }).trim();
+            const sdk = /^([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$/.exec(version);
+            assert.ok(sdk && (Number(sdk[1]) > 27 || (Number(sdk[1]) === 27 && Number(sdk[2]) >= 1)), `${platform} SDK must be 27.1 or newer for the full Duo display`);
+            console.log(`${platform} SDK ${version}`);
+          }
+          console.log(xcodeOutput);
+          JS
+
+      - name: Install locked dependencies and validate source
+        working-directory: mobile-react
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          node --test tests/ios-text-input-patch.test.mjs
+          pnpm typecheck
+          pnpm test:side-chat
+          node scripts/run-history-tests.mjs src/lib/chat-layout.test.ts
+          node scripts/run-history-tests.mjs src/lib/layout-geometry.test.ts
+          node scripts/run-history-tests.mjs src/lib/workspace-regions.test.ts
+          node scripts/run-history-tests.mjs src/lib/composer-viewport-regression.test.ts
+          node scripts/run-component-tests.mjs tests/adaptive-chat-workspace.test.tsx
+          node --test tests/layout-geometry-native.test.mjs tests/layout-geometry-observer.test.mjs tests/ios-duo-smoke.test.mjs
+          node --test tests/markdown-reconciliation.test.mjs tests/markdown-content-compact.test.mjs tests/timeline-text-selection.test.mjs
+          node --test tests/server-manual-connection.test.mjs tests/server-profiles.test.mjs tests/interaction-reliability.test.mjs
+          node --test tests/expo-ui-touch-lifecycle.test.mjs tests/media-save-config.test.mjs tests/server-qr-scanner.test.mjs tests/backend-mark.test.mjs
+
+      - name: Generate the production native project and check dependency parity
+        working-directory: mobile-react
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          pnpm exec expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+          pnpm verify:ios-native
+          node scripts/verify-ios-scene-lifecycle.mjs --project-root .
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          for (const file of ['ios/Podfile.lock', 'ios/Pods/Manifest.lock']) {
+            assert.match(readFileSync(file, 'utf8'), /^  - AgentsDockLayoutGeometry \(1\.0\.0\):$/m, `${file} must include the native layout geometry module`);
+          }
+          const project = readFileSync('ios/Pods/Pods.xcodeproj/project.pbxproj', 'utf8');
+          assert.match(project, /AgentsDockLayoutGeometryView\.swift in Sources/);
+          assert.match(project, /AgentsDockLayoutGeometryModule\.swift in Sources/);
+          JS
+          node --test tests/ios-release-metadata.test.mjs tests/ios-scene-lifecycle.test.mjs
+
+      - name: Build only the unsigned arm64 Release Simulator app
+        working-directory: mobile-react
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = ZhengyiLuo/AgentsDock
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = macOS
+          [[ "$GITHUB_REF" = refs/heads/main || "$GITHUB_REF" = refs/heads/release/* ]] || exit 1
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code
+          git diff --cached --exit-code
+          unset SKIP_BUNDLING
+          export ENTRY_FILE="$PWD/index.ts"
+          export BUNDLE_COMMAND=export:embed
+          xcodebuild -quiet -workspace ios/AgentsDock.xcworkspace -scheme AgentsDock \
+            -jobs 2 \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/agentsdock-ios-qa-derived-data" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            IPHONEOS_DEPLOYMENT_TARGET=16.4 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
+
+      - name: Require the built app to use the Duo SDK
+        env:
+          IOS_VALIDATION_APP: ${{ runner.temp }}/agentsdock-ios-qa-derived-data/Build/Products/Release-iphonesimulator/AgentsDock.app
+          IOS_VALIDATION_PLATFORM: IOSSIMULATOR
+          IOS_VALIDATION_SDK_PREFIX: iphonesimulator
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import path from 'node:path';
+          const app = process.env.IOS_VALIDATION_APP;
+          const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')], { encoding: 'utf8' }));
+          assert.equal(info.CFBundleExecutable, 'AgentsDock');
+          const output = execFileSync('xcrun', ['vtool', '-show-build', path.join(app, info.CFBundleExecutable)], { encoding: 'utf8' });
+          const platforms = [...output.matchAll(/^\s*platform (\S+)\s*$/gm)].map(match => match[1]);
+          assert.deepEqual(platforms, [process.env.IOS_VALIDATION_PLATFORM]);
+          const sdks = [...output.matchAll(/^\s*sdk (\S+)\s*$/gm)].map(match => match[1]);
+          assert.equal(sdks.length, 1, 'Expected one arm64 Mach-O SDK record');
+          const sdk = /^([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$/.exec(sdks[0]);
+          assert.ok(sdk && (Number(sdk[1]) > 27 || (Number(sdk[1]) === 27 && Number(sdk[2]) >= 1)), 'Built app SDK must be 27.1 or newer for the full Duo display');
+          assert.equal(info.DTSDKName, `${process.env.IOS_VALIDATION_SDK_PREFIX}${sdks[0]}`);
+          assert.match(info.DTXcode, /^[0-9]{4,}$/);
+          assert.ok(Number(info.DTXcode) >= 2700, 'Built app must use Xcode 27 or newer');
+          console.log(`Verified built app SDK ${info.DTSDKName}, Xcode ${info.DTXcode}`);
+          JS
+
+      - name: Verify and package only the app with its source manifest
+        working-directory: mobile-react
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          git diff --exit-code
+          git diff --cached --exit-code
+          APP="$RUNNER_TEMP/agentsdock-ios-qa-derived-data/Build/Products/Release-iphonesimulator/AgentsDock.app"
+          test -s "$APP/main.jsbundle"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.zhengyiluo.ZenithDock
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$APP/Info.plist")" = iPhoneSimulator
+          test "$(lipo -archs "$APP/AgentsDock")" = arm64
+          node scripts/verify-ios-scene-lifecycle.mjs --project-root . --app "$APP"
+          node scripts/verify-ios-text-input-patch.mjs --app "$APP"
+          pnpm verify:ios-archive-abi "$APP"
+          STAGE="$RUNNER_TEMP/agentsdock-ios-qa-package"
+          mkdir "$STAGE"
+          COPYFILE_DISABLE=1 ditto "$APP" "$STAGE/AgentsDock.app"
+          export QA_APP="$STAGE/AgentsDock.app" QA_MANIFEST="$STAGE/manifest.json"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          const config = JSON.parse(readFileSync('app.json', 'utf8')).expo;
+          const app = process.env.QA_APP;
+          const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')], { encoding: 'utf8' }));
+          assert.equal(info.CFBundleIdentifier, config.ios.bundleIdentifier);
+          assert.equal(info.CFBundleShortVersionString, config.version);
+          assert.equal(info.CFBundleVersion, config.ios.buildNumber);
+          assert.deepEqual(info.CFBundleSupportedPlatforms, ['iPhoneSimulator']);
+          const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+          const manifest = {
+            sourceCommit: process.env.SOURCE_SHA,
+            version: info.CFBundleShortVersionString,
+            build: info.CFBundleVersion,
+            bundleId: info.CFBundleIdentifier,
+            platform: 'iPhoneSimulator',
+            architecture: 'arm64',
+            configuration: 'Release',
+            signing: 'disabled',
+            sdk: info.DTSDKName,
+            xcode: info.DTXcodeBuild,
+            javascriptSHA256: sha256(path.join(app, 'main.jsbundle')),
+            executableSHA256: sha256(path.join(app, info.CFBundleExecutable)),
+            nativeAcceptance: 'pending',
+          };
+          writeFileSync(process.env.QA_MANIFEST, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+          JS
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/agentsdock-ios-simulator-qa.tar.gz" \
+            -C "$STAGE" AgentsDock.app manifest.json
+
+      - name: Retain only the reviewed Simulator candidate for native QA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agentsdock-ios-simulator-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/agentsdock-ios-simulator-qa.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - id: duo_setup
+        name: Prepare packaged Xcode components before Duo boot
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          STATUS_DIR="$RUNNER_TEMP/agentsdock-ios-duo-preflight"
+          mkdir "$STATUS_DIR"
+          if ! xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1; then
+            # This job already requires the canonical disposable hosted Mac.
+            sudo -n /usr/bin/env "DEVELOPER_DIR=$DEVELOPER_DIR" /usr/bin/xcodebuild -runFirstLaunch \
+              >"$STATUS_DIR/setup.log" 2>&1
+          fi
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1
+
+      - id: duo
+        name: Smoke test the exact Release app on a disposable iPhone Duo
+        timeout-minutes: 12
+        working-directory: mobile-react
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ios-duo-smoke.mjs
+
+      - name: Always clean up only this run's disposable Duo
+        if: ${{ always() && steps.duo.outcome != '' && steps.duo.outcome != 'skipped' }}
+        working-directory: mobile-react
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ios-duo-smoke.mjs --cleanup
+
+      - name: Preserve bounded Duo smoke evidence even on failure
+        if: ${{ always() && steps.duo_setup.outcome != '' && steps.duo_setup.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agentsdock-ios-duo-smoke-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/agentsdock-ios-duo-smoke/
+            ${{ runner.temp }}/agentsdock-ios-duo-preflight/
+          if-no-files-found: error
+          retention-days: 7
+
+  artifact:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && (inputs.artifact_run_id != '' || inputs.artifact_source_sha != '')
+    runs-on: xcode-27
+    timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 55 || 40 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.artifact_device_target == 'all-supported' && '["phone","ipad","duo-27-1"]' || inputs.artifact_device_target == 'phone-and-ipad' && '["phone","ipad"]' || inputs.artifact_device_target == 'phone' && '["phone"]' || inputs.artifact_device_target == 'ipad' && '["ipad"]' || inputs.artifact_device_target == 'duo-27-1' && '["duo-27-1"]' || '["duo"]') }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+      ARTIFACT_SOURCE_SHA: ${{ inputs.artifact_source_sha }}
+      ARTIFACT_TARGET_REQUEST: ${{ inputs.artifact_device_target }}
+      ARTIFACT_SUITE: ${{ inputs.artifact_suite }}
+      CI: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require explicit artifact mode on a canonical hosted runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = ZhengyiLuo/AgentsDock
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          [[ "$GITHUB_REF" = refs/heads/main || "$GITHUB_REF" = refs/heads/release/* ]] || exit 1
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          [[ "$ARTIFACT_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$ARTIFACT_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          case "$ARTIFACT_TARGET_REQUEST:$ARTIFACT_DEVICE_TARGET" in
+            duo:duo|duo-27-1:duo-27-1|phone:phone|ipad:ipad|phone-and-ipad:phone|phone-and-ipad:ipad|all-supported:phone|all-supported:ipad|all-supported:duo-27-1) ;;
+            *) exit 1 ;;
+          esac
+          case "$ARTIFACT_SUITE:$ARTIFACT_TARGET_REQUEST:$ARTIFACT_DEVICE_TARGET" in
+            layout:*|offline-chat:*) ;;
+            server-setup:phone:phone|server-setup:ipad:ipad|server-setup:phone-and-ipad:phone|server-setup:phone-and-ipad:ipad) ;;
+            devicehub-discovery:duo:duo|devicehub-discovery:duo-27-1:duo-27-1|duo-postures:duo:duo|duo-postures:duo-27-1:duo-27-1) ;;
+            *) exit 1 ;;
+          esac
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ZhengyiLuo/AgentsDock
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Validate artifact mode and require the exact hosted SDK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          node --test scripts/tests/ios_mobile_qa_workflow.test.mjs scripts/tests/ios_artifact_qa_workflow.test.mjs
+          node --test mobile-react/tests/ios-qa-artifact.test.mjs mobile-react/tests/ios-artifact-native-qa.test.mjs mobile-react/tests/ios-offline-chat-fixture.test.mjs mobile-react/tests/ios-installed-app-harness.test.mjs mobile-react/tests/ios-real-server-native-qa.test.mjs
+          python3 -m unittest discover -s mobile-react/tests/devicehub-qa -p test_configure.py
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          assert.equal(process.arch, 'arm64');
+          assert.match(execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).trim(), /^Xcode 27\.2\nBuild version 27[A-Z][0-9]+[a-z]?$/);
+          assert.equal(execFileSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-version'], { encoding: 'utf8' }).trim(), '27.2');
+          JS
+
+      - id: components
+        name: Prepare packaged Xcode components before simulator boot
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          STATUS_DIR="$RUNNER_TEMP/agentsdock-ios-ui-preflight"
+          mkdir "$STATUS_DIR"
+          CHECK_BEFORE=0
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-before.log" 2>&1 || CHECK_BEFORE=$?
+          SETUP_STATUS=0
+          if [ "$ARTIFACT_SUITE" = devicehub-discovery ] || [ "$ARTIFACT_SUITE" = duo-postures ] || [ "$CHECK_BEFORE" -ne 0 ]; then
+            # Only this already-validated disposable GitHub-hosted Mac is changed.
+            # Shared readiness does not prove that the selected DeviceHub UI is initialized.
+            node --input-type=module <<'JS' || SETUP_STATUS=$?
+          import { spawnSync } from 'node:child_process';
+          import { closeSync, openSync, writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          const directory = path.join(process.env.RUNNER_TEMP, 'agentsdock-ios-ui-preflight');
+          const log = openSync(path.join(directory, 'setup.log'), 'wx', 0o600);
+          const result = spawnSync('/usr/bin/sudo', ['-n', '/usr/bin/env', `DEVELOPER_DIR=${process.env.DEVELOPER_DIR}`,
+            '/usr/bin/xcodebuild', '-runFirstLaunch'], { stdio: ['ignore', log, log], timeout: 300000, killSignal: 'SIGKILL' });
+          closeSync(log);
+          writeFileSync(path.join(directory, 'setup-status.json'), JSON.stringify({ suite: process.env.ARTIFACT_SUITE,
+            status: result.status, signal: result.signal, errorCode: result.error?.code ?? null, timeoutMs: 300000 }) + '\n');
+          process.exitCode = result.status === 0 && !result.error ? 0 : 1;
+          JS
+          fi
+          CHECK_AFTER=0
+          xcodebuild -checkFirstLaunchStatus >"$STATUS_DIR/check-after.log" 2>&1 || CHECK_AFTER=$?
+          test "$SETUP_STATUS" -eq 0
+          test "$CHECK_AFTER" -eq 0
+
+      - id: verified
+        name: Download and verify only the pinned unsigned candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
+        run: node mobile-react/scripts/ios-qa-artifact.mjs
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        if: inputs.artifact_suite == 'server-setup'
+        with:
+          enable-cache: false
+
+      - name: Check out the versioned setup compatibility server
+        if: inputs.artifact_suite == 'server-setup'
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          repository: ZhengyiLuo/AgentsDock
+          ref: b3fb08c073cfe65f53512490f6483376b965850b
+          path: .agentsdock-qa-server
+          sparse-checkout: server
+          persist-credentials: false
+
+      - name: Prepare only the isolated real-server fixture runtime
+        if: inputs.artifact_suite == 'server-setup'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/agentsdock-real-setup/runtime/.venv"
+          export UV_CACHE_DIR="$RUNNER_TEMP/agentsdock-real-setup/runtime/uv-cache"
+          uv sync --project "$GITHUB_WORKSPACE/.agentsdock-qa-server/server" --python 3.13 --frozen --no-dev
+          python3 -m unittest discover -s mobile-react/tests -p test_ios_real_server_fixture.py
+
+      - name: Build only the separate installed-app UI test runner
+        if: inputs.artifact_suite != 'devicehub-discovery'
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/agentsdock-ios-ui-runner"
+          mkdir "$STAGE"
+          cp mobile-react/tests/installed-app-qa/DuoInstalledAppTests.swift "$STAGE/"
+          cp mobile-react/tests/installed-app-qa/create_project.rb "$STAGE/"
+          cp mobile-react/tests/installed-app-qa/configure_run.py "$STAGE/"
+          cd "$STAGE"
+          RUBY_BIN="$(command -v ruby)"
+          if ! "$RUBY_BIN" -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
+            # Reuse Homebrew CocoaPods' isolated gems; never install dependencies.
+            POD_PREFIX="$(brew --prefix cocoapods)"
+            RUBY_PREFIX="$(brew --prefix ruby)"
+            export GEM_HOME="$POD_PREFIX/libexec"
+            RUBY_BIN="$RUBY_PREFIX/bin/ruby"
+            test -d "$GEM_HOME"
+            test -x "$RUBY_BIN"
+            "$RUBY_BIN" -rxcodeproj -e 'puts Xcodeproj::VERSION'
+          fi
+          "$RUBY_BIN" create_project.rb
+          xcodebuild -quiet build-for-testing \
+            -project DuoInstalledAppQA.xcodeproj -scheme DuoInstalledAppTests \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$STAGE/DerivedData" \
+            -resultBundlePath "$STAGE/build-for-testing.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES IPHONEOS_DEPLOYMENT_TARGET=16.4 \
+            CLANG_MODULE_CACHE_PATH="$STAGE/ModuleCache.noindex" \
+            SWIFT_MODULECACHE_PATH="$STAGE/ModuleCache.noindex" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Build only the separate DeviceHub discovery runner
+        if: inputs.artifact_suite == 'devicehub-discovery'
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/agentsdock-devicehub-ui-runner"
+          mkdir "$STAGE"
+          cp mobile-react/tests/devicehub-qa/DeviceHubDiscoveryTests.swift "$STAGE/"
+          cp mobile-react/tests/devicehub-qa/create_project.rb "$STAGE/"
+          RUBY_BIN="$(command -v ruby)"
+          if ! "$RUBY_BIN" -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
+            POD_PREFIX="$(brew --prefix cocoapods)"
+            RUBY_PREFIX="$(brew --prefix ruby)"
+            export GEM_HOME="$POD_PREFIX/libexec"
+            RUBY_BIN="$RUBY_PREFIX/bin/ruby"
+            test -d "$GEM_HOME"
+            test -x "$RUBY_BIN"
+          fi
+          cd "$STAGE"
+          "$RUBY_BIN" create_project.rb
+          xcodebuild -quiet build-for-testing \
+            -project DeviceHubDiscoveryQA.xcodeproj -scheme DeviceHubDiscoveryTests \
+            -configuration Debug -sdk macosx -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$STAGE/DerivedData" -resultBundlePath "$STAGE/build-for-testing.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- \
+            CLANG_MODULE_CACHE_PATH="$STAGE/ModuleCache.noindex" \
+            SWIFT_MODULECACHE_PATH="$STAGE/ModuleCache.noindex"
+
+      - id: native
+        name: Exercise the same candidate on one fresh explicitly selected device
+        timeout-minutes: ${{ inputs.artifact_suite == 'duo-postures' && 45 || 30 }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
+        run: node mobile-react/scripts/ios-artifact-native-qa.mjs
+
+      - name: Always remove only the artifact test's owned device
+        if: ${{ always() && steps.native.outcome != '' && steps.native.outcome != 'skipped' }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ARTIFACT_DEVICE_TARGET: ${{ matrix.device }}
+        run: node mobile-react/scripts/ios-artifact-native-qa.mjs --cleanup
+
+      - name: Retain native test evidence with fold acceptance pending
+        if: ${{ always() && steps.components.outcome != '' && steps.components.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agentsdock-ios-artifact-native-qa-${{ inputs.artifact_source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.device }}
+          path: |
+            ${{ runner.temp }}/agentsdock-ios-artifact-native-qa/
+            ${{ runner.temp }}/agentsdock-ios-qa-verified/verification-receipt.json
+            ${{ runner.temp }}/agentsdock-ios-ui-runner/build-for-testing.xcresult
+            ${{ runner.temp }}/agentsdock-devicehub-ui-runner/build-for-testing.xcresult
+            ${{ runner.temp }}/agentsdock-ios-ui-preflight/
+          if-no-files-found: error
+          retention-days: 7
+
+  host-access:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'ZhengyiLuo/AgentsDock' && startsWith(github.ref, 'refs/heads/release/') && inputs.artifact_suite == 'devicehub-host-access' && inputs.artifact_run_id == '' && inputs.artifact_source_sha == '' && inputs.source_sha == github.sha
+    runs-on: xcode-27
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Read Device Hub accessibility for its verified process
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: xcrun swift mobile-react/tests/devicehub-qa/host_access.swift

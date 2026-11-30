@@ -21,6 +21,11 @@ export const dark = {
   yellow: '#e2bd38',
   user: '#193629',
   queued: '#3a3214',
+  crossChat: '#332444',
+  crossChatBorder: '#685080',
+  crossChatLink: '#c9b1eb',
+  mentionBackground: '#292344',
+  mentionText: '#d8cffc',
 } as const
 
 export const light = {
@@ -43,6 +48,11 @@ export const light = {
   yellow: '#8d7200',
   user: '#e4f3e9',
   queued: '#fff6cf',
+  crossChat: '#eee5fb',
+  crossChatBorder: '#bca5dc',
+  crossChatLink: '#664185',
+  mentionBackground: '#f0ecff',
+  mentionText: '#5c4a91',
 } as const
 
 export type Palette = { [K in keyof typeof dark]: string }
@@ -53,7 +63,7 @@ export function usePalette(): Palette {
 }
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const
-export const radius = { sm: 6, md: 8, sheet: 16, round: 999 } as const
+export const radius = { grip: 2, sm: 6, md: 8, message: 10, sheet: 16, round: 999 } as const
 export const fontWeight = { regular: '400', medium: '500', semibold: '600', bold: '700' } as const
 
 // UI roles opt in; measured code/terminal text keeps its own metrics.

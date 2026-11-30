@@ -25,9 +25,9 @@ let context: ReturnType<typeof useCodexRuntime>
 const observations: Array<string | null> = []
 function Probe() { context = useCodexRuntime(); observations.push(context.runtime?.goal?.status ?? null); return null }
 const mounted: ReactTestRenderer[] = []
-async function mount(content: 'bar' | 'editor' | 'status' = 'bar', keyboardVisible = false, expandGoal = true) {
+async function mount(content: 'bar' | 'editor' | 'status' = 'bar', keyboardVisible = false, expandGoal = true, onInspect?: () => void) {
   let tree!: ReactTestRenderer
-  await act(async () => { tree = create(<CodexRuntimeProvider sessionId="chat-a"><Probe />{content === 'bar' ? <CodexGoalBar keyboardVisible={keyboardVisible} /> : content === 'editor' ? <CodexGoalEditor /> : <CodexStatusButton compact={false} />}</CodexRuntimeProvider>) })
+  await act(async () => { tree = create(<CodexRuntimeProvider sessionId="chat-a"><Probe />{content === 'bar' ? <CodexGoalBar keyboardVisible={keyboardVisible} onInspect={onInspect} /> : content === 'editor' ? <CodexGoalEditor /> : <CodexStatusButton compact={false} onInspect={onInspect} />}</CodexRuntimeProvider>) })
   mounted.push(tree)
   if (content === 'bar' && expandGoal && !keyboardVisible) await press(tree, 'codex-goal-details')
   return tree
@@ -60,7 +60,8 @@ test('keyboard focus keeps the goal summary but leaves room for the message and 
 })
 
 test('collapsed goal occupies one summary row and reveals status, progress, and actions only when expanded', async () => {
-  const tree = await mount('bar', false, false)
+  let inspections = 0
+  const tree = await mount('bar', false, false, () => { inspections++ })
   assert.equal(nodes(tree, 'codex-goal-objective').length, 1)
   assert.equal(nodes(tree, 'codex-goal-state').length, 0)
   assert.equal(nodes(tree, 'codex-goal-progress').length, 0)
@@ -74,6 +75,7 @@ test('collapsed goal occupies one summary row and reveals status, progress, and 
   assert.equal(node(tree, 'codex-goal-collapse').findAllByType('ChevronUp').length, 1)
   assert.deepEqual(node(tree, 'codex-goal-menu').props.actions.map((action: { id: string }) => action.id), ['edit', 'clear'])
   await press(tree, 'codex-goal-collapse')
+  assert.equal(inspections, 2, 'expanding and collapsing the elapsed-time shelf preserve the timeline')
   assert.equal(node(tree, 'codex-goal-collapse').findAllByType('ChevronDown').length, 1)
   assert.equal(nodes(tree, 'codex-goal-progress').length, 0)
   assert.equal(nodes(tree, 'codex-goal-menu').length, 0)
@@ -258,11 +260,16 @@ test('lifecycle Running overrides an idle provider snapshot and opening controls
   let reads = 0
   setTestClient({ codexRuntime: async () => { reads++; return runtime() }, codexPermissionProfiles: async () => [] })
   useAppStore.setState({ activeSessionIds: new Set(['chat-a']) })
-  const tree = await mount('status')
+  let inspections = 0
+  const tree = await mount('status', false, true, () => { inspections++ })
   assert.equal(node(tree, 'codex-status').props.accessibilityLabel, 'Codex controls: Running')
   const before = reads
   await press(tree, 'codex-status')
   assert.ok(reads > before)
+  await press(tree, 'codex-controls-close')
+  await press(tree, 'codex-status')
+  await press(tree, 'codex-controls-close')
+  assert.equal(inspections, 2, 'both inspections preserve the underlying timeline before refreshing it')
 })
 
 test('Edit in the goal menu opens the goal editor and refreshes the current chat', async () => {
