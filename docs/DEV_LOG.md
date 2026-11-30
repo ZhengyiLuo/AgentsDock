@@ -6,6 +6,15 @@
   **Show Running section** independently. Both start on. Turning either off
   puts its chats back in their usual folders and keeps their status indicators.
   The app remembers each server’s choices on this device.
+- On the unfolded Duo, closing Settings keeps the action toolbar inside the
+  right edge so chats on the left remain tappable. On the folded screen,
+  Settings keeps both switches and Close clear of the system status corner.
+- Verified a build 204 upgrade on the iOS 27.2 Duo simulator using build
+  205’s archived JavaScript. Choices survived relaunch and switching between
+  two servers. With both sections hidden, a chat accepted a new message
+  from its folder while another chat kept running.
+- App Store Connect confirmed **0.1.4 (205)** from `bb98ea67` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Image paste and the unfolded Duo toolbar
 
