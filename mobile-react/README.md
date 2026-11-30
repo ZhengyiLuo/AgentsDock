@@ -111,7 +111,10 @@ new native context while preserving the displayed chat history. Unsupported
 Gemini fork and provider-reload controls are not offered.
 
 Supported Codex and Claude chats expose **Side chat** beside **Quick messages**
-in the bottom composer toolbar, without an additional header row. Questions
+in the bottom composer toolbar on compact screens. On a fully open iPhone Duo,
+use the Side chat button below the system indicators on the right edge. Drag
+the divider to adjust how much space each conversation gets. On wide
+workspaces you can also drag the chat-list divider. Questions
 use the provider's native context, not a copied transcript; replies and follow-ups
 synchronize through AgentsServer. Closing the sheet does not stop a reply.
 **Stop side reply** cancels only that request, while confirmed **Clear** removes

@@ -570,6 +570,8 @@
   "Requested file operation": "请求的文件操作",
   "Requested write root": "请求的写入根目录",
   "Requesting agent": "发起请求的 Agent",
+  "Resize chat list": "调整对话列表宽度",
+  "Resize side chat": "调整侧边对话宽度",
   "Resolved": "已处理",
   "Resolving workspace file…": "正在查找工作区文件…",
   "Responding agent": "响应请求的 Agent",

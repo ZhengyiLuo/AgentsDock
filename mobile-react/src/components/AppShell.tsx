@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AccessibilityInfo, ActivityIndicator, BackHandler, Linking, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import { useShallow } from 'zustand/react/shallow'
@@ -9,6 +9,9 @@ import { AlertCircle, Settings, X } from 'lucide-react-native'
 import { trackEvent } from '../lib/analytics'
 import { dismissAppKeyboard, useAppKeyboardLifecycle } from '../lib/app-keyboard'
 import { chatWorkspaceLayout } from '../lib/chat-layout'
+import { clampPaneWidth, sidebarWidthLimits } from '../lib/workspace-side-rail'
+import { useSetWorkspaceRailCovered, useWorkspaceRailSpace } from './WorkspaceSideChatRail'
+import { WorkspaceDivider } from './WorkspaceDivider'
 import { workspaceRegionFrames } from '../lib/workspace-regions'
 import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
 import { shouldPresentServerSetup } from '../lib/first-launch'
@@ -49,7 +52,8 @@ export function AppShell() {
 function AppShellContent() {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
-  const { closeViewer, setPresentationBlocked } = useFileViewer()
+  const { closeViewer, setPresentationBlocked, viewerActive } = useFileViewer()
+  const setWorkspaceRailCovered = useSetWorkspaceRailCovered()
   const { width, height } = useWindowDimensions()
   useAppKeyboardLifecycle()
   const initialized = useAppStore(state => state.initialized)
@@ -86,6 +90,8 @@ function AppShellContent() {
   const switchServerProfile = useAppStore(state => state.switchServerProfile)
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [sidebarVisible, setSidebarVisible] = useState(true)
+  const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number | null>(null)
+  const hasRailSpace = useWorkspaceRailSpace()
   const [nativeGeometry, setNativeGeometry] = useState<LayoutGeometrySnapshot | null>(null)
   const [workspaceViewport, setWorkspaceViewport] = useState<{ width: number; height: number; y: number } | null>(null)
   const [inspectorVisible, setInspectorVisible] = useState(true)
@@ -96,6 +102,13 @@ function AppShellContent() {
   const setupNextMode = useRef<'edit-active' | null>(null)
   const [servers, setServers] = useState<'manage' | 'add' | 'edit-active' | null>(null)
   const [serverReachability, setServerReachability] = useState<Record<string, 'online' | 'offline'>>({})
+  // These presenters can cover the app in the existing root view before (or
+  // instead of) presenting a native modal. Keep the underlying layout stable.
+  const workspaceCovered = viewerActive || servers !== null
+  useLayoutEffect(() => {
+    setWorkspaceRailCovered(workspaceCovered)
+    return () => setWorkspaceRailCovered(false)
+  }, [setWorkspaceRailCovered, workspaceCovered])
   const initialDeepLink = useRef<Promise<string | null> | null>(null)
   const initialDeepLinkHandled = useRef(false)
   const quickChatInFlight = useRef(false)
@@ -126,8 +139,13 @@ function AppShellContent() {
   const compact = regionFrames?.compact ?? chatLayout.compact
   const inlineInspectorAvailable = !regionFrames && chatLayout.inlineInspectorAvailable
   const showInspector = inlineInspectorAvailable && inspectorVisible
-  const chatWidth = regionFrames?.chat.width ?? workspaceWidth - (compact || !showSidebar ? 0 : chatLayout.sidebarWidth)
-    - (showInspector && selected ? chatLayout.inspectorWidth : 0)
+  const occupiedInspectorWidth = showInspector && selected && !isWelcomeSession(selected.id) ? chatLayout.inspectorWidth : 0
+  const sidebarLimits = !compact && !regionFrames && (hasRailSpace || (Platform.OS === 'ios' && Platform.isPad))
+    ? sidebarWidthLimits(workspaceWidth, occupiedInspectorWidth, hasRailSpace) : null
+  const sidebarWidth = regionFrames?.sidebar.width ?? (sidebarLimits
+    ? clampPaneWidth(preferredSidebarWidth ?? chatLayout.sidebarWidth, sidebarLimits.min, sidebarLimits.max)
+    : chatLayout.sidebarWidth)
+  const chatWidth = regionFrames?.chat.width ?? workspaceWidth - (compact || !showSidebar ? 0 : sidebarWidth) - occupiedInspectorWidth
   const chatHeight = regionFrames?.chat.height ?? workspaceHeight
   const chatTop = workspaceTop + (regionFrames?.chat.y ?? 0)
   const chatBottomSafeArea = regionFrames && regionFrames.chat.y + regionFrames.chat.height < workspaceHeight - 1 ? 0 : insets.bottom
@@ -452,7 +470,12 @@ function AppShellContent() {
   if (!initialized) return <View style={[styles.fill, { backgroundColor: colors.background }]}><Loading label="Starting AgentsDock" /></View>
 
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
-  const sidebar = <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onNewChat={() => void quickNewChat()} onOpenChat={() => { trackEvent('chat_opened'); openMobileChat() }} />
+  const sidebar = <>
+    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onNewChat={() => void quickNewChat()} onOpenChat={() => { trackEvent('chat_opened'); openMobileChat() }} />
+    {sidebarLimits && showSidebar && selected ? <WorkspaceDivider testID="workspace-sidebar-divider" label="Resize chat list"
+      edge="right" width={sidebarWidth} minWidth={sidebarLimits.min} maxWidth={sidebarLimits.max}
+      onWidthChange={setPreferredSidebarWidth} /> : null}
+  </>
   const chat = selected
     ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={() => setSidebarVisible(value => !value)} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
     : <NoChat connecting={connecting} onSettings={() => openServers('manage')} />
@@ -460,7 +483,7 @@ function AppShellContent() {
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>
     <AndroidUpdateCoordinator />
     {error && !showServerSetup ? <View testID="global-error-slot" style={styles.errorSlot}><View style={[styles.error, { backgroundColor: colors.surface, borderColor: colors.red }]}><AlertCircle size={17} color={colors.red} /><View style={styles.errorContent}><Text style={[styles.errorText, { color: colors.text }]} numberOfLines={canCancelPendingServerUpdate ? 4 : 3}>{error}</Text>{canCancelPendingServerUpdate ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel scheduled server update" accessibilityHint="Cancels the pending update so messages can be sent again" accessibilityState={{ disabled: cancelingServerUpdate, busy: cancelingServerUpdate }} testID="error-cancel-server-update" disabled={cancelingServerUpdate} onPress={() => { void cancelCurrentServerUpdate() }} style={({ pressed }) => [styles.errorAction, { backgroundColor: colors.raised, borderColor: colors.border, opacity: cancelingServerUpdate ? 0.45 : pressed ? 0.68 : 1 }]}>{cancelingServerUpdate ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[styles.errorActionText, { color: colors.blue }]} localize>Cancel update</Text>}</Pressable> : null}</View>{!canCancelPendingServerUpdate ? <IconButton icon={Settings} size={15} onPress={openSettings} label="Settings" testID="error-settings" /> : null}<IconButton icon={X} size={15} onPress={clearError} disabled={cancelingServerUpdate} label="Dismiss" testID="error-dismiss" /></View></View> : null}
-    <AdaptiveChatWorkspace compact={compact} chatOpen={modalScopeCurrent && mobileChatOpen && Boolean(selected)} sidebarVisible={showSidebar} sidebarWidth={regionFrames?.sidebar.width ?? chatLayout.sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
+    <AdaptiveChatWorkspace compact={compact} chatOpen={modalScopeCurrent && mobileChatOpen && Boolean(selected)} sidebarVisible={showSidebar} sidebarWidth={sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
       regionFrames={regionFrames} onLayout={measureWorkspace}
       geometryObserver={<LayoutGeometryObserver onGeometryChange={setNativeGeometry} />}
       sidebar={sidebar}

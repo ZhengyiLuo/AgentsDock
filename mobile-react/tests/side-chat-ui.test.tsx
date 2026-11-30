@@ -26,7 +26,7 @@ let stops: string[] = []
 let fontScale = 1
 let questionLimit = 512 * 1024
 const mounted: ReactTestRenderer[] = []
-function content(onClose = () => { closes++ }) { return <AppTypographyProvider><SideChatSheetView state={state} title="Disposable chat" fontScale={fontScale} questionLimit={questionLimit} onClose={onClose} /></AppTypographyProvider> }
+function content(onClose = () => { closes++ }, pane?: React.ComponentProps<typeof SideChatSheetView>['pane']) { return <AppTypographyProvider><SideChatSheetView state={state} title="Disposable chat" fontScale={fontScale} questionLimit={questionLimit} pane={pane} onClose={onClose} /></AppTypographyProvider> }
 async function mount(options: { onClose?: () => void; onBlur?: () => void } = {}) {
   let tree!: ReactTestRenderer
   await act(async () => {
@@ -261,4 +261,21 @@ test('shared typography, palette and Chinese labels remain wired to the producti
   assert.ok(Number(StyleSheet.flatten(node(tree, 'side-chat-question').props.style)?.minHeight) >= 44)
   await act(async () => useAppearanceStore.setState({ preference: 'dark' }))
   assert.equal(StyleSheet.flatten(node(tree, 'side-chat-sheet').props.style)?.backgroundColor, dark.background)
+})
+
+
+test('resizing and folding an open side chat retain the draft and the same send action', async () => {
+  const tree = await mount()
+  await type(tree, 'Keep this draft when I fold the phone')
+  const pane = { width: 290, minWidth: 252, maxWidth: 390, bottomInset: 34, onWidthChange: () => {} }
+  for (const width of [290, 355]) {
+    await act(async () => { tree.update(content(undefined, { ...pane, width })) })
+    assert.equal(nodes(tree, 'side-chat-pane').length, 1)
+    assert.equal(nodes(tree, 'side-chat-sheet').length, 0)
+    assert.equal(node(tree, 'side-chat-question').props.value, 'Keep this draft when I fold the phone')
+  }
+  await act(async () => { tree.update(content()) })
+  assert.equal(nodes(tree, 'side-chat-sheet').length, 1)
+  await press(tree, 'side-chat-send')
+  assert.deepEqual(questions, ['Keep this draft when I fold the phone'])
 })

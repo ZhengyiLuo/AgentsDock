@@ -4,7 +4,7 @@ import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react-native'
 import { codexLifecycleSemanticKey, isHandoffDigestEvent, isTimelineError, projectPresentableHistory, projectTimeline, type TimelineRow } from '../lib/timeline'
 import { shouldFinishTimelineKeyboardDismissal } from '../lib/keyboard-gesture'
-import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimelineLatest, timelineMaintainVisiblePosition, timelineTargetRowIndex } from '../lib/timeline-history-navigation'
+import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimelineLatest, timelineMaintainVisiblePosition, timelineReadingPosition, timelineResizeTarget, timelineTargetRowIndex, type TimelineReadingPosition } from '../lib/timeline-history-navigation'
 import { mergeHistoryWithLiveSnapshot } from '../lib/timeline-memory'
 import { reuseStableTimelineRows } from '../lib/timeline-row-reuse'
 import { useAppStore } from '../store/useAppStore'
@@ -20,6 +20,7 @@ const TIMELINE_DRAW_DISTANCE = 250
 // Bound recycled UITextView/Markdown/media trees after a long fling. Row-local
 // state uses FlashList's semantic-key-aware recycling hooks.
 const MAX_RECYCLED_TIMELINE_ITEMS = 18
+const TIMELINE_BOTTOM_PADDING = 68
 
 export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { sessionId: string; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
   const colors = usePalette()
@@ -65,6 +66,14 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
   const [searchTargetAlignmentLocked, setSearchTargetAlignmentLocked] = useState(false)
   const nearBottomRef = useRef(true)
   const [viewportWidth, setViewportWidth] = useState(0)
+  const timelineScope = activeHistoryWindow?.detached ? `${sessionId}:seek:${activeHistoryWindow.anchorRevision ?? 0}` : sessionId
+  const measuredWidth = useRef(0)
+  const reading = useRef<{ scope: string; position: TimelineReadingPosition } | null>(null)
+  const pendingResize = useRef<{ scope: string; width: number; position: TimelineReadingPosition } | null>(null)
+  const restoringList = useRef<FlashListRef<TimelineRow> | null>(null)
+  useLayoutEffect(() => {
+    pendingResize.current = null
+  }, [timelineScope])
   const stableRows = useRef<TimelineRow[]>([])
   const projectedRows = useMemo(
     () => activeHistoryWindow
@@ -204,6 +213,9 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     : -1
   const alignSeekTarget = useCallback((revision: number, index: number) => {
     cancelSeekAlignment()
+    pendingResize.current = null
+    const row = list.current?.props.data?.[index]
+    if (row) reading.current = { scope: timelineScope, position: { kind: 'row', key: row.key, fraction: 0.5 } }
     setSearchTargetAlignmentLocked(true)
     const token = seekAlignmentToken.current
     // FlashList lays out in two phases, and native Markdown/UITextView rows can
@@ -231,7 +243,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       if (token === seekAlignmentToken.current) setSearchTargetAlignmentLocked(false)
     }, 900)
     seekAlignmentTimers.current.push(releaseTimer)
-  }, [activeHistoryWindow?.anchorRevision, cancelSeekAlignment])
+  }, [activeHistoryWindow?.anchorRevision, cancelSeekAlignment, timelineScope])
   useEffect(() => {
     const revision = activeHistoryWindow?.detached ? activeHistoryWindow.anchorRevision : null
     if (revision == null || revision === consumedSeekRevision.current || seekTargetIndex < 0) return
@@ -255,6 +267,8 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
   }, [canLoadOlder, loadOlder, loadingOlder, sessionId])
 
   const scrollToLatest = useCallback(() => {
+    pendingResize.current = null
+    reading.current = { scope: sessionId, position: { kind: 'latest' } }
     scrollInteractionToken.current += 1
     momentumInteractionToken.current = null
     userScrolling.current = false
@@ -274,7 +288,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       return
     }
     list.current?.scrollToEnd({ animated: true })
-  }, [activeHistoryWindow, exitHistory])
+  }, [activeHistoryWindow, exitHistory, sessionId])
   const finishScrollInteraction = useCallback((interactionToken: number) => {
     if (interactionToken !== scrollInteractionToken.current) return
     momentumInteractionToken.current = null
@@ -300,6 +314,7 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     })
   }, [requestOlder])
   const handleScrollBeginDrag = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    pendingResize.current = null
     // Timeline movement must not blur the composer. It also cancels a
     // pending post-keyboard anchor so the user's chosen position wins.
     const offset = Math.max(0, event.nativeEvent.contentOffset.y)
@@ -356,27 +371,65 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
       pendingAutomaticOlder.current = true
     }
     const next = distanceFromBottom(event) < 120
+    const viewport = event.nativeEvent.layoutMeasurement
+    const host = list.current
+    if (host && !pendingResize.current && !searchTargetAlignmentLocked && Math.abs(viewport.width - measuredWidth.current) < 2) {
+      const position = next && !activeHistoryWindow?.detached ? { kind: 'latest' as const }
+        : timelineReadingPosition(host.props.data ?? [], host.computeVisibleIndices(), host.getLayout,
+            offset + viewport.height / 2 - host.getFirstItemOffset())
+      if (position) reading.current = { scope: timelineScope, position }
+    }
     // At a 32 ms throttle a five-second fling can deliver roughly 156 events.
     // Schedule React work only when this boolean boundary actually changes.
     if (nearBottomRef.current !== next) {
       nearBottomRef.current = next
       setNearBottom(next)
     }
-  }, [canLoadOlder, loadingOlder])
+  }, [activeHistoryWindow?.detached, canLoadOlder, loadingOlder, searchTargetAlignmentLocked, timelineScope])
+  const restoreReadingPosition = useCallback(function restore() {
+    const pending = pendingResize.current
+    const host = list.current
+    if (!host || !pending || restoringList.current === host || pending.scope !== timelineScope || !host.getLayout(0)) return
+    const size = host.getWindowSize()
+    if (Math.abs(size.width - pending.width) >= 2) return
+    const target = timelineResizeTarget(pending.position, host.props.data ?? [], size.height, bottomInset + TIMELINE_BOTTOM_PADDING)
+    if (!target) {
+      pendingResize.current = null
+      return
+    }
+    // FlashList settles one scrollToIndex over several layout passes. A divider
+    // drag can report a new width every frame. Finish one operation and then
+    // apply the latest width, keeping intermediate jumps out of the queue.
+    restoringList.current = host
+    void host.scrollToIndex(target).finally(() => {
+      if (restoringList.current !== host) return
+      restoringList.current = null
+      if (pendingResize.current === pending) pendingResize.current = null
+      else if (list.current === host) restore()
+    })
+  }, [bottomInset, timelineScope])
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const width = Math.round(event.nativeEvent.layout.width)
-    if (!width || Math.abs(width - viewportWidth) < 2) return
+    const previous = measuredWidth.current
+    if (!width || Math.abs(width - previous) < 2) return
+    measuredWidth.current = width
+    if (previous > 0) {
+      const saved = reading.current?.scope === timelineScope ? reading.current.position : null
+      const position = saved ?? (!activeHistoryWindow?.detached && nearBottomRef.current ? { kind: 'latest' as const } : null)
+      if (position) pendingResize.current = { scope: timelineScope, width, position }
+    }
     setViewportWidth(width)
-    requestAnimationFrame(() => {
-      list.current?.recomputeViewableItems()
-    })
-  }, [viewportWidth])
+  }, [activeHistoryWindow?.detached, timelineScope])
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(restoreReadingPosition)
+    return () => cancelAnimationFrame(frame)
+  }, [restoreReadingPosition, viewportWidth])
   const renderRow = useCallback(
     ({ item }: { item: TimelineRow }) => <TimelineRowView row={item} sessionId={sessionId} onReview={onReview} fontScale={fontScale} layoutWidth={viewportWidth} />,
     [fontScale, onReview, sessionId, viewportWidth],
   )
   const contentContainerStyle = useMemo(
-    () => ({ paddingTop: 12, paddingBottom: bottomInset + 68 }),
+    () => ({ paddingTop: 12, paddingBottom: bottomInset + TIMELINE_BOTTOM_PADDING }),
     [bottomInset],
   )
 
@@ -391,15 +444,16 @@ export function Timeline({ sessionId, scrollRequest, keyboardVisible, keyboardSe
     return <Loading label={selectedSyncStatus === 'reconnecting' ? 'Reconnecting to this chat' : 'Loading latest messages'} />
   }
   return (
-    <View style={styles.root} onLayout={handleLayout}>
+    <View testID="chat-timeline" style={styles.root} onLayout={handleLayout}>
       <FlashList
-        key={activeHistoryWindow?.detached ? `${sessionId}:seek:${activeHistoryWindow.anchorRevision ?? 0}` : sessionId}
+        key={timelineScope}
         ref={list}
         data={rows}
         keyExtractor={timelineRowKey}
         getItemType={timelineRowType}
         renderItem={renderRow}
         extraData={`${fontScale}:${viewportWidth}`}
+        onCommitLayoutEffect={restoreReadingPosition}
         ItemSeparatorComponent={Separator}
         contentContainerStyle={contentContainerStyle}
         keyboardDismissMode="interactive"

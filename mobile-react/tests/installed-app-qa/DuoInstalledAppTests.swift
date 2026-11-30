@@ -190,21 +190,12 @@ final class DuoInstalledAppTests: XCTestCase {
         // Accessibility exposes the complete string even when a native text
         // view only paints its first line. Read the actual pixels in each card.
         try verifyVisibleMessageEndings()
-        let viewport = item("chat-available-body")
+        let viewport = item("chat-timeline")
         let latest = app.buttons["Scroll to latest message"]
         func visibleTailCount() -> Int {
             let frame = viewport.frame
             let tail = [syntheticText(offlineCanary), selectedChatReply(offlineCodexID)]
             return tail.compactMap { $0 }.filter { frame.intersects($0.frame) }.count
-        }
-        func revealTailAfterResize() throws {
-            try wait("Waiting for layout after resizing the timeline") {
-                visibleTailCount() == 2 || latest.isHittable
-            }
-            if visibleTailCount() < 2 {
-                try tap(latest)
-                try wait("Latest messages did not become visible at the new width") { visibleTailCount() == 2 }
-            }
         }
         for _ in 0..<4 { viewport.swipeDown(velocity: .fast) }
         try wait("Past short rows did not replace the wrapped messages") {
@@ -218,13 +209,42 @@ final class DuoInstalledAppTests: XCTestCase {
             try tap(sidebar)
             try wait("Sidebar did not collapse before checking wrapped text") { sidebar.label == "Show sidebar" }
             try waitForStableFrame(viewport)
-            try revealTailAfterResize()
+            try wait("Resizing moved the live edge out of view") { visibleTailCount() == 2 }
             try verifyVisibleMessageEndings()
             try tap(sidebar)
             try wait("Sidebar did not reopen before checking wrapped text") { sidebar.label == "Hide sidebar" }
             try waitForStableFrame(viewport)
-            try revealTailAfterResize()
+            try wait("Resizing moved the live edge out of view") { visibleTailCount() == 2 }
             try verifyVisibleMessageEndings()
+        }
+
+        if sidebar.exists && sidebar.isHittable && sidebar.label == "Hide sidebar" {
+            // Move a few screens into history without flinging to its beginning.
+            let from = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.17))
+            let to = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.83))
+            for _ in 0..<3 { from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.15) }
+            try wait("Older rows did not enter the reading viewport") { latest.isHittable && visibleTailCount() == 0 }
+            let prefix = "message-copy-duo-offline-codex-"
+            let markers = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex
+            let middle = viewport.frame.midY
+            let marker = try XCTUnwrap(markers.filter { element in
+                guard let seq = Int(element.identifier.dropFirst(prefix.count)) else { return false }
+                return (8..<77).contains(seq) && viewport.frame.contains(element.frame)
+            }.min { abs($0.frame.midY - middle) < abs($1.frame.midY - middle) })
+            let id = marker.identifier
+            let originalY = marker.frame.midY - viewport.frame.minY
+            for expected in ["Show sidebar", "Hide sidebar"] {
+                try tap(sidebar)
+                try wait("Sidebar did not resize the reading viewport") { sidebar.label == expected }
+                try waitForStableFrame(viewport)
+                try wait("Resizing lost the older message being read") {
+                    let message = self.item(id)
+                    return message.exists && viewport.frame.contains(message.frame) &&
+                        abs(message.frame.midY - viewport.frame.minY - originalY) < viewport.frame.height * 0.3
+                }
+            }
+            try tap(latest)
+            try wait("Latest messages did not return after history reading") { visibleTailCount() == 2 }
         }
 
         var draft = "UNSENT DUO QA draft\nSecond synthetic line\nThird synthetic line"

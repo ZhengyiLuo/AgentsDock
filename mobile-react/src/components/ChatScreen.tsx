@@ -21,6 +21,8 @@ import { isWelcomeSession } from '../lib/welcome-session'
 import { sideChatSupported } from '../lib/side-chat'
 import { useFileViewer } from './file-viewer/FileViewerContext'
 import { SideChatSheet } from './SideChatSheet'
+import { useSideChatRail } from './WorkspaceSideChatRail'
+import { sideChatPaneSize } from '../lib/side-chat-layout'
 
 export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
@@ -52,9 +54,16 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
   const activeProfileId = useAppStore(state => state.activeProfileId)
   const profileGeneration = useAppStore(state => state.profileGeneration)
   const sideChatScope = `${activeProfileId ?? ''}:${profileGeneration}:${sessionId}`
-  const [openSideChatScope, setOpenSideChatScope] = useState<string | null>(null)
+  const rail = useSideChatRail()
+  const paneSize = rail?.available && rail.open && contentWidth != null
+    ? sideChatPaneSize(contentWidth, rail.preferredWidth)
+    : null
+  const mainWidth = contentWidth == null ? undefined : contentWidth - (paneSize?.width ?? 0)
   const supportsSideChat = !welcome && sideChatSupported(health, backend)
-  useEffect(() => { setOpenSideChatScope(null) }, [sideChatScope])
+  const openFromComposer = rail && !rail.available && supportsSideChat ? () => {
+    rail.toggle()
+    requestAnimationFrame(dismissAppKeyboard)
+  } : undefined
   const completeIOSKeyboardControllerHide = useCallback(() => {
     if (Platform.OS !== 'ios') return
     dispatchIOSKeyboard({ type: 'keyboard-did-hide' })
@@ -129,10 +138,10 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
       appState.remove()
     }
   }, [])
-  const content = (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+  const main = (
+    <View style={styles.root}>
       <View onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setHeaderHeight(current => current === value ? current : value) }}>
-      <ChatHeader sessionId={sessionId} compact={compact} contentWidth={contentWidth} sidebarVisible={sidebarVisible} onToggleSidebar={onToggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
+      <ChatHeader sessionId={sessionId} compact={compact} contentWidth={mainWidth} sidebarVisible={sidebarVisible} onToggleSidebar={onToggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
       </View>
       <KeyboardAvoidingView
@@ -174,19 +183,26 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
               scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
               keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
             >
-              <Composer sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? contentWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={supportsSideChat ? () => { setOpenSideChatScope(sideChatScope); requestAnimationFrame(dismissAppKeyboard) } : undefined} />
+              <Composer sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
             </ScrollView>
             </View>
       </KeyboardAvoidingView>
+    </View>
+  )
+  const content = (
+    <View style={[styles.workspace, { backgroundColor: colors.background }]}>
+      {main}
       {/* A temporary health/validation loss must not discard the open draft.
           The hook still gates every mutation on the current verified scope. */}
-      {!welcome && openSideChatScope === sideChatScope ? <SideChatSheet key={sideChatScope} sessionId={sessionId} onClose={() => setOpenSideChatScope(null)} /> : null}
+      {!welcome && rail?.open ? <SideChatSheet key={sideChatScope} sessionId={sessionId} onClose={rail.close}
+        pane={paneSize ? { ...paneSize, bottomInset: dockBottom, onWidthChange: rail.setPreferredWidth } : undefined} /> : null}
     </View>
   )
   if (welcome) return content
   return <CodexRuntimeProvider sessionId={sessionId}><ClaudeRuntimeProvider sessionId={sessionId}>{content}</ClaudeRuntimeProvider></CodexRuntimeProvider>
 }
 const styles = StyleSheet.create({
+  workspace: { flex: 1, flexDirection: 'row', minWidth: 0 },
   root: { flex: 1, minWidth: 0 },
   body: { flex: 1, minHeight: 0 },
   timeline: { flex: 1, minHeight: 0, overflow: 'hidden' },

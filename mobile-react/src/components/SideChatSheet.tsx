@@ -12,22 +12,32 @@ import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import { Text, TextInput } from './AppText'
 import { MarkdownContent } from './MarkdownContent'
 import { IconButton, SheetCloseButton } from './ui'
+import { WorkspaceDivider } from './WorkspaceDivider'
+
+interface SideChatPane {
+  width: number
+  minWidth: number
+  maxWidth: number
+  bottomInset: number
+  onWidthChange: (width: number) => void
+}
 
 type SideChatState = ReturnType<typeof useSideChat>
 type Exchange = SyncedSideChat['exchanges'][number]
 type Activity = NonNullable<Exchange['activity']>[number]
 
 /** Mounted only while open: closing releases the subscription, not the reply. */
-export function SideChatSheet({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+export function SideChatSheet({ sessionId, onClose, pane }: { sessionId: string; onClose: () => void; pane?: SideChatPane }) {
   const state = useSideChat(sessionId, true)
   const title = useAppStore(store => store.sessions.find(session => session.id === sessionId)?.title ?? '')
   const fontScale = useAppStore(store => store.fontScale)
   const health = useAppStore(store => store.health)
-  return <SideChatSheetView state={state} title={title} fontScale={fontScale} questionLimit={sideQuestionLimit(health)} onClose={onClose} />
+  return <SideChatSheetView state={state} title={title} fontScale={fontScale} questionLimit={sideQuestionLimit(health)} pane={pane} onClose={onClose} />
 }
 
 /** Presentation boundary; the hook owns all authenticated requests and scope checks. */
-export function SideChatSheetView({ state, title, fontScale, questionLimit, onClose }: {
+export function SideChatSheetView({ state, title, fontScale, questionLimit, onClose, pane }: {
+  pane?: SideChatPane
   state: SideChatState
   title: string
   fontScale: number
@@ -61,10 +71,9 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   const close = () => {
     if (!mounted.current || closing.current) return
     closing.current = true
-    // Release this sheet's responder while it is still mounted. A deferred
-    // global dismissal can otherwise blur the main composer after it refocuses.
+    // A main-composer draft can stay focused beside an inline side chat.
     input.current?.blur()
-    dismissAppKeyboard()
+    if (!pane) dismissAppKeyboard()
     onClose()
   }
   const send = async () => {
@@ -108,12 +117,19 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
     ], { cancelable: true, onDismiss: dismiss })
   }
 
-  return <Modal visible animationType="slide" presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'} allowSwipeDismissal onRequestClose={close}>
-    <SafeAreaView testID="side-chat-sheet" accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+  const sendButton = (
+    <Pressable testID="side-chat-send" accessibilityRole="button" accessibilityLabel={t('Send side question')}
+      accessibilityState={{ disabled: !canSend, busy: submitting }} disabled={!canSend} onPress={() => { void send() }}
+      style={({ pressed }) => [styles.send, pane && styles.paneSend, { backgroundColor: colors.blue, opacity: !canSend ? 0.35 : pressed ? 0.65 : 1 }]}>
+      {submitting ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Send size={16} color={colors.onAccent} />}
+      {!pane && <Text style={[styles.actionText, { color: colors.onAccent }]} localize>Send</Text>}
+    </Pressable>
+  )
+  const content = <>
+      <View style={[styles.header, pane && styles.paneHeader, { borderBottomColor: colors.border }]}>
         <View style={styles.headerCopy}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]} localize>Side chat</Text>
-          <Text numberOfLines={2} style={[styles.caption, { color: colors.muted }]}>{title}</Text>
+          <Text numberOfLines={pane ? 1 : 2} style={[styles.caption, { color: colors.muted }]}>{title}</Text>
         </View>
         <IconButton icon={RefreshCw} label="Refresh side chat" testID="side-chat-refresh" disabled={!state.available || state.loading || busy} onPress={() => { void state.refresh() }} />
         <IconButton icon={Trash2} label="Clear side chat" testID="side-chat-clear" disabled={!canClear} onPress={confirmClear} />
@@ -124,13 +140,13 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
           scrollEventThrottle={100}
           onScroll={event => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; nearBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80 }}
           onContentSizeChange={() => { if (nearBottom.current) scroll.current?.scrollToEnd({ animated: false }) }}>
-          <Text style={[styles.bodyText, { color: colors.muted }]} localize>Ask using this chat's native context without interrupting the main reply.</Text>
-          <Text style={[styles.caption, { color: colors.muted }]} localize>Side replies may use tools in the same workspace.</Text>
+          {(!pane || !exchanges.length) && <Text style={[styles.bodyText, { color: colors.muted }]} localize>Ask using this chat's native context without interrupting the main reply.</Text>}
+          {(!pane || !exchanges.length) && <Text style={[styles.caption, { color: colors.muted }]} localize>Side replies may use tools in the same workspace.</Text>}
           {state.offline ? <Text testID="side-chat-offline" accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.orange }]} localize>Reconnect to this server to use side chat. Saved replies reload when connected.</Text>
             : !state.supported ? <Text testID="side-chat-unsupported" style={[styles.bodyText, { color: colors.orange }]} localize>Side chat requires a supported Codex or Claude chat and an updated AgentsServer.</Text> : null}
           {state.loading ? <View testID="side-chat-loading" style={styles.status}><ActivityIndicator color={colors.blue} /><Text style={[styles.bodyText, { color: colors.muted }]} localize>Loading side chat…</Text></View> : null}
           {state.snapshot?.model ? <Text style={[styles.caption, { color: colors.muted }]}>{state.snapshot.model}{state.snapshot.effort ? ` · ${state.snapshot.effort}` : ''}</Text> : null}
-          {!exchanges.length && !state.loading && state.available && state.snapshot ? <Text testID="side-chat-empty" style={[styles.bodyText, { color: colors.muted }]} localize>Ask a question, then continue with follow-ups here. Your main chat stays separate.</Text> : null}
+          {!pane && !exchanges.length && !state.loading && state.available && state.snapshot ? <Text testID="side-chat-empty" style={[styles.bodyText, { color: colors.muted }]} localize>Ask a question, then continue with follow-ups here. Your main chat stays separate.</Text> : null}
           {exchanges.map(exchange => <View key={exchange.request_id} testID={`side-chat-exchange-${exchange.request_id}`} style={styles.exchange}>
             <View style={[styles.question, { backgroundColor: colors.user }]}><Text selectable style={[styles.bodyText, { color: colors.text }]}>{exchange.question}</Text></View>
             <SideChatResponse exchange={exchange} fontScale={fontScale} />
@@ -149,25 +165,35 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             <Text style={[styles.caption, { color: colors.muted }]} localize>Reload checks the server; it does not resend your question.</Text>
           </View> : null}
         </ScrollView>
-        <View style={[styles.composer, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+        <View style={[styles.composer, pane && { paddingBottom: Math.max(spacing.md, pane.bottomInset) }, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
           {running ? <View style={styles.runningRow}>
-            <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>The main chat keeps running. Closing this sheet does not stop the side reply.</Text>
+            {!pane && <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>The main chat keeps running. Closing this sheet does not stop the side reply.</Text>}
             <Pressable testID="side-chat-stop" accessibilityRole="button" accessibilityLabel={t('Stop side reply')} accessibilityState={{ disabled: !state.available || busy }} disabled={!state.available || busy} onPress={() => { void state.stop(running.request_id) }} style={({ pressed }) => [styles.stop, { borderColor: colors.controlBorder, opacity: !state.available || busy ? 0.35 : pressed ? 0.65 : 1 }]}>
               <Square size={14} color={colors.text} /><Text style={[styles.actionText, { color: colors.text }]} localize>Stop side reply</Text>
             </Pressable>
           </View> : null}
-          <TextInput ref={input} testID="side-chat-question" accessibilityLabel="Side chat question" placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} value={draft} onChangeText={setDraft} multiline scrollEnabled
-            editable={state.supported && state.available} textAlignVertical="top" style={[styles.input, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} placeholderTextColor={colors.muted} />
-          {tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null}
-          <View style={styles.sendRow}>
-            <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>Replies are saved with this chat on the server.</Text>
-            <Pressable testID="side-chat-send" accessibilityRole="button" accessibilityLabel={t('Send side question')} accessibilityState={{ disabled: !canSend, busy: submitting }} disabled={!canSend} onPress={() => { void send() }} style={({ pressed }) => [styles.send, { backgroundColor: colors.blue, opacity: !canSend ? 0.35 : pressed ? 0.65 : 1 }]}>
-              {submitting ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Send size={16} color={colors.onAccent} />}
-              <Text style={[styles.actionText, { color: colors.onAccent }]} localize>Send</Text>
-            </Pressable>
+          <View style={pane && styles.paneInputRow}>
+            <TextInput ref={input} testID="side-chat-question" accessibilityLabel="Side chat question" placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} value={draft} onChangeText={setDraft} multiline scrollEnabled
+            editable={state.supported && state.available} textAlignVertical="top" style={[styles.input, pane && styles.paneInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} placeholderTextColor={colors.muted} />
+            {pane && sendButton}
           </View>
+          {tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null}
+          {!pane && <View style={styles.sendRow}>
+            <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>Replies are saved with this chat on the server.</Text>
+            {sendButton}
+          </View>}
         </View>
       </KeyboardAvoidingView>
+    </>
+  if (pane) return <View testID="side-chat-pane" onAccessibilityEscape={close}
+    style={[styles.pane, { width: pane.width, backgroundColor: colors.background, borderLeftColor: colors.border }]}>
+    {content}
+    <WorkspaceDivider testID="workspace-side-chat-divider" label="Resize side chat" edge="left"
+      width={pane.width} minWidth={pane.minWidth} maxWidth={pane.maxWidth} onWidthChange={pane.onWidthChange} />
+  </View>
+  return <Modal visible animationType="slide" presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'} allowSwipeDismissal onRequestClose={close}>
+    <SafeAreaView testID="side-chat-sheet" accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
+      {content}
     </SafeAreaView>
   </Modal>
 }
@@ -218,6 +244,11 @@ function SideChatResponse({ exchange, fontScale }: { exchange: Exchange; fontSca
 
 const styles = StyleSheet.create({
   sheet: { flex: 1 },
+  pane: { minHeight: 0, flexShrink: 0, borderLeftWidth: StyleSheet.hairlineWidth },
+  paneHeader: { minHeight: 68, paddingLeft: spacing.lg, paddingRight: spacing.xs, paddingTop: spacing.xs, paddingBottom: spacing.xs },
+  paneInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs },
+  paneInput: { flex: 1, minWidth: 0 },
+  paneSend: { width: 44, minWidth: 44, paddingHorizontal: 0 },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   headerCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   title: { ...typography.title, fontWeight: fontWeight.semibold },

@@ -7,6 +7,7 @@ import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { AppTypographyProvider } from './src/components/AppText'
 import { AppShell } from './src/components/AppShell'
+import { WorkspaceSideChatRailHost } from './src/components/WorkspaceSideChatRailHost'
 import { trackEvent } from './src/lib/analytics'
 import { useAppearanceStore } from './src/store/useAppearanceStore'
 import { useLanguageStore } from './src/store/useLanguageStore'
@@ -29,9 +30,11 @@ export default function App() {
       <KeyboardProvider preload={false}>
         <AppTypographyProvider>
           <SafeAreaProvider>
-            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
-              <AppShell />
-            </SafeAreaView>
+            <WorkspaceSideChatRailHost>
+              <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
+                <AppShell />
+              </SafeAreaView>
+            </WorkspaceSideChatRailHost>
             <StatusBar style="auto" />
           </SafeAreaProvider>
         </AppTypographyProvider>

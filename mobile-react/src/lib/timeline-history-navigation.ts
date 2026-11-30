@@ -25,6 +25,39 @@ export function timelineMaintainVisiblePosition(searchTargetAlignmentLocked: boo
     : LIVE_TIMELINE_MAINTAIN_VISIBLE_POSITION
 }
 
+export type TimelineReadingPosition =
+  | { kind: 'latest' }
+  | { kind: 'row'; key: string; fraction: number }
+
+// Keep a point within the actual message at the viewport midpoint. The
+// message's height can change substantially when Markdown rewraps.
+export function timelineReadingPosition(
+  rows: readonly { key: string }[],
+  visible: { startIndex: number; endIndex: number },
+  layoutAt: (index: number) => { y: number; height: number } | undefined,
+  midpoint: number,
+): TimelineReadingPosition | null {
+  let position: TimelineReadingPosition | null = null
+  for (let index = Math.max(0, visible.startIndex); index <= Math.min(rows.length - 1, visible.endIndex); index++) {
+    const layout = layoutAt(index)
+    if (!layout || layout.height <= 0) continue
+    const fraction = Math.max(0, Math.min(1, (midpoint - layout.y) / layout.height))
+    position = { kind: 'row', key: rows[index]!.key, fraction }
+    if (midpoint <= layout.y + layout.height) break
+  }
+  return position
+}
+
+export function timelineResizeTarget(position: TimelineReadingPosition, rows: readonly { key: string }[], height: number, bottomPadding: number) {
+  if (!rows.length || height <= 0) return null
+  if (position.kind === 'latest') return { index: rows.length - 1, viewPosition: 1, viewOffset: bottomPadding, animated: false }
+  const index = rows.findIndex(row => row.key === position.key)
+  if (index < 0) return null
+  // FlashList recalculates this alignment with the target row's final height.
+  // Its offset is added to rowY - (viewportHeight - rowHeight) * viewPosition.
+  return { index, viewPosition: position.fraction, viewOffset: (position.fraction - 0.5) * height, animated: false }
+}
+
 /**
  * Locate a search result in a projected semantic timeline. Exact event/file
  * identity wins; compact history can replace that packet with another event

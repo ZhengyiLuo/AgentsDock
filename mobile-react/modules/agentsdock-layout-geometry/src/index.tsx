@@ -22,7 +22,8 @@ function geometryView(): ComponentType<NativeGeometryProps> | null {
 }
 
 /** Mount inside the same already-inset container whose local geometry is used. */
-export function LayoutGeometryObserver({ onGeometryChange }: {
+export function LayoutGeometryObserver({ onGeometryChange, testID = 'layout-geometry-observer' }: {
+  testID?: string
   onGeometryChange: (geometry: LayoutGeometrySnapshot) => void
 }) {
   const NativeGeometryView = geometryView()
@@ -30,7 +31,7 @@ export function LayoutGeometryObserver({ onGeometryChange }: {
     onGeometryChange(event.nativeEvent)
   }, [onGeometryChange])
   return NativeGeometryView ? <NativeGeometryView
-    testID="layout-geometry-observer"
+    testID={testID}
     style={StyleSheet.absoluteFill}
     pointerEvents="none"
     accessible={false}

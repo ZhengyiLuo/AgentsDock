@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-11-29 — Resizable Side chat on the open Duo
+
+- Open a contextual Side chat from the right edge of a fully open iPhone Duo
+  and read both conversations together. Drag the divider to change the width
+  or use the accessibility adjustment actions. The chat-list sidebar can
+  also be resized when space permits.
+- Preserve the current message through sidebar toggles and divider drags.
+  At the bottom, the timeline stays with the latest turn. In earlier history
+  and search, it keeps the current passage in view.
+
 ## 2026-11-29 — Fix clipped iOS chat paragraphs and composer controls
 
 - Lay out selectable message text in its measured native frame as a paragraph
