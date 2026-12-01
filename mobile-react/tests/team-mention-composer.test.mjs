@@ -16,7 +16,6 @@ const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyb
 globalThis.__teamComposerFixture = fixture
 const mocks = {
   'react-native': `import { createElement } from 'react'; const fixture=globalThis.__teamComposerFixture;
-    export const AccessibilityInfo={isReduceMotionEnabled:async()=>Boolean(fixture.reduceMotion),addEventListener:(_,callback)=>{fixture.motionChanged=callback;return{remove:()=>{if(fixture.motionChanged===callback)fixture.motionChanged=null}}}};
     export const View='View', Text='Text', ScrollView='ScrollView', ActivityIndicator='ActivityIndicator';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({pressed:false}) : props.children);
     export const Modal = ({visible=true,...props}) => visible ? createElement('Modal',props) : null;
@@ -67,7 +66,6 @@ function health() { return { ok: true, server_identity: 'local-server', server_i
 } } }
 function reset(patch = {}) {
   fixture.nativeClears = 0
-  fixture.reduceMotion = false
   fixture.nativeFocuses = 0; fixture.nativeBlurs = 0; fixture.keyboardDismisses = 0
   fixture.alerts.length=0; fixture.reads.length=0; fixture.sends.length=0; fixture.client.isValidated=true; fixture.client.validationRevision=1
   fixture.routeReads.length=0;fixture.revokes.length=0;fixture.skips.length=0;fixture.width=390;fixture.scheme='dark'
@@ -1034,6 +1032,22 @@ const queueItem = (id, prompt, position = 0, patch = {}) => ({
   queued_id: id, session_id: 'chat', prompt, display_prompt: prompt, file_ids: [], position, ...patch,
 })
 
+function assertQueueAction(renderer, id, label, accessibilityLabel) {
+  const buttons = byID(renderer, 'queued-send-now-' + id)
+  assert.equal(buttons.length, 1, 'each displayed queue item has one primary action')
+  const [button] = buttons
+  assert.equal(button.props.accessibilityRole, 'button')
+  assert.equal(button.props.accessibilityLabel, accessibilityLabel)
+  assert.equal(button.findAll(node => ['CornerDownRight', 'Send', 'ActivityIndicator'].includes(node.type)).length, 0,
+    'the action and its progress states are text only')
+  const target = flattenStyle(button.props.style({ pressed: false }))
+  assert.ok(target.minWidth >= 44 && target.minHeight >= 44, 'the primary action has a full-size touch target')
+  const [text] = byID(renderer, 'queued-run-label-' + id)
+  assert.equal(text.children.join(''), label)
+  const face = flattenStyle(text.parent.props.style)
+  assert.ok(face.borderWidth > 0 && face.borderRadius > 0, 'the label is inside a visibly outlined button')
+}
+
 for (const [backend, running, label] of [
   ['codex', false, 'Send now'], ['codex', true, 'Steer'],
   ['claude', false, 'Send now'], ['claude', true, 'Send now'],
@@ -1046,15 +1060,16 @@ for (const [backend, running, label] of [
   try {
     assert.equal(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityState.expanded, false)
     assert.equal(byID(renderer, 'queued-folded-preview')[0].children.join(''), 'Look into this')
-    assert.equal(byID(renderer, 'queued-run-label-first')[0].children.join(''), label)
-    assert.equal(byID(renderer, 'queued-send-now-first')[0].props.accessibilityLabel, label === 'Steer' ? 'Steer current turn' : 'Send queued message now')
+    const accessibilityLabel = label === 'Steer' ? 'Steer current turn' : 'Send queued message now'
+    assertQueueAction(renderer, 'first', label, accessibilityLabel)
     assert.equal(byID(renderer, 'queued-more-first').length, 1)
     for (const id of ['queued-more-second', 'queued-row-second', 'queued-send-now-second']) assert.equal(byID(renderer, id).length, 0)
     await click(renderer, 'queued-send-now-first')
     assert.deepEqual(calls, [['chat', 'first', 1]])
     await click(renderer, 'queued-shelf-toggle')
     assert.equal(byID(renderer, 'queued-row-second').length, 1)
-    assert.equal(byID(renderer, 'queued-run-label-second')[0].children.join(''), label)
+    assertQueueAction(renderer, 'first', label, accessibilityLabel)
+    assertQueueAction(renderer, 'second', label, accessibilityLabel)
   } finally { await act(async () => renderer.unmount()) }
 })
 
@@ -1146,12 +1161,8 @@ test('Run now immediately acknowledges one request without moving the timeline o
     const originalPress = button('a').props.onPress
     await act(async () => { originalPress(); originalPress() })
     assert.deepEqual(calls, [['chat', 'a', 1]])
-    assert.equal(label('a'), 'Sending…')
+    assertQueueAction(renderer, 'a', 'Sending…', 'Sending…')
     assert.equal(button('a').props.accessibilityState.busy, true)
-    assert.equal(button('a').findAllByType('ActivityIndicator').length, 1)
-    await act(async () => fixture.motionChanged(true))
-    assert.equal(button('a').findAllByType('ActivityIndicator').length, 0, 'Reduce Motion preserves the static busy label and icon')
-    assert.equal(label('a'), 'Sending…')
     assert.equal(label('b'), 'Send now')
     assert.equal(button('b').props.disabled, true)
     assert.equal(button('b').props.accessibilityState.busy, false)
@@ -1209,7 +1220,7 @@ test('queue control shows confirmed startup, preserves failures and allows retry
   const { renderer } = await renderQueue()
   try {
     const one = id => byID(renderer, id)[0]
-    assert.equal(one('queued-run-label-start').children.join(''), 'Starting…')
+    assertQueueAction(renderer, 'start', 'Starting…', 'Starting…')
     assert.equal(one('queued-send-now-start').props.disabled, true)
     if (!one('queued-shelf-toggle').props.accessibilityState.expanded) await click(renderer, 'queued-shelf-toggle')
     assert.equal(one('queued-send-now-b').props.disabled, true)
