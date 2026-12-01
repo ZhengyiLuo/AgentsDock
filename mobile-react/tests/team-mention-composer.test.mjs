@@ -159,7 +159,7 @@ test('composer native-host harness keeps ordinary draft typing local without tea
 const sideChatHealth=()=>({...health(),capabilities:{...health().capabilities,side_questions:{available:true,version:2,native_context:true,sync:true,backends:['codex','claude']}}})
 const flattenStyle=style=>Object.assign({},...[style].flat(Infinity).filter(Boolean))
 for(const width of [320,390,834]){
-  test(`Side chat is beside Quick messages at ${width}pt while parent work and the draft remain untouched`,async()=>{
+  test(`Side chat stays labeled and pinned at ${width}pt while parent work and the draft remain untouched`,async()=>{
     reset({health:sideChatHealth(),drafts:{chat:'Keep this main draft'},activeSessionIds:new Set(['chat'])})
     fixture.width=width
     let opens=0
@@ -169,22 +169,22 @@ for(const width of [320,390,834]){
       assert.equal(layouts.length,1)
       await act(async()=>layouts[0].props.onLayout({nativeEvent:{layout:{width:width-20}}}))
       const actions=byID(renderer,'chat-composer-actions')[0]
-      const ids=actions.findAll(node=>typeof node.type==='string'&&typeof node.props.testID==='string').map(node=>node.props.testID)
-      assert.equal(ids[ids.indexOf('chat-quick-messages')+1],'chat-side-chat')
       assert.equal(actions.props.horizontal,true)
       assert.equal(actions.props.keyboardShouldPersistTaps,'always')
       assert.equal(actions.props.keyboardDismissMode,'none')
       const pinned=byID(renderer,'chat-composer-send-actions')[0]
       assert.equal(flattenStyle(pinned.props.style).flexShrink,0)
-      for(const id of ['chat-stop','chat-send-now','chat-send']){
+      for(const id of ['chat-side-chat','chat-stop','chat-send-now','chat-send']){
         assert.equal(actions.findAll(node=>typeof node.type==='string'&&node.props.testID===id).length,0)
         assert.equal(pinned.findAll(node=>typeof node.type==='string'&&node.props.testID===id).length,1)
       }
       const side=byID(renderer,'chat-side-chat')[0]
+      assert.equal(side.props.accessibilityLabel,'Open side chat')
+      assert.ok(side.findAll(node=>typeof node.type==='string' && node.children.includes('Side chat')).length)
       const style=flattenStyle(side.props.style({pressed:false}))
       assert.equal(style.width,44);assert.equal(style.height,44)
       assert.notEqual(side.props.disabled,true)
-      await act(async()=>{side.props.onPressIn();side.props.onPress();side.props.onPressOut()})
+      await act(async()=>side.props.onPress())
       assert.equal(opens,1)
       assert.equal(store.getState().drafts.chat,'Keep this main draft')
       assert.equal(byID(renderer,'chat-composer-input')[0].props.value,'Keep this main draft')
@@ -216,7 +216,7 @@ test('labeled composer reflows around pinned actions as the draft and split widt
     assert.equal(byID(renderer, 'chat-stop').length, 1)
 
     await resize(card, 300)
-    await resize(actions(), 162)
+    await resize(actions(), 118)
     assert.equal(contentStyle().width, undefined, 'phone actions retain their scrollable width')
   } finally {
     await act(async () => renderer.unmount())

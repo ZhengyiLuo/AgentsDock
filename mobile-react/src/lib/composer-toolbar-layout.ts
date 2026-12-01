@@ -31,7 +31,7 @@ export function isDenseComposerToolbar(width: number): boolean {
 }
 
 export function compactComposerToolbarRequiredWidth(state: CompactToolbarState, dense: boolean): number {
-  // Attach and Quick messages lead; Send/Stop/Steer are a pinned sibling group.
+  // Attach and Quick messages can scroll. Side chat and the send actions stay pinned.
   let leadingWidth = COMPOSER_TOOLBAR_TOUCH_SIZE * 2
   // The zero-width leading spacer remains a flex child and participates in gap.
   let leadingCount = 3
@@ -48,10 +48,6 @@ export function compactComposerToolbarRequiredWidth(state: CompactToolbarState, 
     leadingWidth += COMPOSER_TOOLBAR_TOUCH_SIZE
     leadingCount += 1
   }
-  if (state.sideChat) {
-    leadingWidth += COMPOSER_TOOLBAR_TOUCH_SIZE
-    leadingCount += 1
-  }
   const padding = dense ? COMPOSER_DENSE_TOOLBAR_PADDING : COMPOSER_COMPACT_TOOLBAR_PADDING
   const gap = dense ? COMPOSER_DENSE_TOOLBAR_GAP : COMPOSER_COMPACT_TOOLBAR_GAP
   const leadingGap = state.sideChat ? 0 : gap
@@ -60,7 +56,7 @@ export function compactComposerToolbarRequiredWidth(state: CompactToolbarState, 
 }
 
 export function compactComposerToolbarPinnedWidth(state: CompactToolbarState, dense: boolean): number {
-  const count = 1 + (state.active ? 1 : 0) + (state.active && state.hasReadyContent ? 1 : 0)
+  const count = 1 + (state.sideChat ? 1 : 0) + (state.active ? 1 : 0) + (state.active && state.hasReadyContent ? 1 : 0)
   const gap = dense ? COMPOSER_DENSE_TOOLBAR_GAP : COMPOSER_COMPACT_TOOLBAR_GAP
   return count * COMPOSER_TOOLBAR_TOUCH_SIZE + (count - 1) * gap
 }

@@ -1,5 +1,13 @@
 # Public development log
 
+## 2026-11-30 — Keep Side chat within reach on mobile
+
+- The folded phone’s composer has a labeled **Side chat** button beside its
+  send controls. The button stays visible when scrolling through shortcuts.
+- The unfolded Duo keeps **Side chat** at the bottom of the right edge.
+  When a keyboard covers that edge, the composer takes over. An open
+  side conversation keeps its draft while the keyboard moves.
+
 ## 2026-11-30 — Purple agent-to-agent messages on mobile
 
 - Both the message text and the card edge now use purple in light and dark

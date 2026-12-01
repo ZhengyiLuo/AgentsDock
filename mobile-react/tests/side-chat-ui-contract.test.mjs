@@ -12,7 +12,7 @@ test('entry is capability gated and changing chat/server synchronously unmounts 
   assert.match(screen, /const sideChatScope = `\$\{activeProfileId \?\? ''\}:\$\{profileGeneration\}:\$\{sessionId\}`/)
   assert.match(screen, /!welcome && rail\?\.open \? <SideChatSheet key=\{sideChatScope\}/)
   assert.doesNotMatch(screen, /supportsSideChat && rail\?\.open/)
-  assert.match(screen, /const openFromComposer = rail && !rail\.available && supportsSideChat/)
+  assert.match(screen, /const openFromComposer = rail\?\.showComposerButton && supportsSideChat/)
   assert.match(screen, /<Composer[^\n]*onSideChat=\{openFromComposer\}/)
   assert.match(composer, /const showSideChat = !welcome && Boolean\(onSideChat\) && sideChatSupported\(health, backend\)/)
   assert.doesNotMatch(header, /sideChat|onSideChat|MessageSquareText|Ask without interrupting/)
@@ -31,11 +31,10 @@ test('native sheet opens before keyboard dismissal but closes after releasing it
   assert.doesNotMatch(sheet, /\.cancelRun\(|\.cancelSession\(|\.stopSession\(/)
 })
 
-test('Side chat immediately follows Quick messages in one toolbar with pinned sending controls', () => {
-  assert.match(composer, /\{!welcome \? quickMessageControl : null\}\s*\{showSideChat \? <IconButton icon=\{MessageSquareText\} onPress=\{openSideChat\} label="Open side chat" testID="chat-side-chat" \/> : null\}/)
+test('Side chat is labeled in the pinned part of the composer', () => {
   const leading = composer.slice(composer.indexOf('<ScrollView testID="chat-composer-actions"'), composer.indexOf('<View testID="chat-composer-send-actions"'))
   assert.match(leading, /horizontal keyboardShouldPersistTaps="always" keyboardDismissMode="none"/)
-  assert.doesNotMatch(leading, /testID="chat-stop"|testID="chat-send-now"|testID="chat-send"/)
+  assert.doesNotMatch(leading, /testID="chat-side-chat"|testID="chat-stop"|testID="chat-send-now"|testID="chat-send"/)
   assert.match(composer, /sendActions: \{ flexDirection: 'row',[^\n]*flexShrink: 0/)
   const open = composer.slice(composer.indexOf('const openSideChat = () => {'), composer.indexOf('const chooseMailCommand = () => {'))
   assert.match(open, /composerScopeIsCurrent\(activeProfileId, profileGeneration, sessionId\)/)

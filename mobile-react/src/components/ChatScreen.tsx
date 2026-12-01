@@ -58,12 +58,12 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
   const profileGeneration = useAppStore(state => state.profileGeneration)
   const sideChatScope = `${activeProfileId ?? ''}:${profileGeneration}:${sessionId}`
   const rail = useSideChatRail()
-  const paneSize = rail?.available && rail.open && contentWidth != null
+  const paneSize = rail?.inlinePaneAvailable && rail.open && contentWidth != null
     ? sideChatPaneSize(contentWidth, rail.preferredWidth)
     : null
   const mainWidth = contentWidth == null ? undefined : contentWidth - (paneSize?.width ?? 0)
   const supportsSideChat = !welcome && sideChatSupported(health, backend)
-  const openFromComposer = rail && !rail.available && supportsSideChat ? () => {
+  const openFromComposer = rail?.showComposerButton && supportsSideChat ? () => {
     rail.toggle()
     requestAnimationFrame(dismissAppKeyboard)
   } : undefined

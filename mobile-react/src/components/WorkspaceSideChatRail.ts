@@ -1,7 +1,8 @@
 import { createContext, useContext, useLayoutEffect, type ReactNode } from 'react'
 
 type SideChatRail = {
-  available: boolean
+  inlinePaneAvailable: boolean
+  showComposerButton: boolean
   open: boolean
   toggle: () => void
   close: () => void

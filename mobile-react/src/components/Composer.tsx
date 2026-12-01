@@ -998,7 +998,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           />
         </ComposerImagePaste>
         <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
-          {/* Bound the labeled row to the space left by Stop, Steer and Send so the model pill can shrink.
+          {/* Bound the labeled row to the space left by the pinned actions so the model pill can shrink.
               The compact row can still scroll in very narrow panes. */}
           <ScrollView testID="chat-composer-actions" horizontal keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsHorizontalScrollIndicator={false}
             onLayout={event => setLeadingActionsWidth(Math.floor(event.nativeEvent.layout.width))}
@@ -1011,7 +1011,6 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           </View></MenuView> : !welcome ? <IconButton icon={Paperclip} disabled={attachmentDisabled} onPress={chooseAttachment} label="Add files, photos, videos, or another chat" testID="chat-attach" /> : null}
           {runtimeControl}
           {!welcome ? quickMessageControl : null}
-          {showSideChat ? <IconButton icon={MessageSquareText} onPress={openSideChat} label="Open side chat" testID="chat-side-chat" /> : null}
           {!welcome && backend === 'codex' ? <CodexPermissionMenu sessionId={sessionId} compact={compactToolbar} /> : null}
           {!welcome && backend === 'claude' ? <ClaudePermissionMenu sessionId={sessionId} compact={compactToolbar} /> : null}
           {!welcome && backend === 'cursor' ? <CursorPermissionMenu sessionId={sessionId} compact={compactToolbar} /> : null}
@@ -1019,6 +1018,11 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
           <View style={styles.toolbarSpacer} />
           </ScrollView>
           <View testID="chat-composer-send-actions" style={[styles.sendActions, compactToolbar && styles.sendActionsCompact, denseToolbar && styles.sendActionsDense]}>
+          {showSideChat ? <Pressable testID="chat-side-chat" accessibilityRole="button" accessibilityLabel={translate('Open side chat', locale)}
+            onPress={openSideChat} style={({ pressed }) => [styles.sideChatButton, { opacity: pressed ? 0.65 : 1 }]}>
+            <MessageSquareText size={18} color={colors.text} />
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.sideChatLabel, { color: colors.text }]} localize>Side chat</Text>
+          </Pressable> : null}
           {active ? <Pressable
             accessibilityRole="button"
             accessibilityLabel={stopping ? 'Stopping agent' : 'Stop agent'}
@@ -1982,6 +1986,8 @@ const styles = StyleSheet.create({
   toolbarActionsCompact: { gap: COMPOSER_COMPACT_TOOLBAR_GAP },
   toolbarActionsDense: { gap: COMPOSER_DENSE_TOOLBAR_GAP },
   toolbarActionsWithSideChat: { gap: 0 },
+  sideChatButton: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  sideChatLabel: { fontSize: 11, fontWeight: '600', textAlign: 'center' },
   sendActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 0 },
   sendActionsCompact: { gap: COMPOSER_COMPACT_TOOLBAR_GAP },
   sendActionsDense: { gap: COMPOSER_DENSE_TOOLBAR_GAP },

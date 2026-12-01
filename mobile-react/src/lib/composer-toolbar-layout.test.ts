@@ -35,9 +35,9 @@ assert(compactComposerToolbarRequiredWidth({ backend: 'codex', active: false, ha
 assert(compactComposerToolbarRequiredWidth(worstPhoneState, false) === 330, 'the regular phone worst case must count every gap')
 const sideChatState = { ...worstPhoneState, sideChat: true }
 assert(!compactComposerToolbarFits(300, sideChatState), '320pt busy Side chat needs leading-action scrolling, not smaller targets')
-assert(compactComposerToolbarPinnedWidth(sideChatState, true) === 132, 'Stop, Steer and Send retain three pinned 44pt targets')
-assert(compactComposerToolbarLeadingViewportWidth(300, sideChatState) === 162, 'the narrow leading viewport must leave Quick and Side chat adjacent and visible')
-assert(44 + 28 + 44 + 44 <= compactComposerToolbarLeadingViewportWidth(300, sideChatState), 'Attach, passive runtime, Quick and Side chat fit before any overflowed permissions control')
+assert(compactComposerToolbarPinnedWidth(sideChatState, true) === 176, 'Side chat, Stop, Steer and Send retain four pinned 44pt targets')
+assert(compactComposerToolbarLeadingViewportWidth(300, sideChatState) === 118, 'the narrow leading viewport leaves space for the pinned controls')
+assert(44 + 28 + 44 <= compactComposerToolbarLeadingViewportWidth(300, sideChatState), 'Attach, passive runtime and Quick fit before any overflowed permissions control')
 assert(compactComposerToolbarFits(370, sideChatState), '390pt phone fits the full Side chat toolbar without scrolling')
 assert(compactComposerToolbarFits(492, sideChatState), 'tablet split pane fits the full Side chat toolbar without scrolling')
 assert(COMPOSER_COMPACT_TOOLBAR_GAP > 0, 'standard phones must retain visible control rhythm')

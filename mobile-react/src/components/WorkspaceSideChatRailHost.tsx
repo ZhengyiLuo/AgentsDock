@@ -47,11 +47,12 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   }, [hasRail, width, height])
   // Keep the open pane and both drafts mounted even if the keyboard covers the entire rail.
   const usable = frame && keyboard ? workspaceSideRailLayout(width, height, insets, geometry, keyboard) : frame
-  const button = usable?.button
   const actions = visibleChat ? usable?.actions : null
   const registry = useMemo(createWorkspaceRailRegistry, [scope])
   const open = Boolean(scope && openScope === scope)
-  const available = Boolean(frame && visibleChat && (supported || open))
+  const inlinePaneAvailable = Boolean(frame && visibleChat && (supported || open))
+  const button = inlinePaneAvailable && !covered ? usable?.button : undefined
+  const showComposerButton = visibleChat && supported && !covered && !open && !button
   useEffect(() => { setOpenScope(current => current === scope ? current : null) }, [scope])
   const toggle = useCallback(() => {
     const current = eligibility.current
@@ -62,8 +63,8 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
     })
   }, [scope])
   const close = useCallback(() => { setOpenScope(current => current === scope ? null : current) }, [scope])
-  const value = useMemo(() => ({ available, open, toggle, close, preferredWidth, setPreferredWidth }),
-    [available, open, toggle, close, preferredWidth])
+  const value = useMemo(() => ({ inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth, setPreferredWidth }),
+    [inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth])
 
   return <WorkspaceRailCoveredContext.Provider value={setCovered}>
     <WorkspaceRailSpaceContext.Provider value={Boolean(frame)}>
@@ -72,7 +73,7 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
           <WorkspaceChatActionsContext.Provider value={actions ? registry : null}>{children}</WorkspaceChatActionsContext.Provider>
           {Platform.OS === 'ios' && !Platform.isPad ? <LayoutGeometryObserver testID="workspace-rail-geometry" onGeometryChange={setGeometry} /> : null}
           {actions && !covered ? <RailActions registry={registry} frame={actions} /> : null}
-          {available && !covered && button ? <Pressable
+          {button ? <Pressable
             testID="workspace-side-chat-rail-button" accessibilityRole="button" accessibilityLabel={t('Side chat')}
             accessibilityState={{ expanded: open }} onPress={toggle}
             style={({ pressed }) => [styles.button, { left: button.x, top: button.y, width: button.width, height: button.height,
