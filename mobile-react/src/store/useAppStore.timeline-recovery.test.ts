@@ -249,6 +249,8 @@ try {
     client.sessionPage = async () => { throw error }
     useAppStore.getState().clearError()
     const visible = useAppStore.getState().snapshots[sessionB.id]
+    // A server-advertised gap still requires a read even when reopening the active chat.
+    useAppStore.setState({ sessions: [sessionA, { ...sessionB, latest_event_seq: 6 }] })
     await useAppStore.getState().selectSession(sessionB.id)
     assert.equal(useAppStore.getState().snapshots[sessionB.id], visible)
     assert.equal(useAppStore.getState().error, null, 'automatic sync failure stays local to sync status')

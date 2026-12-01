@@ -50,6 +50,16 @@ try {
   assert.equal(useAppStore.getState().snapshots[session.id].nextBefore, 9_999, 'older content remains pageable')
 
   requests.length = 0
+  const currentSnapshot = useAppStore.getState().snapshots[session.id]
+  useAppStore.setState({ sessions: [{ ...session, manual_unread: true }] })
+  await useAppStore.getState().selectSession(session.id)
+  assert.notEqual(useAppStore.getState().sessions[0]?.manual_unread, true, 'reopening a live chat still marks it read')
+  assert.equal(useAppStore.getState().snapshots[session.id], currentSnapshot)
+  assert.equal(requests.length, 0, 'reopening the same up-to-date live chat must not fetch another tail')
+  assert.equal(stops, 0)
+  assert.deepEqual(subscriptions, [10_000])
+
+  requests.length = 0
   await useAppStore.getState().syncSelectedSession('foreground')
   assert.equal(requests[0]?.tail, true, 'foreground recovery is latest-first even with a cached snapshot')
   assert.equal(stops, 1, 'retire the old stream before replacing its window')

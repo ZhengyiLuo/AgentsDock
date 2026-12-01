@@ -1400,12 +1400,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async selectSession(sessionId, expectedGeneration) {
-    if (expectedGeneration !== undefined && expectedGeneration !== get().profileGeneration) return
+    const state = get()
+    if (expectedGeneration !== undefined && expectedGeneration !== state.profileGeneration) return
     const scope = captureConnection()
     if (scope.namespaceAdopting) return
+    historyPagingEpoch += 1
+    // Compact navigation can reopen the chat whose authoritative stream is still live.
+    if (state.selectedSessionId === sessionId && state.snapshots[sessionId] && !state.historyWindow
+      && state.syncStatus === 'live' && state.liveConnected && hasSelectedStream(sessionId)
+      && !syncInFlight && reconnectInFlight?.scope !== scope && NativeAppState.currentState === 'active'
+      && captureAgentRouteGuard(scope, get)()) {
+      const listed = state.sessions.find(session => session.id === sessionId)
+      if (listed && (listed.latest_event_seq ?? 0) <= streamLatestSeq) {
+        if (state.error) set({ error: null })
+        void state.markRead(sessionId, scope.generation)
+        return
+      }
+    }
     const epoch = ++selectionEpoch
     cancelSyncRecovery(set)
-    historyPagingEpoch += 1
     stopSelectedStream()
     const existing = get().snapshots[sessionId]
     set({
