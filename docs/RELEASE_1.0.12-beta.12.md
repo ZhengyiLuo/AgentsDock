@@ -11,6 +11,6 @@ This beta brings the recent desktop and server fixes together.
 
 The desktop and server share this beta version. Stable releases remain unchanged. Windows installers are unsigned.
 
-Validated signed-package UI journeys cover hidden internal goal messages, two-device workspace sync with all three conflict choices, and automatic Send now after provider startup. The full source suites and four platform builds passed. A live Codex child retained its side-chat identity after resuming.
+Validated signed-package UI journeys cover hidden internal goal messages, two-device workspace sync with all three conflict choices, and automatic Send now after provider startup. The full source suites and four platform builds passed. Eleven scoped Mac installation/upgrade/recovery cases and two Linux rollback/retry cases passed on the exact signed packages. A live Codex child retained its side-chat identity after resuming.
 
 Testing limits: the UI goal/provider events used controlled fixtures; live-provider latency, populated provider-history migration, actual busy/queued-work upgrades, pairing and logout/reboot, Mac post-takeover rollback, and Windows native updater behavior are not fully validated. This is a beta release.
