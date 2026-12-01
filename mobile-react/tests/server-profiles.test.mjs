@@ -11,7 +11,7 @@ const store = fs.readFileSync(path.resolve('src/store/useAppStore.ts'), 'utf8')
 
 test('first launch presents setup without probing localhost and hands off after dismissal', () => {
   assert.match(firstLaunch, /state\.initialized[\s\S]*?!state\.connected[\s\S]*?isServerSetupRequired\(state\)[\s\S]*?!state\.setupDismissed/)
-  assert.match(store, /if \(NativeAppState\.currentState === 'active' && shouldAutoConnectServer\(get\(\)\)\) \{[\s\S]*?await get\(\)\.reconnect\(\)/)
+  assert.match(store, /const connection = NativeAppState\.currentState === 'active' && shouldAutoConnectServer\(get\(\)\)\s*\? get\(\)\.reconnect\(\) : null/)
   assert.match(store, /async reconnect\(\) \{\s*if \(NativeAppState\.currentState !== 'active' \|\| !shouldAutoConnectServer\(get\(\)\)\) return/)
   assert.match(appShell, /shouldPresentServerSetup\(\{ initialized, connected, serverConfigured, serverURL, setupDismissed \}\)/)
   assert.match(appShell, /setupNextMode\.current = 'edit-active'/)
