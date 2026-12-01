@@ -11,4 +11,6 @@ This beta brings the recent desktop and server fixes together.
 
 The desktop and server share this beta version. Stable releases remain unchanged. Windows installers are unsigned.
 
-Validation results will be recorded against the exact signed candidate before publication. Native checks cover only the journeys exercised; they do not establish every provider, populated history, busy-work upgrade, reboot or Windows updater scenario.
+Validated signed-package UI journeys cover hidden internal goal messages, two-device workspace sync with all three conflict choices, and automatic Send now after provider startup. The full source suites and four platform builds passed. A live Codex child retained its side-chat identity after resuming.
+
+Testing limits: the UI goal/provider events used controlled fixtures; live-provider latency, populated provider-history migration, actual busy/queued-work upgrades, pairing and logout/reboot, Mac post-takeover rollback, and Windows native updater behavior are not fully validated. This is a beta release.
