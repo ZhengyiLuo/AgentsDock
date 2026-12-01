@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { PageSheetSafeArea } from './PageSheetSafeArea'
 import Svg, { Circle } from 'react-native-svg'
 import { Bot, RefreshCw } from 'lucide-react-native'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -96,7 +96,7 @@ export function ClaudeContextIndicator() {
       {inRail ? <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 13, fontWeight: '600' }} numberOfLines={1} localize>Context</Text> : null}
     </Pressable></WorkspaceChatActionSlot>
     {open ? <Modal visible animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={close}>
-      <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
+      <PageSheetSafeArea testID="claude-context-sheet" top accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={[styles.headerMark, { backgroundColor: colors.raised }]}><Bot size={19} color={colors.blue} /></View>
           <View style={styles.headerCopy}>
@@ -131,7 +131,7 @@ export function ClaudeContextIndicator() {
           <Text accessibilityLiveRegion="polite" selectable={Boolean(contextUsageError)} style={[styles.note, { color: contextUsageError ? colors.red : colors.muted }]}>{refreshStatus}</Text>
           <Text style={[styles.note, { color: colors.muted }]} localize>Direct sampling is available only for an idle, already-loaded Agent SDK session. Legacy servers keep the last completed-turn snapshot.</Text>
         </View>
-      </SafeAreaView>
+      </PageSheetSafeArea>
     </Modal> : null}
   </>
 }

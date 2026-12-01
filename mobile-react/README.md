@@ -111,10 +111,12 @@ new native context while preserving the displayed chat history. Unsupported
 Gemini fork and provider-reload controls are not offered.
 
 On the iPhone Duo’s front display and fully open inner display, the chat tools
-sit below the status corner on the right edge. In supported Codex and Claude
-chats, **Side chat** sits at the bottom of that strip. It opens a sheet on the
-front display and a resizable pane when there’s room for both conversations.
-When the keyboard covers the strip or the layout has no usable right edge,
+sit in the margin beside the conversation. On the front display the margin
+is on the right in portrait and follows the status corner when rotated.
+In supported Codex and Claude chats, **Side chat** sits at the bottom of that
+strip, clear of the corner. It opens a sheet on the front display and a
+resizable pane when there’s room for both conversations.
+When the keyboard covers the strip or the layout has no usable side margin,
 **Side chat** appears beside the send controls. On wide
 workspaces you can also drag the chat-list divider. Questions
 use the provider's native context, not a copied transcript; replies and follow-ups

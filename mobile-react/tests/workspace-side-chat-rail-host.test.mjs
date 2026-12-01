@@ -18,13 +18,14 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
   const animationFrame = globalThis.requestAnimationFrame
   globalThis.requestAnimationFrame = callback => callback()
   globalThis.railViewport = { width: 951, height: 669 }
+  globalThis.railInsets = { top: 0, bottom: 34, left: 0, right: 84 }
   globalThis.railKeyboard = { dismissals: 0 }
   globalThis.workspaceRailFixture = state
   const outfile = path.resolve('build/tmp', `workspace-side-chat-rail-${process.pid}.mjs`)
   await mkdir(path.dirname(outfile), { recursive: true })
   const mocks = {
     'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},Pressable='Button',View='View',ScrollView='Scroll',ActivityIndicator='Activity',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>globalThis.railViewport;",
-    'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({top:0,bottom:34,left:0,right:84});',
+    'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>globalThis.railInsets;',
     '../../modules/agentsdock-layout-geometry/src': "export const LayoutGeometryObserver='Geometry';",
     '../lib/app-keyboard': 'export const dismissAppKeyboard=()=>{globalThis.railKeyboard.dismissals++};',
     '../store/useAppStore': 'export const useAppStore=select=>select(globalThis.workspaceRailFixture);',
@@ -148,8 +149,8 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     await act(async () => firstChatToggle())
     assert.equal(status().open, false, 'a previous chat callback cannot open another session')
     assert.equal(status().preferredWidth, 284)
-    await report({ ...geometry, verticalSizeClass: 'compact' })
-    assert.equal(status().showComposerButton, true, 'short landscape uses the composer button')
+    await report({ ...geometry, verticalSizeClass: 'compact', occlusions: [{ x: 907, y: 290, width: 44, height: 83 }] })
+    assert.equal(status().showComposerButton, true, 'a landscape phone with only a mid-edge sensor uses the composer')
     await changeState({ health: null })
     assert.equal(status().showComposerButton, false, 'the composer respects the active server capability')
     await report(geometry)
@@ -179,10 +180,23 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     assert.equal(status().open, false)
     await act(async () => status().cover(false))
     checkLocation(tree.root, rail())
+
+    globalThis.railViewport = { width: 678, height: 466 }
+    for (const edge of ['left', 'right']) {
+      const left = edge === 'left'
+      globalThis.railInsets = { top: 0, bottom: 34, left: left ? 84 : 0, right: left ? 0 : 84 }
+      await report({ ...geometry, bounds: { x: 0, y: 0, ...globalThis.railViewport }, verticalSizeClass: 'compact',
+        occlusions: [{ x: left ? 0 : 594, y: left ? 0 : 384, width: 84, height: 82 }] })
+      checkLocation(tree.root, rail())
+      const frame = byId(tree.root, 'workspace-chat-actions-frame')[0].props.style
+      assert.ok(left ? frame.left + frame.width <= 84 : frame.left >= 594)
+      assert.equal(status().inlinePaneAvailable, false, 'a rotated cover still presents Side chat as a sheet')
+    }
   } finally {
     if (tree) await act(async () => tree.unmount())
     if (animationFrame) globalThis.requestAnimationFrame = animationFrame
     else delete globalThis.requestAnimationFrame
+    delete globalThis.railInsets
     delete globalThis.railViewport
     delete globalThis.railKeyboard
     delete globalThis.workspaceRailFixture

@@ -5,8 +5,8 @@ import { MessageSquareText } from 'lucide-react-native'
 import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
 import { t } from '../i18n'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
+import { CHAT_COMPACT_WIDTH } from '../lib/chat-layout'
 import { sideChatSupported } from '../lib/side-chat'
-import { MIN_INLINE_SIDE_CHAT_WORKSPACE } from '../lib/side-chat-layout'
 import { isWelcomeSession } from '../lib/welcome-session'
 import type { LayoutRect } from '../lib/layout-geometry'
 import { workspaceSideRailLayout } from '../lib/workspace-side-rail'
@@ -51,7 +51,7 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   const registry = useMemo(createWorkspaceRailRegistry, [scope])
   const open = Boolean(scope && openScope === scope)
   const showSideChat = visibleChat && (supported || open)
-  const inlinePaneAvailable = hasRail && showSideChat && width - insets.left - insets.right >= MIN_INLINE_SIDE_CHAT_WORKSPACE
+  const inlinePaneAvailable = hasRail && showSideChat && width - insets.left - insets.right >= CHAT_COMPACT_WIDTH
   const button = showSideChat && !covered ? usable?.button : undefined
   const showComposerButton = visibleChat && supported && !covered && !open && !button
   const dismissOnOpen = !inlinePaneAvailable || !button

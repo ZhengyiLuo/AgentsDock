@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native'
-import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
-import { layoutGeometryForViewport } from '../lib/layout-geometry'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import { PageSheetSafeArea } from './PageSheetSafeArea'
 import { DateTimePicker } from '@expo/ui/community/datetime-picker'
 import * as Clipboard from 'expo-clipboard'
 import { ArrowLeft, Calendar, Check, ChevronDown, ChevronRight, Clock, Copy, Download, ExternalLink, KeyRound, Languages, MessageSquare, Minus, Monitor, Moon, Network, Plus, Search, Server, Settings2, ShieldCheck, SquareTerminal, Sun, SunMoon, type LucideIcon } from 'lucide-react-native'
@@ -132,7 +131,7 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
   const chatDefaultModelOptions = runtimeCatalogOptions(defaultCatalog, chatDefaults.backend, 'models', chatDefaults.model, isCustomProvider(chatDefaults))
   const inventoryNotice = runtimeInventoryNotice(defaultCatalog, chatDefaults.backend)
   const tailscaleHost = connected ? tailscaleServerHost(serverURL) : null
-  return <Sheet settingsSafeArea visible={visible} title={settingsTitles[page]} onClose={close} onDidDismiss={onDidDismiss} onBack={page === 'home' ? undefined : back}>
+  return <Sheet safeAreaID="settings-sheet" visible={visible} title={settingsTitles[page]} onClose={close} onDidDismiss={onDidDismiss} onBack={page === 'home' ? undefined : back}>
     {page === 'home' ? <View testID="settings-categories" style={styles.settingsCategories}>
       <View>
         <SettingsHeading title="App" />
@@ -388,7 +387,7 @@ function ScopedSearchDialog({ visible, sessionId, onClose, connection, connectio
       setOpeningResultId(null)
     }
   }
-  return <Sheet key={connectionKey} visible={visible} title={sessionId ? 'Find in chat' : 'Search'} onClose={closeSearch} onShow={() => searchInput.current?.focus()} wide>
+  return <Sheet safeAreaID="search-sheet" key={connectionKey} visible={visible} title={sessionId ? 'Find in chat' : 'Search'} onClose={closeSearch} onShow={() => searchInput.current?.focus()} wide>
     {connectionReady ? <>
       <View style={[styles.searchBox, { backgroundColor: colors.raised, borderColor: colors.border }]}><Search size={16} color={colors.muted} /><TextInput ref={searchInput} value={query} onChangeText={value => { setResults([]); setBusy(false); setSearchError(null); setQuery(value) }} accessibilityLabel="Search names and complete chat history" placeholder="Search names and complete chat history" placeholderTextColor={colors.muted} returnKeyType="search" submitBehavior="blurAndSubmit" onSubmitEditing={dismissAppKeyboard} clearButtonMode={Platform.OS === 'ios' ? 'while-editing' : 'never'} style={{ flex: 1, color: colors.text, fontSize: 14 }} />{busy || openingResultId ? <ActivityIndicator size="small" color={colors.blue} /> : null}</View>
       {searchError ? <View accessibilityRole="alert" style={styles.searchFailure}>
@@ -963,39 +962,7 @@ function ScopedTmuxDialog({ visible, sessionId, onClose, connection, connectionK
   </Sheet>
 }
 
-function SettingsSheetArea({ children }: { children: React.ReactNode }) {
-  const [size, setSize] = useState({ width: 0, height: 0 })
-  const [geometry, setGeometry] = useState<LayoutGeometrySnapshot | null>(null)
-  const { width: windowWidth } = useWindowDimensions()
-  const windowInsets = useSafeAreaInsets()
-  const local = layoutGeometryForViewport(geometry, size.width, size.height)
-  // UIKit centers a page sheet horizontally. Reserve only the part of the
-  // presenting window's safe edges that reaches this sheet, including before
-  // its own reserved-region observation arrives.
-  const margin = Math.max(0, (windowWidth - size.width) / 2)
-  let paddingLeft = Math.max(0, windowInsets.left - margin)
-  let paddingRight = Math.max(0, windowInsets.right - margin)
-  for (const region of local?.occlusions ?? []) {
-    const left = region.x <= 1
-    const right = region.x + region.width >= size.width - 1
-    if (left && !right) paddingLeft = Math.max(paddingLeft, region.x + region.width)
-    if (right && !left) paddingRight = Math.max(paddingRight, size.width - region.x)
-  }
-  return <View testID="settings-sheet-viewport" style={styles.sheetSafeArea} onLayout={event => {
-    const { width, height } = event.nativeEvent.layout
-    setSize(current => current.width === width && current.height === height ? current : { width, height })
-  }}>
-    <SafeAreaProvider>
-      <SafeAreaView testID="settings-sheet-safe-content" style={[styles.sheetSafeArea, { paddingLeft, paddingRight }]}
-        edges={{ left: 'maximum', right: 'maximum', bottom: 'additive' }}>
-        {children}
-      </SafeAreaView>
-    </SafeAreaProvider>
-    <LayoutGeometryObserver testID="settings-sheet-geometry" onGeometryChange={setGeometry} />
-  </View>
-}
-
-function Sheet({ visible, title, onClose, onBack, onShow, onDidDismiss, children, wide, form, settingsSafeArea, dismissable = true, keyboardShouldPersistTaps = 'handled' }: { settingsSafeArea?: boolean; visible: boolean; title: string; onClose: () => void; onBack?: () => void; onShow?: () => void; onDidDismiss?: () => void; children: React.ReactNode; wide?: boolean; form?: boolean; dismissable?: boolean; keyboardShouldPersistTaps?: 'always' | 'handled' | 'never' }) {
+function Sheet({ visible, title, onClose, onBack, onShow, onDidDismiss, children, wide, form, safeAreaID, dismissable = true, keyboardShouldPersistTaps = 'handled' }: { safeAreaID?: string; visible: boolean; title: string; onClose: () => void; onBack?: () => void; onShow?: () => void; onDidDismiss?: () => void; children: React.ReactNode; wide?: boolean; form?: boolean; dismissable?: boolean; keyboardShouldPersistTaps?: 'always' | 'handled' | 'never' }) {
   const colors = usePalette()
   const titleKey = title.toLowerCase().replaceAll(' ', '-')
   const closing = useRef(false)
@@ -1028,7 +995,7 @@ function Sheet({ visible, title, onClose, onBack, onShow, onDidDismiss, children
     testID={`sheet-${titleKey}`}
     style={[styles.sheetPage, Platform.OS !== 'ios' && styles.sheet, wide && Platform.OS !== 'ios' && styles.sheetWide, { backgroundColor: colors.surface, borderColor: colors.border }]}
   >
-    {settingsSafeArea && Platform.OS === 'ios' ? <SettingsSheetArea>{content}</SettingsSheetArea>
+    {safeAreaID && Platform.OS === 'ios' ? <PageSheetSafeArea testID={safeAreaID}>{content}</PageSheetSafeArea>
       : <SafeAreaView style={styles.sheetSafeArea} edges={['bottom']}>{content}</SafeAreaView>}
   </View>
   if (Platform.OS === 'ios') {

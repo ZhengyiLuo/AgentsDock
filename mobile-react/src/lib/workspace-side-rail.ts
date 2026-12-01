@@ -16,26 +16,27 @@ export function clampPaneWidth(width: number, minimum: number, maximum: number):
 
 type EdgeInsets = { top: number; bottom: number; left: number; right: number }
 
-/** Find an entire touch target inside the unused right safe-area strip. UIKit
+/** Find an entire touch target inside an unused side safe-area strip. UIKit
  * supplies both the actual corner obstruction and any active fold division. */
 export function workspaceSideRailLayout(width: number, height: number, insets: EdgeInsets, rawGeometry: unknown, keyboard?: LayoutRect) {
   const margin = 6, bottomGap = 10, buttonHeight = 52
-  const stripStart = width - insets.right
-  if (insets.right < 44 + 2 * margin) return null
-  // The outer portrait display has its own status strip beside a single chat.
-  // In landscape, reserve the rail for the wide workspace on the inner display.
-  if (width >= height && stripStart - insets.left < MIN_CHAT_LIST_WIDTH + MIN_INLINE_SIDE_CHAT_WORKSPACE) return null
+  const minimumWidth = 44 + 2 * margin
+  if (Math.max(insets.left, insets.right) < minimumWidth || Math.abs(insets.left - insets.right) <= 1) return null
   const geometry = layoutGeometryForViewport(rawGeometry, width, height)
-  if (!geometry?.available || geometry.divisions.length || geometry.verticalSizeClass === 'compact') return null
-  // Landscape phones with rounded corner insets or a central sensor cutout
-  // have no edge-aligned status corner of this shape.
-  const corner = geometry.occlusions.some(rect =>
-    rect.x >= stripStart - 1 && rect.x + rect.width >= width - 1
-    && (rect.y <= 1 || rect.y + rect.height >= height - 1))
-  if (!corner) return null
-  const strip = { x: stripStart, y: insets.top, width: insets.right, height: height - insets.top - insets.bottom }
+  if (!geometry?.available || geometry.divisions.length) return null
+  // The front screen's status corner can move to the left in landscape.
+  // Require a substantial native corner on the same edge as the inset.
+  const edges = [{ x: width - insets.right, width: insets.right }]
+  if (width > height) edges.push({ x: 0, width: insets.left })
+  const edge = edges.find(strip => strip.width >= minimumWidth && geometry.occlusions.some(rect => {
+    if (rect.width < minimumWidth || rect.height < 44 || (rect.y > 1 && rect.y + rect.height < height - 1)) return false
+    return strip.x === 0 ? rect.x <= 1 && rect.x + rect.width <= strip.width + 1
+      : rect.x >= strip.x - 1 && rect.x + rect.width >= width - 1
+  }))
+  if (!edge) return null
+  const strip = { ...edge, y: insets.top, height: height - insets.top - insets.bottom }
   const obstructions = keyboard ? [...geometry.occlusions, keyboard] : geometry.occlusions
-  const spaces = partitionLayoutBounds(strip, obstructions).filter(rect => rect.width >= 44 + 2 * margin)
+  const spaces = partitionLayoutBounds(strip, obstructions).filter(rect => rect.width >= minimumWidth)
   const lowest = spaces.filter(rect => rect.height >= buttonHeight + margin + bottomGap)
     .sort((a, b) => (b.y + b.height) - (a.y + a.height) || b.width - a.width)[0]
   if (!lowest) return null

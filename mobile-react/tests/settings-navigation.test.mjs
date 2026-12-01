@@ -49,7 +49,7 @@ const mocks = {
 const outfile = path.resolve('build/tmp', `settings-navigation-${process.pid}.mjs`)
 await fs.mkdir(path.dirname(outfile), { recursive: true })
 await build({
-  stdin: { contents: `export {SettingsDialog} from './src/components/Dialogs'; export {AgentPicker} from './src/components/AgentPicker'`, resolveDir: process.cwd() },
+  stdin: { contents: `export {SearchDialog,SettingsDialog} from './src/components/Dialogs'; export {AgentPicker} from './src/components/AgentPicker'`, resolveDir: process.cwd() },
   outfile, bundle: true, format: 'esm', platform: 'node', jsx: 'automatic',
   external: ['react', 'react/jsx-runtime'], logLevel: 'silent',
   plugins: [{ name: 'settings-native-hosts', setup(context) {
@@ -58,7 +58,7 @@ await build({
   } }],
 })
 after(() => fs.unlink(outfile))
-const { SettingsDialog, AgentPicker } = await import(pathToFileURL(outfile).href)
+const { SearchDialog, SettingsDialog, AgentPicker } = await import(pathToFileURL(outfile).href)
 const byId = (tree, id) => tree.root.findByProps({ testID: id })
 const press = (tree, id) => act(async () => tree.root.findAll(node => node.props.testID === id && typeof node.props.onPress === 'function')[0].props.onPress())
 
@@ -215,6 +215,29 @@ test('folded Settings keeps header and switches inside the physical viewport and
     assert.deepEqual(safe().props.style.at(-1), { paddingLeft:0, paddingRight:0 })
     assert.equal(safe().props.edges.right,'maximum')
   } finally { delete fixture.screen; delete fixture.insets; if(tree) await act(async()=>tree.unmount()) }
+})
+
+test('Find in chat keeps its close control inside the safe area on both sides of the front screen', async () => {
+  fixture.platform = 'ios'
+  fixture.screen = { width:466, height:678 }
+  fixture.insets = { top:0, bottom:34, left:0, right:84 }
+  let tree, closed = 0
+  const render = () => React.createElement(SearchDialog, { visible:true, sessionId:'front', onClose:() => closed++ })
+  const layout = (width, height) => act(async () => byId(tree,'search-sheet-viewport').props.onLayout({nativeEvent:{layout:{width,height}}}))
+  const safe = () => byId(tree,'search-sheet-safe-content')
+  try {
+    await act(async () => { tree = TestRenderer.create(render()) })
+    await layout(450,670)
+    assert.deepEqual(safe().props.style.at(-1), { paddingLeft:0, paddingRight:76 })
+    assert.ok(safe().findAllByProps({testID:'sheet-close-find-in-chat'}).length)
+    fixture.screen = { width:678, height:466 }
+    fixture.insets = { top:0, bottom:34, left:84, right:0 }
+    await act(async () => tree.update(render()))
+    await layout(678,466)
+    assert.deepEqual(safe().props.style.at(-1), { paddingLeft:84, paddingRight:0 })
+    await press(tree, 'sheet-close-find-in-chat')
+    assert.equal(closed, 1)
+  } finally { delete fixture.screen; delete fixture.insets; if (tree) await act(async () => tree.unmount()) }
 })
 
 test('Preferences exposes independent switches and reflects saved values when reopened', async () => {

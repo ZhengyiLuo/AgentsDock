@@ -24,7 +24,6 @@ const middle = rect(867, 300, 84, 80)
 assert.deepEqual(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [corner, middle])), button)
 assert.equal(workspaceSideRailFrame(951, 669, safe, { ...flat, divisions: [rect(455.5, 0, 40, 669)] }), null)
 assert.equal(workspaceSideRailFrame(669, 951, { ...safe, right: 0, top: 82 }, geometry(669, 951, [rect(525, 0, 144, 82)], [rect(0, 455.5, 669, 40)])), null)
-assert.equal(workspaceSideRailFrame(678, 466, safe, geometry(678, 466, [rect(594, 384, 84, 82)])), null)
 assert.equal(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [])), null)
 assert.equal(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [rect(877, 290, 60, 24)])), null)
 assert.equal(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [rect(867, 0, 84, 594)])), null)
@@ -69,3 +68,26 @@ assert.equal(workspaceSideRailLayout(466, 678, safe, { ...front, occlusions: [] 
 assert.equal(workspaceSideRailLayout(466, 678, { ...safe, right: 0 }, front), null)
 assert.equal(workspaceSideRailLayout(466, 678, safe, { ...front, divisions: [rect(0, 320, 466, 38)] }), null)
 assert.equal(workspaceSideRailLayout(466, 678, safe, flat), null)
+
+// UIKit reports an asymmetric strip on the front display in both landscape
+// rotations. Its larger status region includes the smaller sensor occlusion.
+const landscape = (occlusions: LayoutRect[]) => ({
+  ...geometry(678, 466, occlusions), verticalSizeClass: 'compact',
+})
+const right = landscape([rect(611.67, 399.67, 37, 37), rect(594, 384, 84, 82)])
+const left = landscape([rect(29.33, 29.33, 37, 37), rect(0, 0, 84, 82)])
+const safeLeft = { ...safe, left: 84, right: 0 }
+assert.deepEqual(workspaceSideRailLayout(678, 466, safe, right), {
+  actions: rect(600, 6, 72, 310), button: rect(600, 322, 72, 52),
+})
+assert.deepEqual(workspaceSideRailLayout(678, 466, safeLeft, left), {
+  actions: rect(6, 88, 72, 276), button: rect(6, 370, 72, 52),
+})
+assert.deepEqual(workspaceSideRailLayout(678, 466, safeLeft, left, rect(0, 240, 678, 226))?.button, rect(6, 178, 72, 52))
+assert.equal(workspaceSideRailLayout(678, 466, safeLeft, left, rect(0, 98, 678, 368)), null)
+assert.equal(workspaceSideRailLayout(678, 466, safeLeft, right), null, 'do not use a strip opposite the corner')
+assert.equal(workspaceSideRailLayout(678, 466, { ...safe, left: 84 }, right), null, 'symmetric landscape phone insets')
+assert.equal(workspaceSideRailLayout(678, 466, safe, landscape([rect(594, 184, 84, 90)])), null, 'middle-edge sensor')
+assert.equal(workspaceSideRailLayout(678, 466, safe, landscape([rect(669, 0, 9, 60)])), null, 'small rounded corner')
+assert.equal(workspaceSideRailLayout(678, 466, safe, landscape([rect(594, 0, 84, 5)])), null, 'thin top margin')
+assert.equal(workspaceSideRailLayout(678, 466, safe, { ...right, divisions: [rect(319, 0, 40, 466)] }), null)

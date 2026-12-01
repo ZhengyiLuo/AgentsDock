@@ -8,7 +8,7 @@ import {
   Switch,
   View,
 } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { PageSheetSafeArea } from './PageSheetSafeArea'
 import Svg, { Circle } from 'react-native-svg'
 import {
   ArchiveRestore,
@@ -383,7 +383,7 @@ function CodexControlsSheet({ visible, onClose }: { visible: boolean; onClose: (
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={onClose}>
-      <SafeAreaView style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
+      <PageSheetSafeArea testID="codex-controls-sheet" top style={[styles.sheet, { backgroundColor: colors.background }]}>
         <View style={[styles.sheetHeader, { borderBottomColor: colors.border }]}>
           <View style={[styles.sheetMark, { backgroundColor: colors.raised }]}><Bot size={20} color={colors.blue} /></View>
           <View style={{ flex: 1 }}>
@@ -578,7 +578,7 @@ function CodexControlsSheet({ visible, onClose }: { visible: boolean; onClose: (
             />
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+      </PageSheetSafeArea>
     </Modal>
   )
 }
