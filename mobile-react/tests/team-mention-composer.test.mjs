@@ -31,7 +31,7 @@ const mocks = {
   'expo-document-picker': `export async function getDocumentAsync(){return {canceled:true}}`,
   'expo-image-picker': `export async function requestMediaLibraryPermissionsAsync(){return {granted:true}} export async function launchImageLibraryAsync(){return {canceled:true}}`,
   '@expo/ui/community/menu': `export const MenuView='MenuView';`,
-  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', File='File', Mail='Mail', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
+  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
   '../store/useAppStore': `export const useAppStore=globalThis.__teamComposerFixture.store; export const client=globalThis.__teamComposerFixture.client;`,
   './store/useAppearanceStore': `export const useAppearanceStore=selector=>selector({preference:'system'});`,
   '../lib/analytics': `export function trackEvent(){}`,
@@ -856,6 +856,12 @@ async function renderQueue(overrides={}){
   await act(async()=>{renderer=TestRenderer.create(React.createElement(QueueShelf,props))})
   return {renderer,props}
 }
+async function queueMenuAction(renderer, id, action) {
+  const menu = byID(renderer, 'queued-more-' + id)[0]
+  assert.equal(menu?.type, 'MenuView', 'queued actions use the row owner’s native menu')
+  await act(async () => menu.props.onPressAction({ nativeEvent: { event: action } }))
+}
+
 for(const [scheme,background,border,accent,bodyColor] of [['dark','#332444','#685080','#c9b1eb','#e1c2ff'],['light','#eee5fb','#bca5dc','#664185','#542685']])test(`incoming async queue uses Mac ${scheme} purple and only exact removal, never Edit or Run now`,async()=>{
   resetRoutes({health:queueHealth(),snapshots:{chat:{queuedTurns:[asyncTurn()]}}});fixture.scheme=scheme
   const {renderer}=await renderQueue()
@@ -877,6 +883,7 @@ for(const [scheme,background,border,accent,bodyColor] of [['dark','#332444','#68
     assert.equal(flatten(folded.props.style).color, bodyColor)
     await act(async () => byID(renderer, 'queued-shelf-toggle')[0].props.onPress())
     assert.equal(byID(renderer,'queued-send-now-incoming').length,0)
+    assert.equal(byID(renderer,'queued-more-incoming').length,0, 'peer deliveries must not expose ordinary move, edit, or remove actions')
     assert.equal(byID(renderer,'queued-skip-incoming')[0].props.disabled,false)
     await act(async()=>{const skip=byID(renderer,'queued-skip-incoming')[0].props.onPress;skip();skip()})
     assert.deepEqual(fixture.skips,[['chat','incoming',1]])
@@ -917,8 +924,7 @@ test('same-tick queued Save submits once and reconnect preserves unsaved editor 
   store.setState({updateQueued:async(...args)=>{updates.push(args);return pending.promise}})
   const {renderer}=await renderQueue()
   try{
-    const edit=renderer.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Edit queued message')
-    await act(async()=>edit.props.onPress())
+    await queueMenuAction(renderer, 'user', 'edit')
     await act(async()=>renderer.root.findByType('TextInput').props.onChangeText('Keep this unsaved text'))
     await act(async()=>{fixture.client.validationRevision++;store.setState({health:queueHealth()})})
     assert.equal(renderer.root.findByType('TextInput').props.value,'Keep this unsaved text')
@@ -935,8 +941,7 @@ test('queue editor picks a granted chat and @@ inbox inline, keeps keyboard and 
   const { renderer } = await renderQueue()
   const input = () => byID(renderer, 'queued-editor-user')[0]
   try {
-    const edit = renderer.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === 'Edit queued message')
-    await act(async () => edit.props.onPress())
+    await queueMenuAction(renderer, 'user', 'edit')
     await act(async () => input().props.onChangeText('  🚀 @'))
     assert.equal(byID(renderer, 'chat-target-inline').length, 1)
     assert.equal(byID(renderer, 'chat-target-search').length, 0)
@@ -967,8 +972,7 @@ test('queue editing rejects a revoked grant at selection and rechecks a newly se
   resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } }, updateQueued: async (...args) => { updates.push(args); return true } })
   const { renderer } = await renderQueue()
   try {
-    const edit = renderer.root.findAllByType('Pressable').find(node => node.props.accessibilityLabel === 'Edit queued message')
-    await act(async () => edit.props.onPress())
+    await queueMenuAction(renderer, 'user', 'edit')
     await act(async () => byID(renderer, 'queued-editor-user')[0].props.onChangeText('Ask @'))
     const stale = byID(renderer, 'chat-target-target')[0].props.onPress
     await act(async () => store.setState({ agentRoutesBySession: { chat: { routes: [], max_routes: 2 } } }))
@@ -1030,6 +1034,98 @@ const queueItem = (id, prompt, position = 0, patch = {}) => ({
   queued_id: id, session_id: 'chat', prompt, display_prompt: prompt, file_ids: [], position, ...patch,
 })
 
+for (const [backend, running, label] of [
+  ['codex', false, 'Send now'], ['codex', true, 'Steer'],
+  ['claude', false, 'Send now'], ['claude', true, 'Send now'],
+]) test(`${backend} ${running ? 'active' : 'idle'} queue provides ${label} for its visible message`, async () => {
+  const calls = []
+  resetRoutes({ sessions: [{ id: 'chat', title: 'Chat', backend }], activeSessionIds: new Set(running ? ['chat'] : []),
+    snapshots: { chat: { queuedTurns: [queueItem('first', 'Look into this'), queueItem('second', 'Later', 1)] } },
+    runQueuedNow: async (...args) => { calls.push(args); return true } })
+  const { renderer } = await renderQueue()
+  try {
+    assert.equal(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityState.expanded, false)
+    assert.equal(byID(renderer, 'queued-folded-preview')[0].children.join(''), 'Look into this')
+    assert.equal(byID(renderer, 'queued-run-label-first')[0].children.join(''), label)
+    assert.equal(byID(renderer, 'queued-send-now-first')[0].props.accessibilityLabel, label === 'Steer' ? 'Steer current turn' : 'Send queued message now')
+    assert.equal(byID(renderer, 'queued-more-first').length, 1)
+    for (const id of ['queued-more-second', 'queued-row-second', 'queued-send-now-second']) assert.equal(byID(renderer, id).length, 0)
+    await click(renderer, 'queued-send-now-first')
+    assert.deepEqual(calls, [['chat', 'first', 1]])
+    await click(renderer, 'queued-shelf-toggle')
+    assert.equal(byID(renderer, 'queued-row-second').length, 1)
+    assert.equal(byID(renderer, 'queued-run-label-second')[0].children.join(''), label)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('overflow actions target their exact queue item and discard obsolete menu selections', async () => {
+  const first = queueItem('a', 'First')
+  const middle = queueItem('b', 'Middle', 1)
+  const last = queueItem('c', 'Last', 2)
+  const calls = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [first, middle, last] } },
+    moveQueued: async (...args) => { calls.push(['move', ...args]); return true },
+    removeQueued: async (...args) => { calls.push(['remove', ...args]); return true } })
+  const { renderer } = await renderQueue()
+  try {
+    await click(renderer, 'queued-shelf-toggle')
+    const menu = byID(renderer, 'queued-more-b')[0]
+    assert.deepEqual(menu.props.actions.map(action => action.id), ['edit', 'up', 'down', 'remove'])
+    assert.equal(byID(renderer, 'queued-more-a')[0].props.actions.find(action => action.id === 'up').attributes.disabled, true)
+    assert.equal(byID(renderer, 'queued-more-c')[0].props.actions.find(action => action.id === 'down').attributes.disabled, true)
+    for (const action of ['up', 'down', 'remove']) await queueMenuAction(renderer, 'b', action)
+    assert.deepEqual(calls, [
+      ['move', 'chat', 'b', 'up', 1], ['move', 'chat', 'b', 'down', 1], ['remove', 'chat', 'b', 1],
+    ])
+    const stale = menu.props.onPressAction
+    await act(async () => store.setState({ snapshots: { chat: { queuedTurns: [first, { ...asyncTurn(), queued_id: 'b' }, last] } } }))
+    await act(async () => stale({ nativeEvent: { event: 'remove' } }))
+    await act(async () => store.setState({ snapshots: { chat: { queuedTurns: [first, last] } } }))
+    await act(async () => stale({ nativeEvent: { event: 'remove' } }))
+    const priorProfile = byID(renderer, 'queued-more-c')[0].props.onPressAction
+    await act(async () => store.setState({ profileGeneration: 2 }))
+    await act(async () => priorProfile({ nativeEvent: { event: 'remove' } }))
+    assert.equal(calls.length, 3, 'a dismissed item or a previous profile must never mutate the current queue')
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('a folded delivery-uncertain user message keeps its warning and visible target', async () => {
+  const turn = queueItem('uncertain', 'May have sent already', 0, { paused: true, pause_reason: 'delivery_uncertain' })
+  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } } })
+  const { renderer } = await renderQueue()
+  try {
+    assert.equal(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityState.expanded, true)
+    await click(renderer, 'queued-shelf-toggle')
+    assert.equal(byID(renderer, 'queued-row-uncertain').length, 0)
+    assert.equal(byID(renderer, 'queued-folded-preview')[0].children.join(''), 'May have sent already')
+    assert.match(texts(renderer), /Delivery unconfirmed/)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('file-only queue preview and retries remain bound to the same item across expansion', async () => {
+  const attachment = queueItem('files', '', 0, { file_ids: ['photo-a', 'photo-b'] })
+  const later = queueItem('later', 'Different work', 1)
+  const calls = []
+  resetRoutes({ snapshots: { chat: { queuedTurns: [attachment, later] } }, runQueuedNow: async (_session, id) => {
+    calls.push(id)
+    store.setState({ queuedRunStatus: { chat: { queued_id: id, tone: 'error', message: 'Temporarily unavailable' } } })
+    return false
+  } })
+  const { renderer } = await renderQueue()
+  try {
+    assert.equal(byID(renderer, 'queued-folded-preview')[0].children.join(''), 'Attachments (2)')
+    assert.equal(byID(renderer, 'queued-send-now-files')[0].props.accessibilityValue.text, 'Attachments (2)')
+    await click(renderer, 'queued-send-now-files')
+    assert.match(texts(renderer), /Temporarily unavailable/)
+    await click(renderer, 'queued-shelf-toggle')
+    const firstRow = byID(renderer, 'queued-row-files')[0]
+    assert.ok(firstRow.findAllByType('Text').some(node => node.children.includes('Attachments (2)')))
+    assert.equal(firstRow.findAll(node => node.type === 'View' && node.props.testID === 'queued-run-status').length, 1)
+    await click(renderer, 'queued-send-now-files')
+    assert.deepEqual(calls, ['files', 'files'])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
 test('Run now immediately acknowledges one request without moving the timeline or keyboard', async () => {
   const first = queueItem('a', 'First request')
   const second = queueItem('b', 'Second request', 1)
@@ -1042,7 +1138,10 @@ test('Run now immediately acknowledges one request without moving the timeline o
     const one = id => byID(renderer, id)[0]
     const label = id => one('queued-run-label-' + id).children.join('')
     const button = id => one('queued-send-now-' + id)
-    assert.equal(label('a'), 'Run now')
+    assert.equal(one('queued-shelf-toggle').props.accessibilityState.expanded, false)
+    assert.equal(byID(renderer, 'queued-send-now-b').length, 0)
+    await click(renderer, 'queued-shelf-toggle')
+    assert.equal(label('a'), 'Send now')
     assert.equal(button('a').props.accessibilityState.busy, false)
     const originalPress = button('a').props.onPress
     await act(async () => { originalPress(); originalPress() })
@@ -1053,7 +1152,7 @@ test('Run now immediately acknowledges one request without moving the timeline o
     await act(async () => fixture.motionChanged(true))
     assert.equal(button('a').findAllByType('ActivityIndicator').length, 0, 'Reduce Motion preserves the static busy label and icon')
     assert.equal(label('a'), 'Sending…')
-    assert.equal(label('b'), 'Run now')
+    assert.equal(label('b'), 'Send now')
     assert.equal(button('b').props.disabled, true)
     assert.equal(button('b').props.accessibilityState.busy, false)
     await act(async () => store.setState({ pendingQueuedRunIds: new Set(['a']),
@@ -1084,7 +1183,6 @@ test('folded shelf previews its exact target and a fast second tap cannot send t
   const { renderer } = await renderQueue()
   try {
     const one = id => byID(renderer, id)[0]
-    await act(async () => one('queued-shelf-toggle').props.onPress())
     assert.equal(one('queued-shelf-toggle').props.accessibilityState.expanded, false)
     assert.equal(one('queued-folded-preview').children.join(''), 'Visible target')
     assert.equal(byID(renderer, 'queued-send-now-a').length, 1)
@@ -1113,9 +1211,10 @@ test('queue control shows confirmed startup, preserves failures and allows retry
     const one = id => byID(renderer, id)[0]
     assert.equal(one('queued-run-label-start').children.join(''), 'Starting…')
     assert.equal(one('queued-send-now-start').props.disabled, true)
+    if (!one('queued-shelf-toggle').props.accessibilityState.expanded) await click(renderer, 'queued-shelf-toggle')
     assert.equal(one('queued-send-now-b').props.disabled, true)
     await act(async () => store.setState({ snapshots: { chat: { queuedTurns: [{ ...first, paused: true, pause_reason: 'stopped' }, second] } } }))
-    assert.equal(one('queued-run-label-start').children.join(''), 'Run now')
+    assert.equal(one('queued-run-label-start').children.join(''), 'Send now')
     await act(async () => one('queued-send-now-start').props.onPress())
     assert.equal(calls, 1)
     assert.equal(one('queued-run-status').props.accessibilityRole, 'alert')
