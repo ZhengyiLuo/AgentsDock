@@ -12,12 +12,13 @@ type SideChatRail = {
 
 export const WorkspaceSideChatRailContext = createContext<SideChatRail | null>(null)
 export const WorkspaceRailSpaceContext = createContext(false)
-export const WorkspaceRailCoveredContext = createContext((_covered: boolean) => {})
+export type WorkspaceRailSurface = 'chat' | 'list' | 'covered'
+export const WorkspaceRailSurfaceContext = createContext((_surface: WorkspaceRailSurface) => {})
 export const useSideChatRail = () => useContext(WorkspaceSideChatRailContext)
-export const useSetWorkspaceRailCovered = () => useContext(WorkspaceRailCoveredContext)
+export const useSetWorkspaceRailSurface = () => useContext(WorkspaceRailSurfaceContext)
 export const useWorkspaceRailSpace = () => useContext(WorkspaceRailSpaceContext)
 
-export const workspaceRailSlots = ['tools', 'codex-context', 'claude-context', 'runtime', 'sync'] as const
+export const workspaceRailSlots = ['list', 'tools', 'codex-context', 'claude-context', 'runtime', 'sync'] as const
 type Slot = typeof workspaceRailSlots[number]
 type SlotContents = Partial<Record<Slot, ReactNode>>
 
@@ -45,10 +46,12 @@ export function createWorkspaceRailRegistry() {
 }
 
 export const WorkspaceChatActionsContext = createContext<ReturnType<typeof createWorkspaceRailRegistry> | null>(null)
+export const WorkspaceListActionsContext = createContext<ReturnType<typeof createWorkspaceRailRegistry> | null>(null)
+export const useWorkspaceListActions = () => useContext(WorkspaceListActionsContext)
 export const useWorkspaceChatActions = () => useContext(WorkspaceChatActionsContext)
 
 export function WorkspaceChatActionSlot({ slot, children }: { slot: Slot; children: ReactNode }) {
-  const registry = useWorkspaceChatActions()
+  const registry = useContext(slot === 'list' ? WorkspaceListActionsContext : WorkspaceChatActionsContext)
   useLayoutEffect(() => registry?.mount(slot, children), [registry, slot, children])
   return registry ? null : children
 }

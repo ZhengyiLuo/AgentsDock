@@ -6,6 +6,11 @@
   running Codex chat or **Send now** in Claude to deliver it. Expand the
   queue to see the other messages, or open **…** to edit, reorder, or remove
   a message. Incoming agent messages keep their purple treatment.
+- On the Duo front screen, the chat list places **Search** and **New folder**
+  in the side rail. Opening a conversation switches the rail to that chat’s
+  **Find**, **Files**, and other tools.
+- Refreshing a live chat fetches changes since its last event and retains the
+  open connection. A disconnected chat can reconnect immediately on request.
 - When sync fails, **Resync** is available in the chat list and in an open
   conversation. It retries the affected data while keeping the draft and
   cached messages on screen.

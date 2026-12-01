@@ -24,6 +24,8 @@ import { Text, TextInput } from './AppText'
 import { BackendMark } from './BackendMark'
 import { useTextPrompt, type TextPromptOptions } from './TextPromptDialog'
 import { IconButton } from './ui'
+import { RailTool } from './RailTool'
+import { useWorkspaceListActions, WorkspaceChatActionSlot } from './WorkspaceSideChatRail'
 import { ServerProfileSelector, type ServerProfileListItem } from './ServerProfiles'
 
 type Row = { kind: 'header'; key: string; title: string; folder: string; count: number; status?: SidebarStatus; attentionLevel?: NotificationLevel } | { kind: 'session'; key: string; session: Session; status?: SidebarStatus; searchResult?: TimelineSearchResult }
@@ -333,6 +335,12 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
     setFolderOrder(order, profileScope.profileGeneration)
   }
 
+  const listRail = useWorkspaceListActions()
+  const openSearch = () => {
+    if (!profileScopeIsCurrent(profileScope)) return
+    setSearchVisible(true)
+    searchInput.current?.focus()
+  }
   const searchField = searchVisible ? <View
     testID="sidebar-search-dock"
     onTouchEnd={event => event.stopPropagation()}
@@ -388,7 +396,12 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
           disabled={workspaceAdopting}
           onPress={() => { if (profileScopeCanNavigate(profileScope)) onManageServers() }}
         /></View>
-        <View style={styles.topActions}>
+        {listRail ? <WorkspaceChatActionSlot slot="list">
+          <RailTool icon={Search} label="Search" accessibilityLabel="Search chat" testID="sidebar-search-open"
+            disabled={workspaceAdopting || Boolean(switchingProfileId)} onPress={openSearch} />
+          <RailTool icon={FolderPlus} label="New folder" accessibilityLabel="New folder" testID="sidebar-new-folder"
+            disabled={workspaceAdopting || needsServerSetup || Boolean(switchingProfileId)} onPress={createFolder} />
+        </WorkspaceChatActionSlot> : <View style={styles.topActions}>
           <IconButton icon={FolderPlus} testID="sidebar-new-folder" disabled={workspaceAdopting || needsServerSetup || Boolean(switchingProfileId)} onPress={createFolder} label="New folder" />
           <Pressable
             testID="sidebar-search-open"
@@ -397,16 +410,12 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
             accessibilityLabel={t('Search chat')}
             accessibilityState={{ expanded: searchVisible, disabled: workspaceAdopting || Boolean(switchingProfileId) }}
             disabled={workspaceAdopting || Boolean(switchingProfileId)}
-            onPress={() => {
-              if (!profileScopeIsCurrent(profileScope)) return
-              setSearchVisible(true)
-              searchInput.current?.focus()
-            }}
+            onPress={openSearch}
             style={({ pressed }) => [styles.searchButton, { opacity: workspaceAdopting || switchingProfileId ? 0.4 : pressed ? 0.6 : 1 }]}
           >
             <Search size={18} color={colors.muted} strokeWidth={1.8} />
           </Pressable>
-        </View>
+        </View>}
       </View>
       {!compact ? searchField : null}
       {!needsServerSetup && searchError && serverSearchQuery(query) ? <View accessibilityRole="alert" style={styles.searchError}>

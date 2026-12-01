@@ -1,3 +1,4 @@
+import { RailTool } from './RailTool'
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
 import { ArrowLeft, Ellipsis, FolderOpen, PanelLeft, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
@@ -82,23 +83,10 @@ export function ChatHeader({ sessionId, compact, contentWidth, sidebarVisible = 
   </View>
 }
 
-function RailTool({ icon: Icon, label, accessibilityLabel, testID, onPress }: {
-  icon: typeof Search; label: string; accessibilityLabel: string; testID: string; onPress: () => void
-}) {
-  const colors = usePalette()
-  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={t(accessibilityLabel)} onPress={onPress}
-    style={({ pressed }) => [styles.railTool, { backgroundColor: pressed ? colors.raised : 'transparent' }]}>
-    <Icon size={19} color={colors.text} />
-    <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.railLabel, { color: colors.muted }]} localize>{label}</Text>
-  </Pressable>
-}
-
 const styles = StyleSheet.create({
   root: { minHeight: 68, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   titleWrap: { flex: 1, minWidth: 0, paddingLeft: spacing.xs }, title: { ...typography.title, fontWeight: '600' }, subtitle: { ...typography.caption, marginTop: spacing.xs },
   online: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, flexShrink: 0 },
-  railTool: { minHeight: 48, minWidth: 44, width: '100%', alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, gap: 2 },
-  railLabel: { fontWeight: '600', fontSize: 10, lineHeight: 13 },
   onlineRail: { flexDirection: 'column', alignSelf: 'stretch', paddingHorizontal: 2, paddingVertical: 4, gap: 3 },
   onlineCompact: { minWidth: 78, paddingHorizontal: spacing.sm },
   statusLabel: { ...typography.caption, fontWeight: '600', flexShrink: 0 },

@@ -134,13 +134,14 @@ test('home puts the server title first and replaces the refresh button with pull
 })
 
 test('top-right search opens a focused field and closing it clears the filter', () => {
-  const searchButton = source.match(/testID="sidebar-search-open"([\s\S]*?)<\/Pressable>/)?.[1] ?? ''
+  const searchButton = source.slice(source.indexOf('<View style={styles.topActions}>')).match(/testID="sidebar-search-open"([\s\S]*?)<\/Pressable>/)?.[1] ?? ''
   assert.match(searchButton, /accessibilityLabel=\{t\('Search chat'\)\}/)
   assert.match(searchButton, /<Search size=\{18\}/)
   assert.doesNotMatch(searchButton, /<Text/)
   assert.match(source, /searchButton: \{ width: 44, height: 44/)
   assert.match(source, /const \[searchVisible, setSearchVisible\] = useState\(false\)/)
-  assert.match(source, /testID="sidebar-search-open"[\s\S]*?setSearchVisible\(true\)[\s\S]*?searchInput\.current\?\.focus\(\)/)
+  assert.match(searchButton, /onPress=\{openSearch\}/)
+  assert.match(source, /const openSearch = [\s\S]*?setSearchVisible\(true\)[\s\S]*?searchInput\.current\?\.focus\(\)/)
   assert.match(source, /const searchField = searchVisible \? <View[\s\S]*?<TextInput\s+ref=\{searchInput\}\s+autoFocus/)
   assert.match(source, /testID="sidebar-search-close" onPress=\{closeSearch\}/)
   assert.match(source, /const closeSearch = useCallback\(\(\) => \{[\s\S]*?handleSearchChange\(''\)[\s\S]*?setSearchVisible\(false\)[\s\S]*?dismissSearchKeyboard\(\)/)

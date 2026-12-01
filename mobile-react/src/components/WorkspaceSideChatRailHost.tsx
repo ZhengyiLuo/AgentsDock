@@ -13,14 +13,15 @@ import { workspaceSideRailLayout } from '../lib/workspace-side-rail'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { Text } from './AppText'
-import { createWorkspaceRailRegistry, WorkspaceChatActionsContext, workspaceRailSlots, WorkspaceRailCoveredContext, WorkspaceRailSpaceContext, WorkspaceSideChatRailContext } from './WorkspaceSideChatRail'
+import { createWorkspaceRailRegistry, WorkspaceChatActionsContext, workspaceRailSlots, WorkspaceListActionsContext, type WorkspaceRailSurface, WorkspaceRailSurfaceContext, WorkspaceRailSpaceContext, WorkspaceSideChatRailContext } from './WorkspaceSideChatRail'
 
 export function WorkspaceSideChatRailHost({ children }: { children: ReactNode }) {
   const colors = usePalette()
   const { width, height } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   const [geometry, setGeometry] = useState<LayoutGeometrySnapshot | null>(null)
-  const [covered, setCovered] = useState(false)
+  const [surface, setSurface] = useState<WorkspaceRailSurface>('chat')
+  const covered = surface !== 'chat'
   const [preferredWidth, setPreferredWidth] = useState<number | null>(null)
   const [openScope, setOpenScope] = useState<string | null>(null)
   const scope = useAppStore(state => state.selectedSessionId
@@ -47,7 +48,7 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   }, [hasRail, width, height])
   // Keep the open pane and both drafts mounted even if the keyboard covers the entire rail.
   const usable = frame && keyboard ? workspaceSideRailLayout(width, height, insets, geometry, keyboard) : frame
-  const actions = visibleChat ? usable?.actions : null
+  const actions = surface === 'list' || visibleChat ? usable?.actions : null
   const registry = useMemo(createWorkspaceRailRegistry, [scope])
   const open = Boolean(scope && openScope === scope)
   const showSideChat = visibleChat && (supported || open)
@@ -71,13 +72,15 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   const value = useMemo(() => ({ inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth, setPreferredWidth }),
     [inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth])
 
-  return <WorkspaceRailCoveredContext.Provider value={setCovered}>
+  return <WorkspaceRailSurfaceContext.Provider value={setSurface}>
     <WorkspaceRailSpaceContext.Provider value={Boolean(frame)}>
       <WorkspaceSideChatRailContext.Provider value={value}>
         <View style={styles.root}>
-          <WorkspaceChatActionsContext.Provider value={actions ? registry : null}>{children}</WorkspaceChatActionsContext.Provider>
+          <WorkspaceListActionsContext.Provider value={actions && surface === 'list' ? registry : null}>
+            <WorkspaceChatActionsContext.Provider value={actions && surface !== 'list' ? registry : null}>{children}</WorkspaceChatActionsContext.Provider>
+          </WorkspaceListActionsContext.Provider>
           {Platform.OS === 'ios' && !Platform.isPad ? <LayoutGeometryObserver testID="workspace-rail-geometry" onGeometryChange={setGeometry} /> : null}
-          {actions && !covered ? <RailActions registry={registry} frame={actions} /> : null}
+          {actions && surface !== 'covered' ? <RailActions registry={registry} frame={actions} list={surface === 'list'} /> : null}
           {button ? <Pressable
             testID="workspace-side-chat-rail-button" accessibilityRole="button" accessibilityLabel={t('Side chat')}
             accessibilityState={{ expanded: open }} onPress={toggle}
@@ -90,17 +93,17 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
         </View>
       </WorkspaceSideChatRailContext.Provider>
     </WorkspaceRailSpaceContext.Provider>
-  </WorkspaceRailCoveredContext.Provider>
+  </WorkspaceRailSurfaceContext.Provider>
 }
 
-function RailActions({ registry, frame }: { registry: ReturnType<typeof createWorkspaceRailRegistry>; frame: LayoutRect }) {
+function RailActions({ registry, frame, list }: { list: boolean; registry: ReturnType<typeof createWorkspaceRailRegistry>; frame: LayoutRect }) {
   const items = useSyncExternalStore(registry.subscribe, registry.snapshot)
-  return <View testID="workspace-chat-actions-frame" collapsable={false} pointerEvents="box-none"
+  return <View testID={list ? "workspace-list-actions-frame" : "workspace-chat-actions-frame"} collapsable={false} pointerEvents="box-none"
     style={{ position: 'absolute', overflow: 'hidden', left: frame.x, top: frame.y, width: frame.width, height: frame.height }}>
-    <ScrollView testID="workspace-chat-actions-rail" accessibilityLabel={t('Chat actions')}
+    <ScrollView testID={list ? "workspace-list-actions-rail" : "workspace-chat-actions-rail"} accessibilityLabel={t(list ? 'Chat list actions' : 'Chat actions')}
       keyboardShouldPersistTaps="always" keyboardDismissMode="none" contentInsetAdjustmentBehavior="never" scrollsToTop={false}
       showsVerticalScrollIndicator={false} alwaysBounceVertical={false} style={styles.railScroll} contentContainerStyle={styles.railContent}>
-      {workspaceRailSlots.map(slot => <Fragment key={slot}>{items[slot]}</Fragment>)}
+      {workspaceRailSlots.filter(slot => (slot === 'list') === list).map(slot => <Fragment key={slot}>{items[slot]}</Fragment>)}
     </ScrollView>
   </View>
 }

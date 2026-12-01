@@ -114,6 +114,7 @@
   "Chat {number}": "对话 {number}",
   "Chat actions": "对话操作",
   "Chat details": "会话详情",
+  "Chat list actions": "对话列表操作",
   "Chat list out of date": "对话列表尚未同步",
   "Chat name": "会话名称",
   "chat references reached. Remove one before adding another.": "个会话引用已达上限。请先移除一个。",

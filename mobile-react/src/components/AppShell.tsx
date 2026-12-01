@@ -10,7 +10,7 @@ import { trackEvent } from '../lib/analytics'
 import { dismissAppKeyboard, useAppKeyboardLifecycle } from '../lib/app-keyboard'
 import { chatWorkspaceLayout } from '../lib/chat-layout'
 import { clampPaneWidth, sidebarWidthLimits } from '../lib/workspace-side-rail'
-import { useSetWorkspaceRailCovered, useWorkspaceRailSpace } from './WorkspaceSideChatRail'
+import { useSetWorkspaceRailSurface, useWorkspaceRailSpace } from './WorkspaceSideChatRail'
 import { WorkspaceDivider } from './WorkspaceDivider'
 import { WorkspaceSyncRecovery, workspaceSyncError } from './WorkspaceSyncRecovery'
 import { workspaceRegionFrames } from '../lib/workspace-regions'
@@ -55,7 +55,7 @@ function AppShellContent() {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { closeViewer, setPresentationBlocked, viewerActive } = useFileViewer()
-  const setWorkspaceRailCovered = useSetWorkspaceRailCovered()
+  const setWorkspaceRailSurface = useSetWorkspaceRailSurface()
   const { width, height } = useWindowDimensions()
   useAppKeyboardLifecycle()
   const initialized = useAppStore(state => state.initialized)
@@ -133,12 +133,11 @@ function AppShellContent() {
   const chatLayout = chatWorkspaceLayout(workspaceWidth, workspaceHeight)
   const compact = regionFrames?.compact ?? chatLayout.compact
   const compactChatOpen = modalScopeCurrent && mobileChatOpen && Boolean(selected)
-  // A compact list keeps its selected chat, but its buttons belong to the open chat.
-  const workspaceCovered = viewerActive || servers !== null || (compact && !compactChatOpen)
+  const railSurface = viewerActive || servers !== null ? 'covered' : compact && !compactChatOpen ? 'list' : 'chat'
   useLayoutEffect(() => {
-    setWorkspaceRailCovered(workspaceCovered)
-    return () => setWorkspaceRailCovered(false)
-  }, [setWorkspaceRailCovered, workspaceCovered])
+    setWorkspaceRailSurface(railSurface)
+    return () => setWorkspaceRailSurface('covered')
+  }, [setWorkspaceRailSurface, railSurface])
   const inlineInspectorAvailable = !regionFrames && chatLayout.inlineInspectorAvailable
   const showInspector = inlineInspectorAvailable && inspectorVisible
   const occupiedInspectorWidth = showInspector && selected && !isWelcomeSession(selected.id) ? chatLayout.inspectorWidth : 0

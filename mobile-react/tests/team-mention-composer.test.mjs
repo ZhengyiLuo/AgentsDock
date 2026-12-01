@@ -1333,3 +1333,21 @@ test('owner notices follow their action, retain rejected-attempt feedback on ret
     assert.equal(byID(renderer, 'queued-run-status').length, 1)
   } finally { await act(async () => renderer.unmount()) }
 })
+
+test('expanding the queue with a short keyboard viewport keeps the first action in the disclosure row', async () => {
+  const first = queueItem('first', 'Adjust the search')
+  const next = queueItem('next', 'Check the results', 1)
+  resetRoutes({ snapshots: { chat: { queuedTurns: [first, next] } } })
+  const { renderer } = await renderQueue({ shortViewport: true })
+  try {
+    await click(renderer, 'queued-shelf-toggle')
+    const row = byID(renderer, 'queued-row-first')[0]
+    const disclosure = row.findByProps({ testID: 'queued-shelf-toggle' })
+    assert.equal(disclosure.props.accessibilityState.expanded, true)
+    assert.equal(row.findAll(node => node.type === 'Pressable' && node.props.testID === 'queued-send-now-first').length, 1)
+    assert.equal(byID(renderer, 'queued-shelf-toggle').length, 1)
+    await click(renderer, 'queued-shelf-toggle')
+    assert.equal(byID(renderer, 'queued-send-now-first').length, 1)
+    assert.equal(byID(renderer, 'queued-send-now-next').length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
