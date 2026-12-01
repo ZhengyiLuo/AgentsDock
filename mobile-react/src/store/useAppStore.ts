@@ -498,7 +498,7 @@ function installConnection(
 }
 
 export type ChatSyncStatus = 'idle' | 'cached' | 'syncing' | 'live' | 'reconnecting' | 'offline' | 'error'
-type SyncReason = 'selection' | 'manual' | 'foreground' | 'server-ahead' | 'recovery'
+type SyncReason = 'selection' | 'manual' | 'refresh' | 'foreground' | 'server-ahead' | 'recovery'
 
 export interface HistoryWindow {
   profileGeneration: number
