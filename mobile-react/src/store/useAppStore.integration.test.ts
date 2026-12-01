@@ -301,7 +301,8 @@ try {
   await SecureStore.setItemAsync(cache.profileTokenKey('profile-a', 1), 'token-a')
   await SecureStore.setItemAsync(cache.profileTokenKey('profile-b', 1), 'token-b')
   await cache.saveCachedSessions('server-a', [serverSession('a', 'A cached')])
-  await cache.saveCachedSessions('server-b', [serverSession('b', 'B cached')])
+  const cachedB = serverSession('b', 'B cached')
+  await cache.saveCachedSessions('server-b', [{ ...cachedB, archived: false, manual_unread: true }])
   await cache.saveWorkspacePreferences('server-a', workspace('draft-a'))
   await cache.saveWorkspacePreferences('server-b', workspace('draft-b'))
 
@@ -313,7 +314,38 @@ try {
   }) as unknown as typeof setInterval
   const storeModule = await import('./useAppStore')
   const { useAppStore } = storeModule
-  await useAppStore.getState().initialize()
+  const getItem = AsyncStorage.getItem
+  const secondaryCache = deferred()
+  const initialHealth = serverA.delayNextHealth()
+  let activeCacheReads = 0
+  let secondaryCacheReads = 0
+  AsyncStorage.getItem = async key => {
+    if (key === 'agentsdock.react.sessions.server-a') activeCacheReads++
+    if (key === 'agentsdock.react.sessions.server-b') {
+      secondaryCacheReads++
+      await secondaryCache.promise
+    }
+    return getItem.call(AsyncStorage, key)
+  }
+  const startup = useAppStore.getState().initialize()
+  try {
+    await waitFor(() => serverA.requests.some(request => request.path === '/api/health'), 'the active server must begin connecting while a secondary cached list is blocked')
+    assert.equal(useAppStore.getState().sessions[0]?.title, 'A cached', 'cached chats appear before health has answered')
+    assert.equal(activeCacheReads, 1, 'initial display must read the active session list only once')
+    initialHealth.release()
+    await waitFor(() => useAppStore.getState().sessions[0]?.title === 'A live', 'active server hydration must finish while the secondary cache is blocked')
+    await waitFor(() => secondaryCacheReads === 1, 'the inactive server still restores its cached summary')
+    assert.equal(activeCacheReads, 1)
+  } finally {
+    initialHealth.release()
+    secondaryCache.resolve()
+    AsyncStorage.getItem = getItem
+    await startup
+  }
+  await waitFor(() => useAppStore.getState().profiles.find(profile => profile.id === 'profile-b')?.cachedUnreadCount === 1,
+    'the deferred unread count must be restored')
+  assert.deepEqual(useAppStore.getState().profiles.map(profile => profile.hasAccessToken), [true, true])
+  await cache.saveCachedSessions('server-b', [cachedB])
   await nextTurn()
 
   let state = useAppStore.getState()
