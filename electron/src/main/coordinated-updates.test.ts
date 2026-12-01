@@ -95,9 +95,10 @@ describe('explicit installed-app server update (mocked server boundary)', () => 
       { awaitingActivation: true, forceRetryAt: Date.now() + 30_000 })
     await f.manager.finish({ ...request, force: true })
     expect(f.clients.a.restartServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      force: true, force_confirmed: true, confirmed: true, resume_interrupted_turns: false,
+      force: true, force_confirmed: true, confirmed: true,
       expected_update_schedule_id: pending.schedule_id
     }))
+    expect(f.clients.a.restartServer.mock.calls[0][0]).not.toHaveProperty('resume_interrupted_turns')
     await f.manager.finish({ ...request, force: true })
     expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
   })
@@ -116,7 +117,7 @@ describe('explicit installed-app server update (mocked server boundary)', () => 
     await f.manager.finish({ ...request, force: true })
     await install
     expect(f.manager.status()[0].phase).toBe('current')
-    expect(f.clients.a.restartServer.mock.calls.map(([body]) => (body as {resume_interrupted_turns?: boolean}).resume_interrupted_turns)).toEqual([true, false])
+    expect(f.clients.a.restartServer.mock.calls.map(([body]) => (body as {resume_interrupted_turns?: boolean}).resume_interrupted_turns)).toEqual([true, undefined])
   })
   it('does not replace an ambiguous resumable restart with a different destructive request', async () => {
     const f = await ready()
@@ -129,6 +130,38 @@ describe('explicit installed-app server update (mocked server boundary)', () => 
     expect(f.manager.status()[0].forceUpdateRequested).toBe(false)
   })
 
+  it('recovers a persisted beta.12 rejected force receipt on the next confirmed click', async () => {
+    const f = await ready()
+    const oldKey = 'fd4d71ec-f575-4079-9412-f9d8b97a4c35'
+    const saved = f.saved()!
+    Object.assign(saved.records[0], { phase: 'pending', awaitingActivation: true,
+      forceRequestId: oldKey, forceRequestedScheduleId: pending.schedule_id, forceRetryAt: Date.now() + 30_000,
+      updateRequested: false, forceUpdateRequested: false })
+    const restarted = new CoordinatedUpdateManager(f.options)
+    await restarted.resume(signed(), request.targetVersion)
+    expect(f.clients.a.restartServer).not.toHaveBeenCalled()
+    await restarted.finish({ ...request, force: true })
+    expect(f.clients.a.restartServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      request_id: oldKey, expected_update_schedule_id: pending.schedule_id, force: true
+    }))
+    expect(f.clients.a.restartServer.mock.calls[0][0]).not.toHaveProperty('resume_interrupted_turns')
+    expect(restarted.status()[0].phase).toBe('updating')
+  })
+
+  it('retires a validation-rejected restart and allows an immediate confirmed retry', async () => {
+    const f = await ready()
+    f.clients.a.restartServer.mockRejectedValueOnce(new ServerError(422, 'Invalid restart request'))
+    await f.manager.finish({ ...request, force: true })
+    expect(f.manager.status()[0]).toMatchObject({ phase: 'failed', awaitingActivation: false,
+      forceRequestId: undefined, forceRequestedScheduleId: undefined, forceRetryAt: undefined,
+      updateRequested: false, message: 'Invalid restart request' })
+    await f.manager.reconcileAll()
+    expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
+    await f.manager.finish({ ...request, force: true })
+    expect(f.clients.a.restartServer).toHaveBeenCalledTimes(2)
+    expect(f.manager.status()[0].phase).toBe('updating')
+  })
+
   it('supports explicit force on version 11 servers without continuation', async () => {
     const f = await ready()
     f.clients.a.health.mockResolvedValue(health('a', { capabilities: {
@@ -136,7 +169,8 @@ describe('explicit installed-app server update (mocked server boundary)', () => 
       server_update_continuation_v1: { available: false, version: 2 }
     } }))
     await f.manager.finish({ ...request, force: true })
-    expect(f.clients.a.restartServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({resume_interrupted_turns: false}))
+    expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
+    expect(f.clients.a.restartServer.mock.calls[0][0]).not.toHaveProperty('resume_interrupted_turns')
   })
   it('reports a rejected force request accurately and does not keep retrying it', async () => {
     const f = await ready()

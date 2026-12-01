@@ -1769,7 +1769,7 @@ export interface ServerRestartRequest {
   force_confirmed?: true
   expected_blocker_revision?: string
   expected_update_schedule_id?: string
-  resume_interrupted_turns?: boolean
+  resume_interrupted_turns?: true
 }
 
 export interface ServerRestartStatus {

@@ -30,7 +30,10 @@ describe('update progress without a blocking overlay', () => {
     await waitFor(() => expect(finishServerUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       profileId: 'sonic', serverIdentity: 'sonic', targetVersion: sonic.targetVersion, confirmed: true, force: true
     })))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const result = within(screen.getByRole('dialog'))
+    expect(await result.findByText(/Waiting for 1 running chat/)).toBeVisible()
+    fireEvent.click(result.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     Reflect.deleteProperty(window, 'agentsDock')
   })
 

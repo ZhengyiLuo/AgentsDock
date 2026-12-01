@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-01 — Correct forced-update request validation
+
+The first force-update fix sent `resume_interrupted_turns: false`, which the server rejects: its optional control accepts only `true` or omission. Hard force now omits the field; automatic continuation still sends `true`. Restored the exact TypeScript contract and added payload-absence regressions. The earlier simulated restart boundary failed to apply the actual request validator and therefore missed this defect; native validation now applies `ServerRestartRequest` before accepting a request.
+
+The old app also retained a request ID after the rejection while clearing its restart intent. This reproduced a second defect in the packaged Settings UI: confirming again closed the dialog and sent zero restart requests. A new confirmation can now recover the persisted pending schedule. The dialog shows the result for each server, including errors, before dismissal. A loopback replay against the installed beta.10 HTTP handler reproduced the 422 and accepted the corrected Electron payload with HTTP 202. The final process signal was intercepted in disposable test state.
+
 ## 2026-12-01 — Force a waiting paired update from its progress notice
 
 - Add **Force update now** to the installation progress notice and retain the Settings action while app installation waits. Both use the same confirmation naming the affected servers and explaining that active chats/background tasks will be interrupted and may require manual restart.

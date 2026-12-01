@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdateStatus, CoordinatedServerUpdate } from '@shared/types'
 import { setLocale, t } from '@shared/i18n'
 import { useAppStore } from '../store/app-store'
-import { AppSettingsDialog } from './Dialogs'
+import { AppSettingsDialog, FinishServerUpdatesDialog } from './Dialogs'
 
 const failed: CoordinatedServerUpdate = {
   profileId: 'remote-server', name: 'Studio', serverIdentity: 'identity-studio',
@@ -68,6 +68,33 @@ describe('paired server recovery in Settings', () => {
     expect(retryServers).not.toHaveBeenCalled()
     expect(useAppStore.getState().activeProfileId).toBe('another-server')
   })
+  it('shows per-server outcomes after partial success and closes without resubmitting accepted work', async () => {
+    const sonic = { ...failed, name: 'Sonic', phase: 'pending' as const, paused: false }
+    const studio = { ...sonic, profileId: 'studio', serverIdentity: 'studio', name: 'Studio' }
+    const finishServerUpdate = vi.fn(async ({ profileId }: { profileId: string }) => {
+      if (profileId === sonic.profileId) return { serverUpdates: [{ ...sonic, phase: 'failed', message: 'Reservation expired.' }] }
+      return { serverUpdates: [{ ...studio, phase: 'updating', message: 'Restart accepted.' }] }
+    })
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { updates: { finishServerUpdate } } })
+    const close = vi.fn()
+    render(<FinishServerUpdatesDialog servers={[sonic, studio]} onClose={close} />)
+    // Confirmed server identities do not depend on which profile currently has focus.
+    act(() => useAppStore.setState({ switchingProfileId: 'unrelated' }))
+    try {
+      const dialog = within(screen.getByRole('dialog'))
+      const force = dialog.getByRole('button', { name: 'Force update now' })
+      expect(force.closest('[inert]')).toBeNull()
+      fireEvent.click(force)
+      expect(await dialog.findByText('Reservation expired.')).toBeVisible()
+      expect(dialog.getByText('Restart accepted.')).toBeVisible()
+      expect(close).not.toHaveBeenCalled()
+      expect(dialog.queryByRole('button', { name: 'Force update now' })).not.toBeInTheDocument()
+      fireEvent.click(dialog.getByRole('button', { name: 'Done' }))
+      expect(close).toHaveBeenCalledOnce()
+      expect(finishServerUpdate).toHaveBeenCalledTimes(2)
+    } finally { act(() => useAppStore.setState({ switchingProfileId: null })) }
+  })
+
   it('prevents duplicate confirmation while the real operation is pending', async () => {
     let resolve!: (status: AppUpdateStatus) => void
     const result = new Promise<AppUpdateStatus>(done => { resolve = done })

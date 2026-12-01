@@ -246,7 +246,14 @@ export class CoordinatedUpdateManager {
       throw new Error('The server or signed update target changed. Review the update again.')
     }
     if (record.phase === 'current' || record.phase === 'updating') return
-    if (record.awaitingActivation && record.forceRequestId) {
+    // Earlier clients retained the attempted restart ID after a validation
+    // rejection, then restored the schedule to pending without restart intent.
+    // A new confirmation may retry that same key. An already-accepted request
+    // with different flags is fenced by the server's request fingerprint.
+    const retryPendingKey = request.force === true && record.phase === 'pending'
+      && !record.updateRequested && !!record.forceRequestId && !!record.scheduleId
+      && record.forceRequestedScheduleId === record.scheduleId
+    if (record.awaitingActivation && record.forceRequestId && !retryPendingKey) {
       // Observe a submitted restart with its original policy and idempotency key.
       await this.reconcile(request.profileId)
       return
@@ -263,7 +270,8 @@ export class CoordinatedUpdateManager {
         operationOwned: false, awaitingActivation: false })
     }
     Object.assign(record, { paused: false, updateRequested: true, forceUpdateRequested: request.force === true, replaceReservation: replacement,
-      ...(request.force === true ? { forceRequestedScheduleId: undefined, forceRequestId: undefined, forceRetryAt: undefined } : {}),
+      ...(request.force === true ? { forceRetryAt: undefined } : {}),
+      ...(request.force === true && !retryPendingKey ? { forceRequestedScheduleId: undefined, forceRequestId: undefined } : {}),
       phase: 'checking', message: 'Preparing the confirmed server update…' })
     this.save()
     // A health callback may have started another read while the prior one settled.
@@ -547,7 +555,7 @@ export class CoordinatedUpdateManager {
             force: true,
             force_confirmed: true,
             expected_update_schedule_id: status.schedule_id,
-            resume_interrupted_turns: previousReceipt?.forceUpdateRequested !== true
+            ...(previousReceipt?.forceUpdateRequested ? {} : { resume_interrupted_turns: true as const })
           })
           connection.assertCurrent()
           if (accepted.request_id !== requestId || accepted.update_schedule_id !== status.schedule_id) {
@@ -555,6 +563,14 @@ export class CoordinatedUpdateManager {
           }
           restartAccepted = true
         } catch (error) {
+          if (error instanceof ServerError && error.status === 422) {
+            // Request validation runs before restart admission. Keep the staged
+            // update but drop the rejected restart receipt, including backoff.
+            patch({ phase: 'failed', paused: true, awaitingActivation: false,
+              forceRequestedScheduleId: undefined, forceRequestId: undefined, forceRetryAt: undefined,
+              message: error.message })
+            return
+          }
           if (error instanceof ServerError && error.status === 409) {
             patch({ phase: previousReceipt?.forceUpdateRequested ? 'failed' : 'pending', preparationPhase: status.preparation_phase, blockerCounts: status.blocker_counts, forceRequestedScheduleId: undefined, forceRequestId: undefined,
               forceRetryAt: Date.now() + 30_000,

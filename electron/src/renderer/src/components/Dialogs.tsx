@@ -29,7 +29,7 @@ import { AIProviderSettings } from './AIProviderSettings'
 import { openAIProviderSettings } from '../lib/provider-settings'
 import { CodexModelDiscovery } from './CodexModelDiscovery'
 import { ReasoningDisplaySettings } from './ReasoningDisplaySettings'
-import { CoordinatedServerUpdateRow } from './CoordinatedServerUpdateRow'
+import { CoordinatedServerUpdateRow, updateDescription } from './CoordinatedServerUpdateRow'
 import { ServerManagement } from './ServerManagement'
 import { KeyboardShortcutsSettings } from './KeyboardShortcutsSettings'
 import { ShortcutKey } from './ShortcutTooltip'
@@ -739,55 +739,57 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
-  <FinishServerUpdatesDialog servers={open ? serverUpdateConfirmation : null} onClose={() => setServerUpdateConfirmation(null)} onFinished={setUpdate} /></>
+  {open && serverUpdateConfirmation && <FinishServerUpdatesDialog servers={serverUpdateConfirmation} onClose={() => setServerUpdateConfirmation(null)} onFinished={setUpdate} />}</>
 }
 
 
-export function FinishServerUpdatesDialog({ servers: serverUpdateConfirmation, onClose, onFinished }: {
-  servers: CoordinatedServerUpdate[] | null
+export function FinishServerUpdatesDialog({ servers, onClose, onFinished }: {
+  servers: CoordinatedServerUpdate[]
   onClose: () => void
   onFinished?: (status: AppUpdateStatus) => void
 }) {
   useLocale()
-  const serverUpdateCancelRef = useRef<HTMLButtonElement>(null)
-  const updateRetryInFlight = useRef(false)
-  const [updateRetryBusy, setUpdateRetryBusy] = useState(false)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const submitted = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [results, setResults] = useState<Record<string, string> | null>(null)
   const finishServerUpdates = async () => {
-    if (updateRetryInFlight.current || !serverUpdateConfirmation) return
-    updateRetryInFlight.current = true
-    setUpdateRetryBusy(true)
+    if (submitted.current) return
+    submitted.current = true
+    setBusy(true)
     trackEvent('server_update_retry_requested')
-    try {
-      const errors = await Promise.all(serverUpdateConfirmation.map(async server => {
-        try {
-          if (!server.serverIdentity) throw new Error(t('coordinatedUpdate.identityChanged'))
-          await window.agentsDock.updates.finishServerUpdate({
-            profileId: server.profileId, serverIdentity: server.serverIdentity, targetVersion: server.targetVersion,
-            confirmed: true, force: true, scheduleId: server.scheduleId, operationTargetVersion: server.operationTargetVersion,
-            serverInstanceId: server.serverInstanceId
-          })
-          return null
-        } catch (error) { return `${server.name}: ${message(error)}` }
-      }))
-      onFinished?.(await window.agentsDock.updates.status())
-      if (errors.some(Boolean)) useAppStore.getState().setError(errors.filter(Boolean).join('\n'))
-      onClose()
-    } catch (error) { useAppStore.getState().setError(message(error)) }
-    finally { updateRetryInFlight.current = false; setUpdateRetryBusy(false) }
+    const rows = await Promise.all(servers.map(async server => {
+      try {
+        if (!server.serverIdentity) throw new Error(t('coordinatedUpdate.identityChanged'))
+        const status = await window.agentsDock.updates.finishServerUpdate({
+          profileId: server.profileId, serverIdentity: server.serverIdentity, targetVersion: server.targetVersion,
+          confirmed: true, force: true, scheduleId: server.scheduleId, operationTargetVersion: server.operationTargetVersion,
+          serverInstanceId: server.serverInstanceId
+        })
+        onFinished?.(status)
+        const record = status.serverUpdates?.find(row => row.profileId === server.profileId
+          && row.serverIdentity === server.serverIdentity && row.targetVersion === server.targetVersion)
+        return [server.profileId, record ? updateDescription(record) : t('appUpdate.forceStatusUnknown')]
+      } catch (error) {
+        return [server.profileId, message(error)]
+      }
+    }))
+    setResults(Object.fromEntries(rows))
+    setBusy(false)
   }
-  return <Shell open={serverUpdateConfirmation !== null} onOpenChange={value => { if (!value && !updateRetryBusy) onClose() }}
-    title={t('appUpdate.finishServers')} description={t('appUpdate.finishServersHelp')} className="confirm-dialog paired-update-confirmation"
-    closeDisabled={updateRetryBusy} initialFocusRef={serverUpdateCancelRef}>
+  return <Shell open onOpenChange={value => { if (!value && !busy) onClose() }}
+    title={t('appUpdate.finishServers')} description={results ? undefined : t('appUpdate.finishServersHelp')} className="confirm-dialog paired-update-confirmation"
+    closeDisabled={busy} initialFocusRef={cancelRef} independentOfActiveProfile>
     <div className="server-restart-confirmation">
-      <ul>{serverUpdateConfirmation?.map(server => <li key={server.profileId}>
+      <ul aria-live="polite">{servers.map(server => <li key={server.profileId}>
         <strong>{server.name}</strong>{' · '}{server.targetVersion}
-        {server.operationTargetVersion && server.operationTargetVersion !== server.targetVersion
+        {results ? <p>{results[server.profileId]}</p> : server.operationTargetVersion && server.operationTargetVersion !== server.targetVersion
           && <p>{t('appUpdate.replaceReservation', { version: server.operationTargetVersion })}</p>}
       </li>)}</ul>
-      <p>{t('appUpdate.forceServersWarning')}</p>
+      {!results && <p>{t('appUpdate.forceServersWarning')}</p>}
       <div className="confirm-actions">
-        <button ref={serverUpdateCancelRef} type="button" className="quiet-button" disabled={updateRetryBusy} onClick={() => onClose()}>{t('ui.Dialogs.SettingsDialog.cancel_19766ed')}</button>
-        <button type="button" className="primary-button" disabled={updateRetryBusy} onClick={() => void finishServerUpdates()}>{updateRetryBusy && <LoaderCircle className="spin" size={13} />}{t('appUpdate.forceServersConfirm')}</button>
+        <button ref={cancelRef} type="button" className={results ? 'primary-button' : 'quiet-button'} disabled={busy} onClick={onClose}>{t(results ? 'ui.Dialogs.SettingsDialog.done_11a6767' : 'ui.Dialogs.SettingsDialog.cancel_19766ed')}</button>
+        {!results && <button type="button" className="primary-button" disabled={busy} onClick={() => void finishServerUpdates()}>{busy && <LoaderCircle className="spin" size={13} />}{t(busy ? 'appUpdate.forceSubmitting' : 'appUpdate.forceServersConfirm')}</button>}
       </div>
     </div>
   </Shell>
@@ -1290,17 +1292,17 @@ export function RenameChatDialog() {
   </Shell>
 }
 
-function Shell({ open, onOpenChange, onEscapeKeyDown, title, description, children, className = '', closeDisabled = false, initialFocusRef, localizeChrome = true }: {
-  open: boolean; onOpenChange: (open: boolean) => void; onEscapeKeyDown?: (event: globalThis.KeyboardEvent) => void; title: string; description?: string; children: React.ReactNode; className?: string; closeDisabled?: boolean; initialFocusRef?: { current: HTMLElement | null }; localizeChrome?: boolean
+function Shell({ open, onOpenChange, onEscapeKeyDown, title, description, children, className = '', closeDisabled = false, initialFocusRef, localizeChrome = true, independentOfActiveProfile = false }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onEscapeKeyDown?: (event: globalThis.KeyboardEvent) => void; title: string; description?: string; children: React.ReactNode; className?: string; closeDisabled?: boolean; initialFocusRef?: { current: HTMLElement | null }; localizeChrome?: boolean; independentOfActiveProfile?: boolean
 }) {
   useLocale()
-  const switchingProfileId = useAppStore(state => state.switchingProfileId)
+  const switchingProfile = useAppStore(state => Boolean(state.switchingProfileId) && !independentOfActiveProfile)
   useTransientClose(open, () => onOpenChange(false))
-  return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className={`form-dialog ${className}`} aria-busy={Boolean(switchingProfileId)} onEscapeKeyDown={onEscapeKeyDown} onOpenAutoFocus={event => {
+  return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className={`form-dialog ${className}`} aria-busy={switchingProfile} onEscapeKeyDown={onEscapeKeyDown} onOpenAutoFocus={event => {
     if (!initialFocusRef?.current) return
     event.preventDefault()
     initialFocusRef.current.focus()
-  }}><header><div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div><button type="button" className="icon-button" aria-label={localizeChrome ? t("ui.Dialogs.Shell.close_31a8910", { "name": String(title) }) : `Close ${title}`} disabled={closeDisabled} title={closeDisabled ? localizeChrome ? t("ui.Dialogs.Shell.wait_for_setup_to_finish_before_closing_848c88c") : 'Wait for setup to finish before closing' : undefined} onClick={() => onOpenChange(false)}><X size={16} /></button></header><div className="form-dialog-body" inert={switchingProfileId ? true : undefined}>{children}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
+  }}><header><div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div><button type="button" className="icon-button" aria-label={localizeChrome ? t("ui.Dialogs.Shell.close_31a8910", { "name": String(title) }) : `Close ${title}`} disabled={closeDisabled} title={closeDisabled ? localizeChrome ? t("ui.Dialogs.Shell.wait_for_setup_to_finish_before_closing_848c88c") : 'Wait for setup to finish before closing' : undefined} onClick={() => onOpenChange(false)}><X size={16} /></button></header><div className="form-dialog-body" inert={switchingProfile ? true : undefined}>{children}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
 }
 
 export function SettingsDialog() {

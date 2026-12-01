@@ -30,5 +30,5 @@ export function UpdateInstallProgress({ status }: { status: AppUpdateStatus }) {
     </div>
     <button type="button" className="icon-button" aria-label={t('updateProgress.dismiss')}
       title={t('updateProgress.dismiss')} onClick={() => setDismissed(true)}><X size={16} /></button>
-  </aside><FinishServerUpdatesDialog servers={confirmation} onClose={() => setConfirmation(null)} /></>
+  </aside>{confirmation && <FinishServerUpdatesDialog servers={confirmation} onClose={() => setConfirmation(null)} />}</>
 }

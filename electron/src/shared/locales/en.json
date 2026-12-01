@@ -1866,6 +1866,8 @@
   "appUpdate.finishServers": "Update servers",
   "appUpdate.confirmServers": "Update and continue tasks",
   "appUpdate.finishServersHelp": "Update these servers to the signed version included with this app. Each server updates independently.",
+  "appUpdate.forceSubmitting": "Sending restart request…",
+  "appUpdate.forceStatusUnknown": "The server has not reported an update status. Check the server row in Updates.",
   "appUpdate.forceServersConfirm": "Force update now",
   "appUpdate.forceServersWarning": "This interrupts running chats and background tasks on the listed servers and restarts them to apply the update. Some work may need to be restarted manually. Your saved chat history is kept.",
   "appUpdate.finishServersWarning": "Supported servers will interrupt active tasks, restart for the update, and then continue them. Interrupted operations may need to run again. Older servers wait until work finishes; they will not be force-stopped. Offline servers wait for reconnection.",
