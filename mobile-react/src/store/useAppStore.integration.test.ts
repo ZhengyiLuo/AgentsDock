@@ -341,10 +341,10 @@ try {
   serverA.rejectNextSessions(503)
   await useAppStore.getState().refreshSessions()
   assert.equal(useAppStore.getState().error, 'A separate send failed', 'background failures must not overwrite user-action errors')
-  await useAppStore.getState().refreshSessions()
+  await useAppStore.getState().retryConnection()
   assert.equal(useAppStore.getState().profiles[0]?.connectionState, 'online')
   assert.equal(useAppStore.getState().profiles[0]?.lastConnectionError, null)
-  assert.equal(useAppStore.getState().error, 'A separate send failed', 'background success must not clear unrelated action errors')
+  assert.equal(useAppStore.getState().error, 'A separate send failed', 'manual list recovery without an open chat must preserve unrelated action errors')
   useAppStore.getState().clearError()
 
   state.setSessionDraft('shared-session', 'draft-a-live')

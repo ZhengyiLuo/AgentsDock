@@ -65,6 +65,8 @@ const originalRandom = Math.random
 const originalSessionPage = client.sessionPage.bind(client)
 const originalFiles = client.files.bind(client)
 const originalStream = client.stream.bind(client)
+const originalHealth = client.health.bind(client)
+const originalSessions = client.sessions.bind(client)
 const failingSessions = new Set<string>()
 const missingSessions = new Set<string>()
 const pageCalls: string[] = []
@@ -169,11 +171,12 @@ try {
 
   failingSessions.delete(sessionA.id)
   const canceledByManualRetry = activeRecoveryTimers()[0]!
-  await useAppStore.getState().retryConnection()
+  await Promise.all([useAppStore.getState().retryConnection(), useAppStore.getState().retryConnection()])
   assert.equal(canceledByManualRetry.canceled, true, 'manual Retry must cancel the pending automatic timer before syncing immediately')
   assert.deepEqual(pageCalls, [sessionA.id, sessionA.id, sessionA.id])
   assert.deepEqual(streamStarts, [sessionA.id])
   assert.equal(useAppStore.getState().syncStatus, 'live')
+  assert.equal(useAppStore.getState().error, null, 'successful recovery must retire the old manual sync error')
   assert.equal(activeRecoveryTimers().length, 0, 'successful recovery must leave no delayed recovery work')
 
   failingSessions.add(sessionB.id)
@@ -259,6 +262,38 @@ try {
     assert.equal(activeRecoveryTimers().length, 0)
   }
 
+  client.health = async () => health
+  let listCalls = 0
+  client.sessions = async () => {
+    listCalls++
+    return [sessionA, sessionB]
+  }
+  const failedList = {
+    id: 'uninitialized', name: 'Server', serverURL: 'http://localhost', serverIdentity: health.server_identity!,
+    serverConfigured: true, hasAccessToken: true, credentialVersion: 1, createdAt: timestamp, updatedAt: timestamp,
+    cachedUnreadCount: 0, connectionState: 'degraded' as const, lastConnectionError: 'Chat list unavailable',
+  }
+  useAppStore.setState({ profiles: [failedList], error: failedList.lastConnectionError })
+  const livePageCalls = pageCalls.length
+  const liveStreamStops = streamStops
+  await Promise.all([useAppStore.getState().retryConnection(), useAppStore.getState().retryConnection()])
+  assert.equal(listCalls, 1, 'repeated retries must reload the failed list once even with a selected chat')
+  assert.equal(useAppStore.getState().profiles[0]?.connectionState, 'online')
+  assert.equal(useAppStore.getState().error, null)
+  assert.equal(pageCalls.length, livePageCalls)
+  assert.equal(streamStops, liveStreamStops, 'list recovery must leave a healthy chat stream running')
+
+  failingSessions.add(sessionB.id)
+  await useAppStore.getState().syncSelectedSession('manual')
+  failingSessions.delete(sessionB.id)
+  useAppStore.setState({ profiles: [failedList], error: 'The last send failed' })
+  const failedPageCalls = pageCalls.length
+  await Promise.all([useAppStore.getState().retryConnection(), useAppStore.getState().retryConnection()])
+  assert.equal(listCalls, 2)
+  assert.equal(pageCalls.length, failedPageCalls + 1, 'one tap must recover both a failed list and a failed chat')
+  assert.equal(useAppStore.getState().syncStatus, 'live')
+  assert.equal(useAppStore.getState().error, 'The last send failed', 'successful sync must preserve independent errors')
+
   console.log('selected timeline bounded recovery regressions passed')
 } finally {
   appState.__emitAppState('background')
@@ -269,5 +304,7 @@ try {
   client.sessionPage = originalSessionPage
   client.files = originalFiles
   client.stream = originalStream
+  client.health = originalHealth
+  client.sessions = originalSessions
   appState.__emitAppState('active')
 }

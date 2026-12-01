@@ -1147,20 +1147,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async retryConnection() {
+    const state = get()
+    if (state.connecting || state.switchingProfileId || state.workspaceAdopting) return
     cancelSyncRecovery(set)
-    const { connected, connecting, liveConnected, selectedSessionId } = get()
-    if (connecting) return
-    if (!connected) {
+    if (!state.connected) {
       stopSelectedStream()
-      await get().reconnect()
+      await state.reconnect()
       return
     }
-    if (!selectedSessionId) {
-      await get().refreshSessions()
-      return
-    }
-    if (hasSelectedStream(selectedSessionId) && !liveConnected) stopSelectedStream()
-    await get().syncSelectedSession('manual')
+    const profile = state.profiles.find(profile => profile.id === state.activeProfileId)
+    const refreshList = !state.selectedSessionId || profile?.connectionState === 'degraded'
+    const refreshTimeline = state.selectedSessionId && (!refreshList || !state.liveConnected || state.syncStatus !== 'live')
+    await Promise.all([
+      refreshList && state.refreshSessions(state.profileGeneration),
+      refreshTimeline && state.syncSelectedSession('manual'),
+    ])
   },
 
   async cancelPendingServerUpdate(expectedGeneration) {
@@ -1356,6 +1357,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           connected: true,
           sessions: merged,
           health,
+          error: state.error === state.profiles.find(profile => profile.id === scope.profileId)?.lastConnectionError ? null : state.error,
           profiles: updateProfileRuntime(state.profiles, scope.profileId, { connectionState: 'online', cachedUnreadCount: unreadCount(merged), lastConnectionError: null, lastConnectionCheckedAt: Date.now(), serverVersion: healthVersion(health) }),
           activeSessionIds: reconcileHealthActiveSessions(health, state.activeSessionIds, activeRevisionAtRequest, activeSessionRevision),
         }
@@ -1450,7 +1452,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         let fullTailSemanticPaging: boolean | null = existingAtStart?.semanticPaging ?? null
         const fetchFullTail = async (): Promise<TimelinePage> => {
           stopSelectedStream()
-          set({ liveConnected: false, syncSessionId: sessionId, syncStatus: 'syncing', syncError: null })
+          set(state => ({
+            liveConnected: false,
+            syncSessionId: sessionId,
+            syncStatus: 'syncing',
+            error: state.syncSessionId === sessionId && state.error === state.syncError ? null : state.error,
+            syncError: null,
+          }))
           if (supportsSemanticPaging) {
             const semanticPage = await scope.client.sessionPage(sessionId, {
               limit: SEMANTIC_TAIL_LIMIT,
