@@ -601,6 +601,9 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
   const developmentUpdateCheckEnabled = update?.channel === 'development' && update.state !== 'disabled'
   const appUpdateCheckedAt = updateCheckedAtLabel(update?.checkedAt)
   const serverVersion = health?.server_version || profiles.find(profile => profile.id === activeProfileId)?.serverVersion
+  const profilesById = new Map(profiles.map(profile => [profile.id, profile]))
+  const updatesById = new Map(update?.serverUpdates?.map(server => [server.profileId, server]))
+  const serverIds = new Set([...profilesById.keys(), ...updatesById.keys()])
   const hasConfiguredServer = connected || Boolean(health?.server_identity) || profiles.some(profile =>
     profile.serverSetupComplete || profile.hasAccessToken || Boolean(profile.serverIdentity)
   )
@@ -707,23 +710,18 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
                 </div>
               </div>
               {update?.state === 'downloading' && <div className="app-settings-update-progress" role="progressbar" aria-label={t("ui.Dialogs.AppSettingsDialog.update_download_1c20b42")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(update.progress ?? 0)}><span style={{ width: `${update.progress ?? 0}%` }} /></div>}
-              {update?.serverUpdates?.map(server => <CoordinatedServerUpdateRow key={server.profileId} server={server} />)}
               {update?.serverUpdateMessage && <p role="status">{update.serverUpdateMessage}</p>}
             </div>
-            <div className="app-settings-server-inventory">
-              {profiles.map(profile => {
-                const currentVersion = profile.id === activeProfileId
-                  ? health?.server_version || profile.serverVersion
-                  : profile.serverVersion
-                return <div className="app-settings-row" key={profile.id}>
-                  <div className="app-settings-row-copy">
-                    <strong>{profile.name}</strong>
-                    <span>{profile.serverUrl}</span>
-                  </div>
-                  <span className="app-settings-value">{currentVersion ? `AgentsServer ${currentVersion}` : t('settings.versionUnavailable')}</span>
-                </div>
+            {serverIds.size > 0 && <div className="app-settings-server-list">
+              <h3>{t('settings.updateServersHeading')}</h3>
+              {[...serverIds].map(id => {
+                const profile = profilesById.get(id)
+                const status = updatesById.get(id)
+                const version = (id === activeProfileId && health?.server_version) || profile?.serverVersion || undefined
+                return <CoordinatedServerUpdateRow key={id} name={profile?.name ?? status!.name}
+                  url={profile?.serverUrl} version={version} server={status} />
               })}
-            </div>
+            </div>}
             {!hasConfiguredServer && <div className="app-settings-server-actions">
               <button type="button" className="server-setup-guide compact" onClick={() => {
                 closeSettings()

@@ -1023,6 +1023,7 @@
   "settings.title": "设置",
   "settings.updates": "更新",
   "settings.version": "版本 {version}",
+  "settings.updateServersHeading": "服务器",
   "settings.versionUnavailable": "版本不可用",
   "timeline.count.commands.one": "已运行 {count} 条命令",
   "timeline.count.commands.other": "已运行 {count} 条命令",

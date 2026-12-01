@@ -1023,6 +1023,7 @@
   "settings.title": "Settings",
   "settings.updates": "Updates",
   "settings.version": "Version {version}",
+  "settings.updateServersHeading": "Servers",
   "settings.versionUnavailable": "Version unavailable",
   "timeline.count.commands.one": "Ran {count} command",
   "timeline.count.commands.other": "Ran {count} commands",

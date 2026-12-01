@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-01 — Show each saved server once in Updates
+
+Combine the saved address and observed version with update progress in one row per profile. All rows share the same alignment, including profiles with no pending update.
+
 ## 2026-12-01 — Correct forced-update request validation
 
 The first force-update fix sent `resume_interrupted_turns: false`, which the server rejects: its optional control accepts only `true` or omission. Hard force now omits the field; automatic continuation still sends `true`. Restored the exact TypeScript contract and added payload-absence regressions. The earlier simulated restart boundary failed to apply the actual request validator and therefore missed this defect; native validation now applies `ServerRestartRequest` before accepting a request.

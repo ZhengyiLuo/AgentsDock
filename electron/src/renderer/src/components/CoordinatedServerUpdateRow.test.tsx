@@ -218,7 +218,7 @@ describe('paired server recovery in Settings', () => {
 
   it.each(['checking', 'pending', 'updating', 'current'] as const)('does not offer competing recovery controls during %s', async phase => {
     show({ ...failed, phase, paused: false, message: 'Working normally' })
-    await screen.findByText('Working normally')
+    await screen.findByText(t(`coordinatedUpdate.${phase}`))
     expect(screen.queryByRole('button', { name: 'Retry AgentsDock update' })).not.toBeInTheDocument()
     expect(screen.queryByText('Error details')).not.toBeInTheDocument()
   })
