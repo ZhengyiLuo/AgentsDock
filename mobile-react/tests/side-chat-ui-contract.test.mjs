@@ -18,8 +18,7 @@ test('entry is capability gated and changing chat/server synchronously unmounts 
   assert.doesNotMatch(header, /sideChat|onSideChat|MessageSquareText|Ask without interrupting/)
 })
 
-test('native sheet opens before keyboard dismissal but closes after releasing its input, without cancellation', () => {
-  assert.match(screen, /rail\.toggle\(\)\s+requestAnimationFrame\(dismissAppKeyboard\)/)
+test('native sheet releases its input before close and keeps the side reply running', () => {
   const close = sheet.slice(sheet.indexOf('const close = () => {'), sheet.indexOf('const send = async () => {'))
   assert.match(close, /if \(!mounted\.current \|\| closing\.current\) return/)
   assert.ok(close.indexOf('input.current?.blur()') < close.indexOf('dismissAppKeyboard()'))

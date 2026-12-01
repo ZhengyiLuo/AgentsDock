@@ -110,11 +110,12 @@ choices follow the server catalog, and changing OpenCode permissions starts a
 new native context while preserving the displayed chat history. Unsupported
 Gemini fork and provider-reload controls are not offered.
 
-In supported Codex and Claude chats, **Side chat** stays pinned beside the
-send controls on compact screens. On a fully open iPhone Duo, use **Side chat**
-at the bottom of the right edge. It moves above a docked keyboard, or back
-to the composer if the keyboard covers the entire edge. Drag
-the divider to adjust how much space each conversation gets. On wide
+On the iPhone Duo’s front display and fully open inner display, the chat tools
+sit below the status corner on the right edge. In supported Codex and Claude
+chats, **Side chat** sits at the bottom of that strip. It opens a sheet on the
+front display and a resizable pane when there’s room for both conversations.
+When the keyboard covers the strip or the layout has no usable right edge,
+**Side chat** appears beside the send controls. On wide
 workspaces you can also drag the chat-list divider. Questions
 use the provider's native context, not a copied transcript; replies and follow-ups
 synchronize through AgentsServer. Closing the sheet does not stop a reply.

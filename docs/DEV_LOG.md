@@ -1,5 +1,13 @@
 # Public development log
 
+## 2026-11-30 — Chat buttons on the iPhone Duo front display
+
+- An open chat now shows its tools below the front display’s status corner.
+  The buttons use the existing right margin and leave the conversation at
+  its full width. Returning to the chat list hides the chat-specific tools.
+- **Side chat** opens a sheet from the bottom of that margin. The unfolded
+  Duo continues to show the resizable pane when there’s room.
+
 ## 2026-11-30 — Keep Side chat within reach on mobile
 
 - The folded phone’s composer has a labeled **Side chat** button beside its

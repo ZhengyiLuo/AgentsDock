@@ -63,10 +63,7 @@ export function ChatScreen({ sessionId, compact, contentWidth, viewportHeight, v
     : null
   const mainWidth = contentWidth == null ? undefined : contentWidth - (paneSize?.width ?? 0)
   const supportsSideChat = !welcome && sideChatSupported(health, backend)
-  const openFromComposer = rail?.showComposerButton && supportsSideChat ? () => {
-    rail.toggle()
-    requestAnimationFrame(dismissAppKeyboard)
-  } : undefined
+  const openFromComposer = rail?.showComposerButton && supportsSideChat ? rail.toggle : undefined
   const completeIOSKeyboardControllerHide = useCallback(() => {
     if (Platform.OS !== 'ios') return
     dispatchIOSKeyboard({ type: 'keyboard-did-hide' })

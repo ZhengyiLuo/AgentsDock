@@ -15,14 +15,18 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     connected: true, connecting: false, syncSessionId: 'a', syncStatus: 'live', syncRetryAttempt: 0,
     retryConnection: () => { calls.push('refresh') },
     sessions: [{ id: 'a', title: 'Current chat', backend: 'codex' }, { id: 'b', title: 'Another chat', backend: 'codex' }], health: { capabilities: capability } }
-  globalThis.railKeyboard = {}
+  const animationFrame = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = callback => callback()
+  globalThis.railViewport = { width: 951, height: 669 }
+  globalThis.railKeyboard = { dismissals: 0 }
   globalThis.workspaceRailFixture = state
   const outfile = path.resolve('build/tmp', `workspace-side-chat-rail-${process.pid}.mjs`)
   await mkdir(path.dirname(outfile), { recursive: true })
   const mocks = {
-    'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},Pressable='Button',View='View',ScrollView='Scroll',ActivityIndicator='Activity',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>({width:951,height:669});",
+    'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},Pressable='Button',View='View',ScrollView='Scroll',ActivityIndicator='Activity',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>globalThis.railViewport;",
     'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({top:0,bottom:34,left:0,right:84});',
     '../../modules/agentsdock-layout-geometry/src': "export const LayoutGeometryObserver='Geometry';",
+    '../lib/app-keyboard': 'export const dismissAppKeyboard=()=>{globalThis.railKeyboard.dismissals++};',
     '../store/useAppStore': 'export const useAppStore=select=>select(globalThis.workspaceRailFixture);',
     '../theme': 'export const spacing={xs:4,sm:8,md:12},typography={title:{},caption:{}},radius={md:8,sheet:16},usePalette=()=>({});',
     './ui': "import React from 'react'; export const IconButton = ({label,...props}) => React.createElement('Button',{...props,accessibilityLabel:label})",
@@ -45,7 +49,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
   function Workspace() {
     const [details, setDetails] = React.useState(false)
     return React.createElement('Header', null, React.createElement(Status),
-      React.createElement(ChatHeader, { sessionId: state.selectedSessionId, compact: false, contentWidth: 650,
+      React.createElement(ChatHeader, { sessionId: state.selectedSessionId, compact: globalThis.railViewport.width < 660, contentWidth: globalThis.railViewport.width < 660 ? 382 : 650,
         onSearch: () => calls.push('search'), onFiles: () => calls.push('files'), onOptions: () => calls.push('options') }),
       React.createElement(WorkspaceChatActionSlot, { slot: 'runtime' },
         React.createElement('Button', { testID: 'runtime-fixture', onPress: () => setDetails(true) })),
@@ -156,8 +160,30 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     await act(async () => status().cover(false))
     assert.deepEqual(checkRailFrame(), initialFrame)
     checkLocation(tree.root, rail())
+
+    await changeState({ health: { capabilities: capability } })
+    globalThis.railViewport = { width: 466, height: 678 }
+    await report({ ...geometry, bounds: { x: 0, y: 0, ...globalThis.railViewport }, occlusions: [{ x: 382, y: 0, width: 84, height: 174 }] })
+    checkLocation(tree.root, rail())
+    assert.equal(status().inlinePaneAvailable, false, 'the cover uses a sheet, even with a visible rail')
+    assert.equal(status().showComposerButton, false)
+    const before = globalThis.railKeyboard.dismissals
+    await press(tree.root, 'workspace-side-chat-rail-button')
+    assert.equal(status().open, true)
+    assert.equal(globalThis.railKeyboard.dismissals, before + 1, 'opening the cover sheet releases the main composer keyboard')
+    await act(async () => status().close())
+    await act(async () => status().cover(true))
+    assert.equal(byId(tree.root, 'workspace-chat-actions-rail').length, 0)
+    assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 0)
+    await act(async () => status().toggle())
+    assert.equal(status().open, false)
+    await act(async () => status().cover(false))
+    checkLocation(tree.root, rail())
   } finally {
     if (tree) await act(async () => tree.unmount())
+    if (animationFrame) globalThis.requestAnimationFrame = animationFrame
+    else delete globalThis.requestAnimationFrame
+    delete globalThis.railViewport
     delete globalThis.railKeyboard
     delete globalThis.workspaceRailFixture
     await unlink(outfile)

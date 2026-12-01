@@ -24,7 +24,6 @@ const middle = rect(867, 300, 84, 80)
 assert.deepEqual(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [corner, middle])), button)
 assert.equal(workspaceSideRailFrame(951, 669, safe, { ...flat, divisions: [rect(455.5, 0, 40, 669)] }), null)
 assert.equal(workspaceSideRailFrame(669, 951, { ...safe, right: 0, top: 82 }, geometry(669, 951, [rect(525, 0, 144, 82)], [rect(0, 455.5, 669, 40)])), null)
-assert.equal(workspaceSideRailFrame(466, 678, safe, geometry(466, 678, [rect(382, 0, 84, 174)])), null)
 assert.equal(workspaceSideRailFrame(678, 466, safe, geometry(678, 466, [rect(594, 384, 84, 82)])), null)
 assert.equal(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [])), null)
 assert.equal(workspaceSideRailFrame(951, 669, safe, geometry(951, 669, [rect(877, 290, 60, 24)])), null)
@@ -55,3 +54,18 @@ assert.ok(floating.actions && floating.actions.y + floating.actions.height < 439
 assert.ok(floating.button.y > 532)
 const cramped = workspaceSideRailLayout(951, 669, safe, flat, rect(0, 207, 951, 462))!
 assert.ok(cramped.button && !cramped.actions, 'keep Side chat reachable and restore chat actions to the header')
+
+// The folded Duo's chat occupies the first 382pt. Its right inset is usable
+// below the system status corner, even though Side chat opens as a sheet.
+const front = { ...geometry(466, 678, [rect(382, 0, 84, 174)]), horizontalSizeClass: 'compact' }
+const frontRail = workspaceSideRailLayout(466, 678, safe, front)
+assert.deepEqual(frontRail?.button, rect(388, 582, 72, 52))
+assert.deepEqual(frontRail?.actions, rect(388, 180, 72, 396))
+const frontTyping = workspaceSideRailLayout(466, 678, safe, front, rect(0, 374, 466, 304))
+assert.deepEqual(frontTyping?.button, rect(388, 312, 72, 52))
+assert.deepEqual(frontTyping?.actions, rect(388, 180, 72, 126))
+assert.equal(workspaceSideRailLayout(466, 678, safe, front, rect(0, 185, 466, 493)), null)
+assert.equal(workspaceSideRailLayout(466, 678, safe, { ...front, occlusions: [] }), null)
+assert.equal(workspaceSideRailLayout(466, 678, { ...safe, right: 0 }, front), null)
+assert.equal(workspaceSideRailLayout(466, 678, safe, { ...front, divisions: [rect(0, 320, 466, 38)] }), null)
+assert.equal(workspaceSideRailLayout(466, 678, safe, flat), null)

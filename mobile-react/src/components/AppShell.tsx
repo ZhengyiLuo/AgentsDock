@@ -102,13 +102,6 @@ function AppShellContent() {
   const setupNextMode = useRef<'edit-active' | null>(null)
   const [servers, setServers] = useState<'manage' | 'add' | 'edit-active' | null>(null)
   const [serverReachability, setServerReachability] = useState<Record<string, 'online' | 'offline'>>({})
-  // These presenters can cover the app in the existing root view before (or
-  // instead of) presenting a native modal. Keep the underlying layout stable.
-  const workspaceCovered = viewerActive || servers !== null
-  useLayoutEffect(() => {
-    setWorkspaceRailCovered(workspaceCovered)
-    return () => setWorkspaceRailCovered(false)
-  }, [setWorkspaceRailCovered, workspaceCovered])
   const initialDeepLink = useRef<Promise<string | null> | null>(null)
   const initialDeepLinkHandled = useRef(false)
   const quickChatInFlight = useRef(false)
@@ -137,6 +130,13 @@ function AppShellContent() {
   const regionFrames = workspaceRegionFrames(workspaceWidth, workspaceHeight, nativeGeometry, showSidebar)
   const chatLayout = chatWorkspaceLayout(workspaceWidth, workspaceHeight)
   const compact = regionFrames?.compact ?? chatLayout.compact
+  const compactChatOpen = modalScopeCurrent && mobileChatOpen && Boolean(selected)
+  // A compact list keeps its selected chat, but its buttons belong to the open chat.
+  const workspaceCovered = viewerActive || servers !== null || (compact && !compactChatOpen)
+  useLayoutEffect(() => {
+    setWorkspaceRailCovered(workspaceCovered)
+    return () => setWorkspaceRailCovered(false)
+  }, [setWorkspaceRailCovered, workspaceCovered])
   const inlineInspectorAvailable = !regionFrames && chatLayout.inlineInspectorAvailable
   const showInspector = inlineInspectorAvailable && inspectorVisible
   const occupiedInspectorWidth = showInspector && selected && !isWelcomeSession(selected.id) ? chatLayout.inspectorWidth : 0
@@ -483,7 +483,7 @@ function AppShellContent() {
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>
     <AndroidUpdateCoordinator />
     {error && !showServerSetup ? <View testID="global-error-slot" style={styles.errorSlot}><View style={[styles.error, { backgroundColor: colors.surface, borderColor: colors.red }]}><AlertCircle size={17} color={colors.red} /><View style={styles.errorContent}><Text style={[styles.errorText, { color: colors.text }]} numberOfLines={canCancelPendingServerUpdate ? 4 : 3}>{error}</Text>{canCancelPendingServerUpdate ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel scheduled server update" accessibilityHint="Cancels the pending update so messages can be sent again" accessibilityState={{ disabled: cancelingServerUpdate, busy: cancelingServerUpdate }} testID="error-cancel-server-update" disabled={cancelingServerUpdate} onPress={() => { void cancelCurrentServerUpdate() }} style={({ pressed }) => [styles.errorAction, { backgroundColor: colors.raised, borderColor: colors.border, opacity: cancelingServerUpdate ? 0.45 : pressed ? 0.68 : 1 }]}>{cancelingServerUpdate ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[styles.errorActionText, { color: colors.blue }]} localize>Cancel update</Text>}</Pressable> : null}</View>{!canCancelPendingServerUpdate ? <IconButton icon={Settings} size={15} onPress={openSettings} label="Settings" testID="error-settings" /> : null}<IconButton icon={X} size={15} onPress={clearError} disabled={cancelingServerUpdate} label="Dismiss" testID="error-dismiss" /></View></View> : null}
-    <AdaptiveChatWorkspace compact={compact} chatOpen={modalScopeCurrent && mobileChatOpen && Boolean(selected)} sidebarVisible={showSidebar} sidebarWidth={sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
+    <AdaptiveChatWorkspace compact={compact} chatOpen={compactChatOpen} sidebarVisible={showSidebar} sidebarWidth={sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
       regionFrames={regionFrames} onLayout={measureWorkspace}
       geometryObserver={<LayoutGeometryObserver onGeometryChange={setNativeGeometry} />}
       sidebar={sidebar}

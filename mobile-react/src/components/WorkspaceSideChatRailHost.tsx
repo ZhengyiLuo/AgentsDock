@@ -4,7 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MessageSquareText } from 'lucide-react-native'
 import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
 import { t } from '../i18n'
+import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { sideChatSupported } from '../lib/side-chat'
+import { MIN_INLINE_SIDE_CHAT_WORKSPACE } from '../lib/side-chat-layout'
 import { isWelcomeSession } from '../lib/welcome-session'
 import type { LayoutRect } from '../lib/layout-geometry'
 import { workspaceSideRailLayout } from '../lib/workspace-side-rail'
@@ -27,8 +29,6 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
     && !isWelcomeSession(state.selectedSessionId) && state.sessions.some(session => session.id === state.selectedSessionId))
   const supported = useAppStore(state => sideChatSupported(state.health,
     state.sessions.find(session => session.id === state.selectedSessionId)?.backend))
-  const eligibility = useRef({ scope, supported, visibleChat, covered })
-  eligibility.current = { scope, supported, visibleChat, covered }
   const frame = Platform.OS === 'ios' && !Platform.isPad
     ? workspaceSideRailLayout(width, height, insets, geometry) : null
   const hasRail = Boolean(frame)
@@ -50,9 +50,13 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   const actions = visibleChat ? usable?.actions : null
   const registry = useMemo(createWorkspaceRailRegistry, [scope])
   const open = Boolean(scope && openScope === scope)
-  const inlinePaneAvailable = Boolean(frame && visibleChat && (supported || open))
-  const button = inlinePaneAvailable && !covered ? usable?.button : undefined
+  const showSideChat = visibleChat && (supported || open)
+  const inlinePaneAvailable = hasRail && showSideChat && width - insets.left - insets.right >= MIN_INLINE_SIDE_CHAT_WORKSPACE
+  const button = showSideChat && !covered ? usable?.button : undefined
   const showComposerButton = visibleChat && supported && !covered && !open && !button
+  const dismissOnOpen = !inlinePaneAvailable || !button
+  const eligibility = useRef({ scope, supported, visibleChat, covered, open, dismissOnOpen })
+  eligibility.current = { scope, supported, visibleChat, covered, open, dismissOnOpen }
   useEffect(() => { setOpenScope(current => current === scope ? current : null) }, [scope])
   const toggle = useCallback(() => {
     const current = eligibility.current
@@ -61,6 +65,7 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
       if (previous === scope) return null
       return current.supported ? scope : previous
     })
+    if (current.supported && !current.open && current.dismissOnOpen) requestAnimationFrame(dismissAppKeyboard)
   }, [scope])
   const close = useCallback(() => { setOpenScope(current => current === scope ? null : current) }, [scope])
   const value = useMemo(() => ({ inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth, setPreferredWidth }),
