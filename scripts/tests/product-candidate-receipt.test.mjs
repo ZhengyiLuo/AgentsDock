@@ -401,7 +401,7 @@ test('exact stable and beta.2 through beta.7 matrices select independent npm bas
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   const inputs = readFileSync(new URL('../../.github/actions/product-candidate-inputs/action.yml', import.meta.url), 'utf8')
   const job = workflow.slice(workflow.indexOf('  candidate-native:'), workflow.indexOf('  candidate-no-downgrade:'))
-  assert.match(job, /baseline_profile: \$\{\{ fromJSON\(\(inputs\.candidate_tag == 'candidate-replay-v1\.0\.12' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.7' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.8' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.9' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.10'\) && '\[\"legacy\",\"stable111\",\"beta1126\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.6' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.5' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.3' && '\["legacy","stable111","beta1122"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.2' && '\["legacy","stable111","beta1121"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.1' && '\[\"legacy\",\"stable111\",\"beta11112\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.11' && '\["legacy","stable110","beta11112"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10' && '\["legacy","stable109","beta1101"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.9' && '\["legacy","stable108","beta1085"\]' \|\| \(inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.2' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.3' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.4' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.5' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.6'\) && '\["legacy","beta1101"\]' \|\| '\["legacy"\]'\) \}\}/)
+  assert.match(job, /baseline_profile: \$\{\{ fromJSON\(\(inputs\.candidate_tag == 'candidate-replay-v1\.0\.12' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.7' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.8' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.9' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.10' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.12'\) && '\[\"legacy\",\"stable111\",\"beta1126\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.6' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.5' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.3' && '\["legacy","stable111","beta1122"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.2' && '\["legacy","stable111","beta1121"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.1' && '\[\"legacy\",\"stable111\",\"beta11112\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.11' && '\["legacy","stable110","beta11112"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10' && '\["legacy","stable109","beta1101"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.9' && '\["legacy","stable108","beta1085"\]' \|\| \(inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.2' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.3' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.4' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.5' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.6'\) && '\["legacy","beta1101"\]' \|\| '\["legacy"\]'\) \}\}/)
   const negative = workflow.slice(workflow.indexOf('  candidate-no-downgrade:'))
   assert.match(negative, /startsWith\(inputs\.candidate_tag, 'candidate-replay-v1\.0\.8-beta\.'\)/)
   assert.match(job, /INSTALL_KIND=npm-baseline/)
@@ -437,6 +437,8 @@ test('candidate composite shell parses and profile gates reject out-of-scope sel
     {BASELINE_PROFILE: 'beta1122', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.3'},
     {BASELINE_PROFILE: 'stable111', CANDIDATE_TAG: 'candidate-replay-v1.0.12'},
     {BASELINE_PROFILE: 'beta1126', CANDIDATE_TAG: 'candidate-replay-v1.0.12'},
+    {BASELINE_PROFILE: 'stable111', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.12'},
+    {BASELINE_PROFILE: 'beta1126', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.12'},
     {BASELINE_PROFILE: 'stable111', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.9'},
     {BASELINE_PROFILE: 'beta1126', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.9'},
     {BASELINE_PROFILE: 'stable111', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.7'},
@@ -901,4 +903,9 @@ test('beta.10 retains pinned installed-version rehearsal baselines', () => {
     assert.equal(candidateBaselineProfile(profile, '1.0.12-beta.10'), candidateBaselineProfile(profile, '1.0.12-beta.9'))
   }
   assert.throws(() => candidateBaselineProfile('beta1127', '1.0.12-beta.10'))
+})
+
+test('beta.12 retains the reviewed stable and beta.6 baselines', () => {
+  for (const profile of ['stable111', 'beta1126']) assert.equal(candidateBaselineProfile(profile, '1.0.12-beta.12'), candidateBaselineProfile(profile, '1.0.12-beta.10'))
+  for (const profile of ['beta1124', 'beta1127', 'unknown']) assert.throws(() => candidateBaselineProfile(profile, '1.0.12-beta.12'))
 })
