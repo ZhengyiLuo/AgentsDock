@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, useColorScheme, View } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { useRecyclingState } from '@shopify/flash-list'
 import { AlertTriangle, ChevronDown, ChevronRight, MessageSquareShare } from 'lucide-react-native'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
@@ -16,7 +16,7 @@ import type {
   Event,
 } from '../types'
 import { client, useAppStore } from '../store/useAppStore'
-import { radius, spacing, usePalette } from '../theme'
+import { dark, light, radius, spacing, typography, useAppearanceScheme, usePalette } from '../theme'
 import { Text } from './AppText'
 import { MarkdownContent } from './MarkdownContent'
 
@@ -46,7 +46,7 @@ export const CROSS_CHAT_CONVERSATION_DARK = {
   bridge: '#9682ca',
   speaker: '#eee8ff',
   currentDot: '#a98cf5',
-  body: '#ded6f1',
+  body: dark.crossChatText,
   incomingBackground: '#302640',
   incomingBorder: '#4d3e61',
   toggle: '#b9a5ec',
@@ -83,7 +83,7 @@ export const CROSS_CHAT_CONVERSATION_LIGHT: CrossChatConversationPalette = {
   bridge: '#8065aa',
   speaker: '#46315f',
   currentDot: '#7652ad',
-  body: '#503e68',
+  body: light.crossChatText,
   incomingBackground: '#faf8ff',
   incomingBorder: '#d4c7e6',
   toggle: '#67458f',
@@ -375,17 +375,17 @@ function CrossChatMessageCardScoped({
   const toggleLabel = loading ? 'Loading full message…' : expanded ? 'Show less' : 'View message'
   const identity = `cross-chat-async-message-${envelopeId || event.id}`
   const time = formatCrossChatTime(anchorTs || event.ts)
-  const peerLabel = <Text accessibilityRole={canNavigate ? undefined : 'header'} style={[styles.asyncMessageTitle, { color: colors.text }]} numberOfLines={2}>{title}</Text>
+  const peerLabel = <Text accessibilityRole={canNavigate ? undefined : 'header'} style={[styles.asyncMessageTitle, { color: colors.crossChatLink }]} numberOfLines={2}>{title}</Text>
   return <CrossChatMessageSurface testID={identity} incoming={incoming} layoutWidth={layoutWidth}>
       <View style={styles.asyncMessageHeader}>
-        <MessageSquareShare size={13} color={colors.muted} />
+        <MessageSquareShare size={14} color={colors.crossChatLink} />
         {canNavigate ? <Pressable testID={`${identity}-peer`} accessibilityRole="link" accessibilityLabel={t('Open {title}', { title: counterpartTitle })}
           style={styles.asyncPeerLink} hitSlop={{ top: 14, bottom: 14 }} onPress={() => openTargetSession(counterpartId, sessionId, profileGeneration, setNavigationError)}
         >{peerLabel}</Pressable> : peerLabel}
         {time ? <Text style={[styles.conversationTime, { color: colors.muted }]}>{time}</Text> : null}
       </View>
       {edited ? <Text style={[styles.note, { color: colors.muted }]} localize>Edited by you</Text> : null}
-      {text ? <MarkdownContent fitContent value={text} compact fontScale={fontScale} color={colors.text} />
+      {text ? <MarkdownContent fitContent value={text} fontScale={fontScale} color={colors.crossChatText} />
         : <Text style={[styles.note, { color: colors.muted }]} localize>Message body available on demand.</Text>}
       {moreBodyAvailable || longBody ? <Pressable
         testID={`${identity}-toggle`}
@@ -448,6 +448,7 @@ export function CrossChatMessageSurface({ testID, incoming, layoutWidth = 390, c
         alignSelf: incoming ? 'flex-end' : 'flex-start',
         paddingVertical: compact ? 9 : 10, paddingHorizontal: compact ? 10 : 13,
         backgroundColor: colors.crossChat, borderColor: colors.crossChatBorder,
+        borderStartWidth: 3, borderStartColor: colors.crossChatLink,
       },
     ]}>{children}</View>
   </View>
@@ -600,16 +601,16 @@ function CrossChatHandoffCardScoped({ event, rowKey, sessionId, profileGeneratio
       onPress={toggleOpen}
       style={styles.cardHeader}
     >
-      {failed ? <AlertTriangle size={15} color={colors.red} /> : <MessageSquareShare size={15} color={colors.muted} />}
+      {failed ? <AlertTriangle size={15} color={colors.red} /> : <MessageSquareShare size={15} color={colors.crossChatLink} />}
       <View style={styles.heading}>
-        <Text style={[styles.title, { color: failed ? colors.red : colors.text }]} numberOfLines={2}>{title}</Text>
+        <Text style={[styles.title, { color: failed ? colors.red : colors.crossChatLink }]} numberOfLines={2}>{title}</Text>
         <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={1} localize>{directionLabel(sourceId, sessionId)} · {statusLabel(status)} · {formatDateTime(event.ts)}</Text>
       </View>
       {hasDetail ? open ? <ChevronDown size={15} color={colors.muted} /> : <ChevronRight size={15} color={colors.muted} /> : null}
     </Pressable>
-    {preview && !open ? <MarkdownContent fitContent value={crossChatCollapsedText(preview)} compact color={colors.text} fontScale={fontScale} /> : null}
+    {preview && !open ? <MarkdownContent fitContent value={crossChatCollapsedText(preview)} color={colors.crossChatText} fontScale={fontScale} /> : null}
     {open ? <View style={[styles.detail, { borderTopColor: colors.crossChatBorder }]}>
-      {detail && detail !== title ? <Text selectable style={[styles.detailText, { color: colors.text }]}>{boundedInlineText(detail)}</Text> : null}
+      {detail && detail !== title ? <Text selectable style={[styles.detailText, { color: colors.crossChatText }]}>{boundedInlineText(detail)}</Text> : null}
       {body || preview ? <BoundedBody identity={`${envelopeId}:${event.handoff_body_sha256 || body.length}`} text={body || preview} /> : null}
       {bodyLoading ? <InlineStatus label="Loading full message…" /> : null}
       {!bodyLoading && truncated && !body && !bodyError ? <Text style={[styles.note, { color: colors.muted }]} localize>Preview shown while the full message loads.</Text> : null}
@@ -638,7 +639,7 @@ export function CrossChatExchangeCard(props: CrossChatCardProps) {
 
 function CrossChatExchangeCardScoped({ event, events, rowKey, sessionId, profileGeneration, fontScale = 1, legId, anchorTs, layoutWidth }: CrossChatCardProps & { profileGeneration: number }) {
   const workspaceRevision = useTimelineWorkspaceRevision(sessionId)
-  const conversationPalette = useColorScheme() === 'light'
+  const conversationPalette = useAppearanceScheme() === 'light'
     ? CROSS_CHAT_CONVERSATION_LIGHT
     : CROSS_CHAT_CONVERSATION_DARK
   const exchangeId = event.exchange_id?.trim() || event.cross_chat_exchange_id?.trim() || ''
@@ -949,7 +950,7 @@ function CrossChatExchangeCardScoped({ event, events, rowKey, sessionId, profile
           onPress={() => openTargetSession(peerId, sessionId, profileGeneration, setOpenError)}>{headerText}</Pressable> : headerText}
         <Text style={[styles.conversationTime, { color: conversationPalette.participants }]}>{formatCrossChatTime(anchorTs || leg.created_at)}</Text>
       </View>
-      {leg.body ? <MarkdownContent fitContent value={open || !long ? leg.body : crossChatCollapsedText(leg.body)} fontScale={fontScale} compact color={conversationPalette.body} /> : null}
+      {leg.body ? <MarkdownContent fitContent value={open || !long ? leg.body : crossChatCollapsedText(leg.body)} fontScale={fontScale} color={conversationPalette.body} /> : null}
       {!leg.body ? <Text style={[styles.note, { color: conversationPalette.placeholder }]} localize>Message body available on demand.</Text> : null}
       {more || long || open || loadError ? <ConversationControl testID={`cross-chat-message-toggle-${legId}`} palette={conversationPalette}
         label={loading ? 'Loading messages…' : loadError ? 'Retry loading' : open ? 'Show less' : 'View message'} expanded={open}
@@ -1424,7 +1425,7 @@ function ConversationLeg({
       <Text style={[styles.conversationLegTime, { color: palette.participants }]}>{formatCrossChatTime(leg.updated_at || leg.created_at)}</Text>
     </View>
     {leg.body ? conversationExpanded || expanded
-      ? <MarkdownContent fitContent value={`${visibleBody}${locallyHidden ? '…' : ''}`} compact color={palette.body} fontScale={fontScale} />
+      ? <MarkdownContent fitContent value={`${visibleBody}${locallyHidden ? '…' : ''}`} color={palette.body} fontScale={fontScale} />
       : <Text selectable style={[styles.conversationBody, { color: palette.body }]} localize>{visibleBody}{locallyHidden ? '…' : ''}</Text>
       : null}
     {!leg.body && mayHaveMoreBody ? <Text style={[styles.conversationPlaceholder, { color: palette.placeholder }]} localize>Message body available on demand.</Text> : null}
@@ -1549,14 +1550,14 @@ function BoundedBody({ identity, text }: { identity: string; text: string }) {
   const [limit, setLimit] = useRecyclingState(CROSS_CHAT_BODY_CHUNK, [identity])
   const visible = text.slice(0, limit)
   const hidden = Math.max(0, text.length - visible.length)
-  return <View style={[styles.body, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-    <Text selectable style={[styles.bodyText, { color: colors.text }]} localize>{visible}{hidden ? '\n…' : ''}</Text>
+  return <View style={[styles.body, { borderColor: colors.crossChatBorder }]}>
+    <Text selectable style={[styles.bodyText, { color: colors.crossChatText }]} localize>{visible}{hidden ? '\n…' : ''}</Text>
     {hidden ? <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Show ${Math.min(CROSS_CHAT_BODY_CHUNK, hidden)} more characters`}
       onPress={() => setLimit(current => Math.min(text.length, current + CROSS_CHAT_BODY_CHUNK))}
       style={styles.showMore}
-    ><Text style={[styles.showMoreText, { color: colors.blue }]} localize>{hidden.toLocaleString()} characters hidden · Show more</Text></Pressable> : null}
+    ><Text style={[styles.showMoreText, { color: colors.crossChatLink }]} localize>{hidden.toLocaleString()} characters hidden · Show more</Text></Pressable> : null}
   </View>
 }
 
@@ -1591,7 +1592,7 @@ const styles = StyleSheet.create({
   asyncMessageHeader: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 },
   mailboxCancel: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   asyncPeerLink: { flexShrink: 1, minWidth: 44, minHeight: 44, justifyContent: 'center' },
-  asyncMessageTitle: { flexShrink: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  asyncMessageTitle: { flexShrink: 1, minWidth: 0, ...typography.label, fontWeight: '700' },
   referenceList: { gap: 6, marginTop: 8 },
   referenceChip: { minHeight: 44, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 },
   referenceText: { flex: 1, minWidth: 0, fontSize: 11.5, lineHeight: 16 },
@@ -1604,7 +1605,7 @@ const styles = StyleSheet.create({
   detail: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 11, paddingVertical: 10, gap: 8 },
   detailText: { fontSize: 12, lineHeight: 17 },
   body: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  bodyText: { paddingHorizontal: 10, paddingTop: 9, paddingBottom: 8, fontSize: 11.5, lineHeight: 17, fontFamily: 'Menlo' },
+  bodyText: { paddingHorizontal: 10, paddingTop: 9, paddingBottom: 8, ...typography.body },
   showMore: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
   showMoreText: { fontSize: 11, fontWeight: '800' },
   note: { flex: 1, fontSize: 10.5, lineHeight: 15 },
@@ -1649,12 +1650,12 @@ const styles = StyleSheet.create({
   conversationSpeaker: { minWidth: 0, flexShrink: 1, fontSize: 9.5, lineHeight: 14, fontWeight: '800' },
   conversationCurrentDot: { width: 5, height: 5, flexShrink: 0, borderRadius: radius.round },
   conversationLegTime: { flexShrink: 0, fontSize: 9, lineHeight: 13, fontVariant: ['tabular-nums'] },
-  conversationBody: { minWidth: 0, fontSize: 12, lineHeight: 19 },
+  conversationBody: { minWidth: 0, ...typography.body },
   conversationPlaceholder: { marginTop: 6, fontSize: 9, lineHeight: 13 },
   conversationBodyToggle: { minWidth: 44, minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
   conversationBodyToggleText: { fontSize: 9.5, lineHeight: 14, fontWeight: '700' },
   conversationFold: { width: '100%', minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  conversationPreview: { width: '80%', alignSelf: 'flex-start', paddingHorizontal: 2, paddingVertical: 3, fontSize: 12, lineHeight: 19 },
+  conversationPreview: { width: '80%', alignSelf: 'flex-start', paddingHorizontal: 2, paddingVertical: 3, ...typography.body },
   conversationEmpty: { alignSelf: 'center', paddingVertical: 5, fontSize: 10, lineHeight: 15 },
   conversationFailure: { marginTop: 6, marginBottom: 2, fontSize: 10, lineHeight: 15 },
   conversationInlineStatus: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },

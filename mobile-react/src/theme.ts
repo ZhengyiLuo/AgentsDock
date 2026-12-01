@@ -22,6 +22,7 @@ export const dark = {
   user: '#193629',
   queued: '#3a3214',
   crossChat: '#332444',
+  crossChatText: '#e1c2ff',
   crossChatBorder: '#685080',
   crossChatLink: '#c9b1eb',
   mentionBackground: '#292344',
@@ -49,6 +50,7 @@ export const light = {
   user: '#e4f3e9',
   queued: '#fff6cf',
   crossChat: '#eee5fb',
+  crossChatText: '#542685',
   crossChatBorder: '#bca5dc',
   crossChatLink: '#664185',
   mentionBackground: '#f0ecff',
@@ -56,10 +58,14 @@ export const light = {
 } as const
 
 export type Palette = { [K in keyof typeof dark]: string }
-export function usePalette(): Palette {
+export function useAppearanceScheme() {
   const systemScheme = useColorScheme()
   const preference = useAppearanceStore(state => state.preference)
-  return (preference === 'system' ? systemScheme : preference) === 'light' ? light : dark
+  return (preference === 'system' ? systemScheme : preference) === 'light' ? 'light' : 'dark'
+}
+
+export function usePalette(): Palette {
+  return useAppearanceScheme() === 'light' ? light : dark
 }
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const

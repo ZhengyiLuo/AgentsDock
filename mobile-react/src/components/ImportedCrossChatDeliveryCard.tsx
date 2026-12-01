@@ -4,7 +4,7 @@ import { useRecyclingState } from '@shopify/flash-list'
 import { ChevronDown, ChevronRight, MessageSquareShare } from 'lucide-react-native'
 import type { SystemRow } from '../lib/timeline'
 import { foldMarkdownSource } from '../lib/math'
-import { radius, spacing, usePalette } from '../theme'
+import { radius, spacing, typography, usePalette } from '../theme'
 import { Text } from './AppText'
 import { MarkdownContent } from './MarkdownContent'
 import { CrossChatMessageSurface } from './CrossChatTimelineCards'
@@ -29,18 +29,18 @@ export function ImportedCrossChatDeliveryCard({ row, fontScale, layoutWidth }: {
         <Text accessibilityRole="header" style={[styles.statusTitle, { color: colors.text }]} localize>Status update</Text>
         {time ? <Text style={[styles.time, { color: colors.muted }]}>{time}</Text> : null}
       </View>
-      <DeliveryMarkdown identity={`${identity}-body`} value={delivery.body} fontScale={fontScale} color={colors.text} controlColor={colors.blue} />
+      <DeliveryMarkdown identity={`${identity}-body`} value={delivery.body} fontScale={fontScale} color={colors.text} controlColor={colors.blue} compact />
     </View>
   </View>
 
   return <CrossChatMessageSurface testID={identity} incoming layoutWidth={layoutWidth}>
     <View style={styles.header}>
-      <MessageSquareShare size={13} color={colors.muted} />
-      <Text testID={`${identity}-sender`} accessibilityRole="header" accessibilityLabel={`Message from ${delivery.sender}`} style={[styles.speaker, { color: colors.text }]} numberOfLines={2}>{delivery.sender}</Text>
+      <MessageSquareShare size={14} color={colors.crossChatLink} />
+      <Text testID={`${identity}-sender`} accessibilityRole="header" accessibilityLabel={`Message from ${delivery.sender}`} style={[styles.speaker, { color: colors.crossChatLink }]} numberOfLines={2}>{delivery.sender}</Text>
       {time ? <Text style={[styles.time, { color: colors.muted }]}>{time}</Text> : null}
     </View>
     {delivery.editedByUser ? <Text style={[styles.edited, { color: colors.muted }]} localize>Edited by you</Text> : null}
-    <DeliveryMarkdown identity={`${identity}-body`} value={delivery.body} fontScale={fontScale} color={colors.text} controlColor={colors.crossChatLink} />
+    <DeliveryMarkdown identity={`${identity}-body`} value={delivery.body} fontScale={fontScale} color={colors.crossChatText} controlColor={colors.crossChatLink} />
     {delivery.sourceRequest ? <View style={styles.source}>
       <Pressable
         testID={`${identity}-source-toggle`}
@@ -54,19 +54,19 @@ export function ImportedCrossChatDeliveryCard({ row, fontScale, layoutWidth }: {
         <Text style={[styles.toggleLabel, { color: colors.crossChatLink }]} localize>Source request</Text>
       </Pressable>
       {sourceOpen ? <View testID={`${identity}-source`}>
-        <DeliveryMarkdown identity={`${identity}-source-body`} value={delivery.sourceRequest} fontScale={fontScale} color={colors.text} controlColor={colors.crossChatLink} />
+        <DeliveryMarkdown identity={`${identity}-source-body`} value={delivery.sourceRequest} fontScale={fontScale} color={colors.crossChatText} controlColor={colors.crossChatLink} />
       </View> : null}
     </View> : null}
   </CrossChatMessageSurface>
 }
 
-function DeliveryMarkdown({ identity, value, fontScale, color, controlColor }: {
-  identity: string; value: string; fontScale: number; color: string; controlColor: string
+function DeliveryMarkdown({ identity, value, fontScale, color, controlColor, compact = false }: {
+  identity: string; value: string; fontScale: number; color: string; controlColor: string; compact?: boolean
 }) {
   const fold = useMemo(() => foldMarkdownSource(value, PREVIEW_CHARACTERS), [value])
   const [expanded, setExpanded] = useRecyclingState(false, [identity, value])
   return <View testID={identity} style={styles.markdown}>
-    <MarkdownContent fitContent value={fold.folded && !expanded ? `${fold.visible.trimEnd()}\n\n…` : value} fontScale={fontScale} compact color={color} />
+    <MarkdownContent fitContent value={fold.folded && !expanded ? `${fold.visible.trimEnd()}\n\n…` : value} fontScale={fontScale} compact={compact} color={color} />
     {fold.folded ? <Pressable
       testID={`${identity}-toggle`}
       accessibilityRole="button"
@@ -82,7 +82,7 @@ const styles = StyleSheet.create({
   content: { flex: 1, minWidth: 0 },
   header: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 5 },
   time: { flexShrink: 0, fontSize: 9, lineHeight: 13, fontVariant: ['tabular-nums'] },
-  speaker: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  speaker: { flex: 1, minWidth: 0, ...typography.label, fontWeight: '700' },
   edited: { fontSize: 11, lineHeight: 16, marginBottom: 4 },
   markdown: { minWidth: 0, maxWidth: '100%' },
   source: { minWidth: 0, marginTop: 2 },

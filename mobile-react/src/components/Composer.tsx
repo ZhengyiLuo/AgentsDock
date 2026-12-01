@@ -11,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   View,
-  useColorScheme,
   useWindowDimensions,
   type NativeSyntheticEvent,
   type TextInputSelectionChangeEventData,
@@ -1434,10 +1433,6 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
 
 export function QueueShelf({ sessionId, profileId, profileGeneration, networkDisabled }: { sessionId: string; profileId: string | null; profileGeneration: number; networkDisabled: boolean }) {
   const colors = usePalette()
-  const agentPalette = useColorScheme() === 'light'
-    ? { background: '#f4effb', accent: '#8566bd', sender: '#7050aa' }
-    // Mac mixes #9d7ac9 at 12% over #222 for a pending agent message.
-    : { background: '#312d36', accent: '#9d7ac9', sender: '#c3a9e4' }
   const { width, height } = useWindowDimensions()
   const allTurns = useAppStore(state => state.snapshots[sessionId]?.queuedTurns) ?? EMPTY_QUEUE
   const turns = useMemo(() => allTurns.filter(isVisibleQueuedTurn), [allTurns])
@@ -1795,7 +1790,10 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         <ChevronDown size={15} color={colors.muted} style={{ transform: [{ rotate: folded ? '-90deg' : '0deg' }] }} />
         <View style={styles.queueSummary}>
           <Text numberOfLines={1} style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}{folded && first.paused && first.pause_reason === 'stopped' && !confirming(first) ? ` · ${translate('Paused after Stop', locale)}` : ''}</Text>
-          {folded ? <Text testID="queued-folded-preview" numberOfLines={1} style={[styles.queueText, { color: colors.text }]}>{first.display_prompt || first.prompt}</Text> : null}
+          {folded ? <Text testID="queued-folded-preview" numberOfLines={1}
+            style={[styles.queueText, { color: isAsyncQueuedChatMessage(first) ? colors.crossChatText : colors.text }]}>
+            {first.display_prompt || first.prompt}
+          </Text> : null}
         </View>
       </Pressable>
       {folded && isUserQueuedTurn(first) ? runButton(first) : null}
@@ -1826,7 +1824,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
           || (validChatReferences(editText, editReferences, sessionId).length === editReferences.length && editReferences.every(referenceSupported)
             && validTeamReferences(editText, editTeamReferences, editReferences).length === editTeamReferences.length
             && editTeamReferences.every(reference => teamReferenceContractSupported(health, reference)))
-        return <View key={turn.queued_id} testID={`queued-row-${turn.queued_id}`} style={[styles.queueRow, { backgroundColor: agentMessage ? agentPalette.background : colors.queued, borderColor: agentMessage ? agentPalette.accent : colors.yellow, borderLeftWidth: agentMessage ? 2 : StyleSheet.hairlineWidth }]}>
+        const queueRowStyle = agentMessage
+          ? { backgroundColor: colors.crossChat, borderColor: colors.crossChatBorder, borderStartWidth: 3, borderStartColor: colors.crossChatLink }
+          : { backgroundColor: colors.queued, borderColor: colors.yellow }
+        const promptDisabled = crossChatDelivery || starting || networkDisabled || queueBusy
+        return <View key={turn.queued_id} testID={`queued-row-${turn.queued_id}`} style={[styles.queueRow, queueRowStyle]}>
           {editing === turn.queued_id && !crossChatDelivery ? <>
             <MentionTextInput
               ref={editorRef}
@@ -1869,7 +1871,21 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
               onSelect={target => chooseQueuedTarget(turn.queued_id, target)}
               onClose={() => setEditMention(null)} onDidDismiss={() => {}}
             /> : null}
-          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'} accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'} accessibilityState={{ disabled: crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy }} disabled={crossChatDelivery || isQueuedTurnStarting(turn) || networkDisabled || queueBusy} style={styles.queuePrompt} onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>{agentMessage ? <Text style={{ color: agentPalette.sender, fontSize: 11, fontWeight: '700' }}>{sender}</Text> : null}<MentionText value={turnText} chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences} teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES} sourceSessionId={sessionId} style={[styles.queueText, { color: colors.text }]} numberOfLines={3} />{crossChatDelivery && !agentMessage ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text> : !agentMessage && pausedLabel ? <Text localize numberOfLines={1} style={{ color: inProgress ? colors.muted : colors.orange, fontSize: 10 }}>{pausedLabel}</Text> : null}</Pressable>}
+          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'}
+            accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'}
+            accessibilityState={{ disabled: promptDisabled }} disabled={promptDisabled} style={styles.queuePrompt}
+            onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>
+            {agentMessage ? <Text style={{ ...typography.label, color: colors.crossChatLink, fontWeight: '700' }}>{sender}</Text> : null}
+            <MentionText value={turnText} sourceSessionId={sessionId} numberOfLines={3}
+              chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences}
+              teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES}
+              style={[styles.queueText, agentMessage ? { ...typography.body, color: colors.crossChatText } : { color: colors.text }]} />
+            {crossChatDelivery && !agentMessage
+              ? <Text style={{ color: colors.muted, fontSize: 10 }} localize>Cross-chat delivery · starts automatically</Text>
+              : !agentMessage && pausedLabel
+                ? <Text localize numberOfLines={1} style={{ color: inProgress ? colors.muted : colors.orange, fontSize: 10 }}>{pausedLabel}</Text>
+                : null}
+          </Pressable>}
           {!crossChatDelivery && fallbackReferences.length ? <ChatReferenceShelf
             references={fallbackReferences}
             referenceSupported={referenceSupported}

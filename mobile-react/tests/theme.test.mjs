@@ -62,6 +62,15 @@ test('primary and secondary text retain readable contrast on content surfaces in
   }
 })
 
+test('agent message text and accents remain legible against both purple surfaces', () => {
+  for (const palette of [exports.light, exports.dark]) {
+    for (const [color, minimum] of [[palette.crossChatText, 7], [palette.crossChatLink, 4.5]]) {
+      const [lower, higher] = [luminance(color), luminance(palette.crossChat)].sort((a, b) => a - b)
+      assert.ok((higher + 0.05) / (lower + 0.05) >= minimum)
+    }
+  }
+})
+
 test('user bubbles have a distinct green surface in both themes', () => {
   for (const palette of [exports.light, exports.dark]) {
     const [red, green, blue] = palette.user.slice(1).match(/../g).map(value => parseInt(value, 16))

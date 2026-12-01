@@ -856,7 +856,7 @@ async function renderQueue(overrides={}){
   await act(async()=>{renderer=TestRenderer.create(React.createElement(QueueShelf,props))})
   return {renderer,props}
 }
-for(const [scheme,background,border] of [['dark','#312d36','#9d7ac9'],['light','#f4effb','#8566bd']])test(`incoming async queue uses Mac ${scheme} purple and only exact removal, never Edit or Run now`,async()=>{
+for(const [scheme,background,border,accent,bodyColor] of [['dark','#332444','#685080','#c9b1eb','#e1c2ff'],['light','#eee5fb','#bca5dc','#664185','#542685']])test(`incoming async queue uses Mac ${scheme} purple and only exact removal, never Edit or Run now`,async()=>{
   resetRoutes({health:queueHealth(),snapshots:{chat:{queuedTurns:[asyncTurn()]}}});fixture.scheme=scheme
   const {renderer}=await renderQueue()
   try{
@@ -864,7 +864,18 @@ for(const [scheme,background,border] of [['dark','#312d36','#9d7ac9'],['light','
     assert.match(texts(renderer),/Please review the patch/)
     assert.doesNotMatch(texts(renderer),/starts automatically|Run now/)
     const row=byID(renderer,'queued-row-incoming')[0]
-    assert.ok(row.props.style.flat().some(value=>value?.backgroundColor===background&&value?.borderColor===border))
+    const flatten = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean))
+    assert.equal(flatten(row.props.style).backgroundColor, background)
+    assert.equal(flatten(row.props.style).borderColor, border)
+    assert.equal(flatten(row.props.style).borderStartColor, accent)
+    const sender = row.findAllByType('Text').find(node => node.children.includes('Mac agent'))
+    const prompt = row.findAllByType('Text').find(node => node.children.includes('Please review the patch.'))
+    assert.equal(flatten(sender.props.style).color, accent)
+    assert.equal(flatten(prompt.props.style).color, bodyColor)
+    await act(async () => byID(renderer, 'queued-shelf-toggle')[0].props.onPress())
+    const folded = byID(renderer, 'queued-folded-preview')[0]
+    assert.equal(flatten(folded.props.style).color, bodyColor)
+    await act(async () => byID(renderer, 'queued-shelf-toggle')[0].props.onPress())
     assert.equal(byID(renderer,'queued-send-now-incoming').length,0)
     assert.equal(byID(renderer,'queued-skip-incoming')[0].props.disabled,false)
     await act(async()=>{const skip=byID(renderer,'queued-skip-incoming')[0].props.onPress;skip();skip()})

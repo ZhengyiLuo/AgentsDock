@@ -10,7 +10,7 @@ import type { SystemRow } from '../lib/timeline'
 import { captureTimelineWorkspaceScope, timelineWorkspaceScopeCurrent } from '../lib/timeline-workspace-scope'
 import type { ChatInboxMessage, Event } from '../types'
 import { client, useAppStore } from '../store/useAppStore'
-import { usePalette } from '../theme'
+import { typography, usePalette } from '../theme'
 import { Text } from './AppText'
 import { CrossChatMessageSurface, openTargetSession } from './CrossChatTimelineCards'
 import { MarkdownContent } from './MarkdownContent'
@@ -153,17 +153,17 @@ function Mailbox({ row, sessionId, layoutWidth, fontScale }: Props) {
     disabled={disabled} onPress={onPress} style={styles.control}><Text style={[styles.controlText, { color: colors.crossChatLink }]} localize>{label}</Text></Pressable>
   return <CrossChatMessageSurface testID={identity} incoming layoutWidth={layoutWidth}>
     <View style={styles.heading}>
-      <Inbox size={14} color={colors.muted} />
+      <Inbox size={15} color={colors.crossChatLink} />
       {peer ? <Pressable testID={`${identity}-peer`} style={styles.sender} accessibilityRole="link" accessibilityLabel={t('Open {title}', { title: sender })}
-        onPress={() => openTargetSession(senderId, sessionId, generation, setError)}><Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{sender}</Text></Pressable>
-        : <Text accessibilityRole="header" style={[styles.sender, styles.title, { color: colors.text }]} numberOfLines={2}>{sender}</Text>}
+        onPress={() => openTargetSession(senderId, sessionId, generation, setError)}><Text style={[styles.title, { color: colors.crossChatLink }]} numberOfLines={2}>{sender}</Text></Pressable>
+        : <Text accessibilityRole="header" style={[styles.sender, styles.title, { color: colors.crossChatLink }]} numberOfLines={2}>{sender}</Text>}
       <Pressable testID={`${identity}-toggle`} style={styles.toggle} accessibilityRole="button" accessibilityState={{ expanded: open }}
         accessibilityLabel={`${sender} · ${count}`} onPress={() => { setOpen(!open); if (!open) void load() }}>
         <Text style={[styles.meta, { color: colors.muted }]}>{count}</Text>
         {open ? <ChevronDown size={15} color={colors.muted} /> : <ChevronRight size={15} color={colors.muted} />}
       </Pressable>
     </View>
-    {!open ? <Text style={[styles.preview, { color: colors.muted }]} numberOfLines={4}>{(latest.handoff_preview || latest.message_body || '').slice(0, 240)}</Text>
+    {!open ? <Text style={[styles.preview, { color: colors.crossChatText }]} numberOfLines={4}>{(latest.handoff_preview || latest.message_body || '').slice(0, 240)}</Text>
       : visible.slice(0, limit).map(event => {
         const id = chatInboxMessageId(event), key = version(event), message = validated(event)
         const state = stateFor(event), body = bodies[key] ?? message?.body ?? event.message_body ?? event.handoff_preview ?? ''
@@ -180,7 +180,7 @@ function Mailbox({ row, sessionId, layoutWidth, fontScale }: Props) {
           </View>
           {reply ? <Text style={[styles.meta, { color: colors.muted }]}>{t('Reply to {id}', { id: reply.slice(-12) })}</Text> : null}
           {event.message_edited_by_user ? <Text style={[styles.meta, { color: colors.muted }]} localize>Edited by you</Text> : null}
-          <MarkdownContent fitContent value={full ? body : body.slice(0, 800)} fontScale={fontScale} compact color={colors.text} />
+          <MarkdownContent fitContent value={full ? body : body.slice(0, 800)} fontScale={fontScale} color={colors.crossChatText} />
           {(needsFetch || body.length > 800) && (!needsFetch || available)
             ? link(full ? 'Show less' : 'View message', `cross-chat-inbox-expand-${id}`, () => needsFetch && !full ? void messageAction(event, 'expand') : toggleBody(key), Boolean(busy)) : null}
           {available && (state === 'unread' || state === 'read') ? link('Edit and send', `cross-chat-inbox-edit-${id}`, () => void messageAction(event, 'draft'), Boolean(busy)) : null}
@@ -196,9 +196,9 @@ function Mailbox({ row, sessionId, layoutWidth, fontScale }: Props) {
 const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 },
   sender: { flexShrink: 1, minWidth: 0, minHeight: 44, justifyContent: 'center', textAlignVertical: 'center' },
-  title: { fontWeight: '700', fontSize: 12, lineHeight: 17 },
+  title: { ...typography.label, fontWeight: '700' },
   toggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, minHeight: 44, minWidth: 44, maxWidth: '55%' },
-  preview: { fontSize: 12, lineHeight: 18 },
+  preview: typography.body,
   entry: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4, minWidth: 0 },
   meta: { flexShrink: 1, fontSize: 11, lineHeight: 16 },
   control: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },

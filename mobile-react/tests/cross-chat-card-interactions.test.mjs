@@ -137,7 +137,7 @@ test('expanding a live exchange renders authenticated Markdown with conversation
     assert.equal(reads, 1, 'Expansion retains the existing single-flight detail request')
     const markdown = renderer.root.findByType('MarkdownContent')
     assert.equal(markdown.props.children, body)
-    assert.equal(markdown.props.compact, true)
+    assert.equal(Boolean(markdown.props.compact), false)
     assert.equal(markdown.props.color, CROSS_CHAT_CONVERSATION_DARK.body)
     assert.equal(markdown.props.fontScale, 1.3)
     await act(async () => button(renderer, 'cross-chat-toggle-conversation-exchange-1').props.onPress())

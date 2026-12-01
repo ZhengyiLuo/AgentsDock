@@ -15,13 +15,13 @@ const listeners = new Set()
 const calls = []
 const client = { validationRevision: 1 }
 const fixture = {
-  state: null, theme: 'dark', client, links: [],
+  state: null, theme: 'dark', preference: 'system', client, links: [],
   subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
 }
 globalThis.__asyncChatMessageFixture = fixture
 const mocks = {
   '../i18n': `export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
-  './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: 'system' });`,
+  './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: globalThis.__asyncChatMessageFixture.preference });`,
   'react-native': `import { createElement } from 'react';
     export const View='View', Text='Text', ActivityIndicator='ActivityIndicator', ScrollView='ScrollView', Image='Image', TouchableWithoutFeedback='TouchableWithoutFeedback';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({ pressed: false }) : props.children);
@@ -80,7 +80,7 @@ const handoff = (patch = {}) => ({
   created_at: '2026-09-10T10:00:00Z', updated_at: '2026-09-10T10:00:00Z', ...patch,
 })
 function reset() {
-  calls.length = 0; fixture.links.length = 0; fixture.theme = 'dark'; client.validationRevision = 1
+  calls.length = 0; fixture.links.length = 0; fixture.theme = 'dark'; fixture.preference = 'system'; client.validationRevision = 1
   fixture.state = {
     activeProfileId: 'profile-a', profileGeneration: 1, selectedSessionId: 'recipient',
     connected: true, connecting: false, health: { ok: true, server_instance_id: 'instance-a' },
@@ -137,7 +137,15 @@ for (const theme of ['dark', 'light']) for (const width of [320, 834]) test(`${t
     assert.equal(surface.backgroundColor, theme === 'dark' ? '#332444' : '#eee5fb')
     const markdown = renderer.root.findByType(MarkdownContent)
     assert.equal(markdown.props.fontScale, 1.3)
-    assert.equal(markdown.props.compact, true)
+    const bodyColor = theme === 'dark' ? '#e1c2ff' : '#542685'
+    const accent = theme === 'dark' ? '#c9b1eb' : '#664185'
+    assert.equal(surface.borderStartWidth, 3)
+    assert.equal(surface.borderStartColor, accent)
+    assert.equal(flatten(renderer.root.findAllByType('Text').find(node => node.children.includes('Research agent')).props.style).color, accent)
+    assert.equal(Boolean(markdown.props.compact), false)
+    const text = renderer.root.findAllByType('SelectableText').find(node => node.children.includes('Review '))
+    assert.equal(flatten(text.props.style).color, bodyColor)
+    assert.ok(flatten(text.props.style).fontSize >= 19)
     assert.ok(renderer.root.findAll(node => node.type === 'SelectableText' && node.props.onPress).length, 'Actual Markdown links must render as selectable native link nodes')
     await act(async () => renderer.root.findAll(node => node.type === 'SelectableText' && node.props.onPress)[0].props.onPress())
     assert.deepEqual(fixture.links, ['https://example.com/review'])
@@ -146,6 +154,8 @@ for (const theme of ['dark', 'light']) for (const width of [320, 834]) test(`${t
     const outgoing = flatten(byID(renderer, 'cross-chat-async-message-message-a-surface')[0].props.style)
     assert.equal(outgoing.alignSelf, 'flex-start')
     assert.equal(outgoing.backgroundColor, surface.backgroundColor)
+    assert.equal(renderer.root.findByType(MarkdownContent).props.color, bodyColor)
+    assert.equal(outgoing.borderStartColor, accent)
     assert.equal(outgoing.borderColor, theme === 'dark' ? '#685080' : '#bca5dc')
     assert.deepEqual(calls, [])
   } finally { await act(async () => renderer.unmount()) }
@@ -506,6 +516,13 @@ for (const incoming of [false, true]) test(`legacy request and reply render as t
     assert.equal(surface.alignSelf, incoming ? 'flex-end' : 'flex-start')
     assert.equal(surface.backgroundColor, '#332444')
     assert.equal(content(renderer), 'Legacy visible payload')
+    assert.equal(renderer.root.findByType(MarkdownContent).props.color, '#e1c2ff')
+    await act(async () => {
+      fixture.preference = 'light'
+      renderer.update(React.createElement(TimelineRowView, props(row(data), 834)))
+    })
+    assert.equal(flatten(byID(renderer, 'cross-chat-exchange-message-leg-surface')[0].props.style).backgroundColor, '#eee5fb')
+    assert.equal(renderer.root.findByType(MarkdownContent).props.color, '#542685')
     assert.doesNotMatch(visible(renderer), /Agent conversation/)
   } finally { await act(async () => renderer.unmount()) }
 })
@@ -530,11 +547,17 @@ test('adjacent incoming receipts render one collapsed purple inbox, with scoped 
     assert.equal(surface.alignSelf, 'flex-end')
     assert.equal(surface.backgroundColor, '#332444')
     assert.match(visible(renderer), /2 unread/)
-    assert.match(visible(renderer), /Most recent receipt preview/)
+    const preview = renderer.root.findAllByType('Text').find(node => node.children.includes('Most recent receipt preview'))
+    assert.equal(flatten(preview.props.style).color, '#e1c2ff')
+    assert.equal(flatten(preview.props.style).fontSize, 15)
     assert.doesNotMatch(visible(renderer), /First receipt|Agent conversation/)
     await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
     assert.match(visible(renderer), /Reply to nder-message/)
     assert.match(visible(renderer), /First receipt/)
+    for (const message of renderer.root.findAllByType(MarkdownContent)) {
+      assert.equal(message.props.color, '#e1c2ff')
+      assert.equal(Boolean(message.props.compact), false)
+    }
     assert.equal(byID(renderer, 'cross-chat-inbox-entry-message-b').length, 1)
     assert.deepEqual(calls, [['inbox', 'recipient', null, 25]])
     await pressID(renderer, 'cross-chat-inbox-message-a-toggle')
