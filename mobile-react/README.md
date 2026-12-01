@@ -287,6 +287,8 @@ Selected-chat recovery uses its existing bounded retry sequence, retaining the
 cached transcript. A transient automatic session-list refresh failure degrades
 the saved profile's connection status without replacing the global user-action
 error banner. Subsequent successful refresh clears that profile diagnostic.
+On a sync failure, tap **Resync** above the chat or chat list. It retries the
+affected list and timeline and leaves the current draft in place.
 Regression checks include `AgentServerClient.cancellation.test.ts`, the client
 scope suite, and the store integration/timeline-recovery suites. Native failure
 verification should include stalled headers and a partial JSON body, then allow

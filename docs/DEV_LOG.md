@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-12-01 — Send queued messages and recover sync on mobile
+
+- A queued message shows its preview above the input. Tap **Steer** in a
+  running Codex chat or **Send now** in Claude to deliver it. Expand the
+  queue to see the other messages, or open **…** to edit, reorder, or remove
+  a message. Incoming agent messages keep their purple treatment.
+- When sync fails, **Resync** is available in the chat list and in an open
+  conversation. It retries the affected data while keeping the draft and
+  cached messages on screen.
+
 ## 2026-11-30 — Chat buttons on the iPhone Duo front display
 
 - An open chat now uses the front display’s existing side margin for its

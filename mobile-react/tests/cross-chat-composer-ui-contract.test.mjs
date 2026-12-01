@@ -51,7 +51,7 @@ test('selected chats are removable grant references; modern local actions stay o
   assert.match(composer, /This server cannot deliver one or more selected actions or target chats\./)
   assert.match(composer, /\|\| !referencesSupported/)
   assert.match(composer, /hasAuxiliaryContent = mailCommandSuggested \|\| exceptionalChats\.length > 0/)
-  assert.ok(composer.indexOf('testID="composer-chat-references"') < composer.indexOf('{queued.length || queuedRunStatus'))
+  assert.ok(composer.indexOf('{queued.length || queuedRunStatus') < composer.indexOf('testID="composer-chat-references"'), 'the queue action stays reachable above the draft reference shelf')
 })
 
 test('composer edits reconcile grants and sends only validated references', () => {

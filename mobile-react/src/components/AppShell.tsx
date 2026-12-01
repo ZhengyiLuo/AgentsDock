@@ -12,6 +12,7 @@ import { chatWorkspaceLayout } from '../lib/chat-layout'
 import { clampPaneWidth, sidebarWidthLimits } from '../lib/workspace-side-rail'
 import { useSetWorkspaceRailCovered, useWorkspaceRailSpace } from './WorkspaceSideChatRail'
 import { WorkspaceDivider } from './WorkspaceDivider'
+import { WorkspaceSyncRecovery, workspaceSyncError } from './WorkspaceSyncRecovery'
 import { workspaceRegionFrames } from '../lib/workspace-regions'
 import { LayoutGeometryObserver, type LayoutGeometrySnapshot } from '../../modules/agentsdock-layout-geometry/src'
 import { shouldPresentServerSetup } from '../lib/first-launch'
@@ -74,7 +75,7 @@ function AppShellContent() {
       effort: session.effort,
     } : null
   }))
-  const error = useAppStore(state => state.error ?? (state.selectedSessionId ? state.sendErrorsBySession?.[state.selectedSessionId] : null))
+  const error = useAppStore(state => (workspaceSyncError(state) ? null : state.error) ?? (state.selectedSessionId ? state.sendErrorsBySession?.[state.selectedSessionId] : null))
   const clearError = useAppStore(state => state.clearError)
   const pendingServerUpdate = useAppStore(state => state.pendingServerUpdate)
   const cancelingServerUpdate = useAppStore(state => state.cancelingServerUpdate)
@@ -483,6 +484,7 @@ function AppShellContent() {
 
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>
     <AndroidUpdateCoordinator />
+    {!showServerSetup && <WorkspaceSyncRecovery key={`resync:${connectionKey}:${selectedId ?? ''}`} onSettings={openSettings} />}
     {error && !showServerSetup ? <View testID="global-error-slot" style={styles.errorSlot}><View style={[styles.error, { backgroundColor: colors.surface, borderColor: colors.red }]}><AlertCircle size={17} color={colors.red} /><View style={styles.errorContent}><Text style={[styles.errorText, { color: colors.text }]} numberOfLines={canCancelPendingServerUpdate ? 4 : 3}>{error}</Text>{canCancelPendingServerUpdate ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel scheduled server update" accessibilityHint="Cancels the pending update so messages can be sent again" accessibilityState={{ disabled: cancelingServerUpdate, busy: cancelingServerUpdate }} testID="error-cancel-server-update" disabled={cancelingServerUpdate} onPress={() => { void cancelCurrentServerUpdate() }} style={({ pressed }) => [styles.errorAction, { backgroundColor: colors.raised, borderColor: colors.border, opacity: cancelingServerUpdate ? 0.45 : pressed ? 0.68 : 1 }]}>{cancelingServerUpdate ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[styles.errorActionText, { color: colors.blue }]} localize>Cancel update</Text>}</Pressable> : null}</View>{!canCancelPendingServerUpdate ? <IconButton icon={Settings} size={15} onPress={openSettings} label="Settings" testID="error-settings" /> : null}<IconButton icon={X} size={15} onPress={clearError} disabled={cancelingServerUpdate} label="Dismiss" testID="error-dismiss" /></View></View> : null}
     <AdaptiveChatWorkspace compact={compact} chatOpen={compactChatOpen} sidebarVisible={showSidebar} sidebarWidth={sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}
       regionFrames={regionFrames} onLayout={measureWorkspace}
