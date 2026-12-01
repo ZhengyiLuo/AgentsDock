@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { RefreshCw, Settings } from 'lucide-react-native'
 import { isServerSetupRequired } from '../lib/first-launch'
@@ -30,6 +30,11 @@ export function workspaceSyncError(state: Workspace) {
   return state.error === profile?.lastConnectionError || state.error === timelineError ? state.error : null
 }
 
+function openingSelectedStream(state: Workspace) {
+  return state.connected && !state.liveConnected && state.selectedSessionId != null &&
+    state.syncSessionId === state.selectedSessionId && state.syncStatus === 'syncing'
+}
+
 export function WorkspaceSyncRecovery({ onSettings }: { onSettings?: () => void }) {
   const title = useAppStore(recoveryTitle)
   const detail = useAppStore(workspaceSyncError)
@@ -39,19 +44,25 @@ export function WorkspaceSyncRecovery({ onSettings }: { onSettings?: () => void 
   const connecting = useAppStore(state => state.connecting)
   const colors = usePalette()
   const inFlight = useRef(false)
-  const [retrying, setRetrying] = useState(false)
+  const openingStream = useAppStore(openingSelectedStream)
+  const [phase, setPhase] = useState<'request' | 'stream' | null>(null)
+  const retrying = phase === 'request' || (phase === 'stream' && openingStream)
+  useEffect(() => {
+    if (phase === 'stream' && !openingStream) setPhase(null)
+  }, [openingStream, phase])
 
   async function resync() {
     const current = useAppStore.getState()
     if (inFlight.current || current.connecting || current.activeProfileId !== profileId || current.profileGeneration !== generation ||
         current.selectedSessionId !== sessionId || !recoveryTitle(current)) return
     inFlight.current = true
-    setRetrying(true)
+    setPhase('request')
     try {
       await current.retryConnection()
     } finally {
       inFlight.current = false
-      setRetrying(false)
+      // A manual socket restart returns as soon as the handshake begins.
+      setPhase(openingSelectedStream(useAppStore.getState()) ? 'stream' : null)
     }
   }
 

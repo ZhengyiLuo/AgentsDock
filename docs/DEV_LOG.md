@@ -10,7 +10,10 @@
   in the side rail. Opening a conversation switches the rail to that chat’s
   **Find**, **Files**, and other tools.
 - Refreshing a live chat fetches changes since its last event and retains the
-  open connection. A disconnected chat can reconnect immediately on request.
+  open connection. Reopening the same up-to-date chat keeps its live feed.
+  The active server can display cached chats and start connecting while
+  unread counts load for other servers. A disconnected chat can reconnect
+  immediately on request.
 - When sync fails, **Resync** is available in the chat list and in an open
   conversation. It retries the affected data while keeping the draft and
   cached messages on screen.

@@ -133,3 +133,17 @@ test('a matching diagnostic appears with working Settings and Resync actions', a
   await update({ error: 'Attachment failed' })
   assert.equal(workspaceSyncError(useAppStore.getState()), null, 'independent errors retain their global banner')
 })
+
+test('Resync stays busy until the replacement socket connects or reports another failure', async () => {
+  await update({ connected: true, liveConnected: false, syncStatus: 'reconnecting', syncError: 'Socket closed',
+    retryConnection: async () => { useAppStore.setState({ syncStatus: 'syncing', syncError: null }) } })
+  await mount()
+  await act(async () => button().props.onPress())
+  assert.equal(button().props.accessibilityState.busy, true)
+  await update({ syncStatus: 'reconnecting', syncError: 'Socket still offline' })
+  assert.equal(button().props.disabled, false)
+  await act(async () => button().props.onPress())
+  assert.equal(button().props.disabled, true)
+  await update({ syncStatus: 'live', syncError: null, liveConnected: true })
+  assert.equal(buttons().length, 0)
+})

@@ -92,7 +92,6 @@ import {
 } from '../lib/timeline-memory'
 import {
   loadCachedSessions,
-  cachedServerSummary,
   deleteProfileToken,
   loadPins,
   loadProfileSettings,
@@ -780,13 +779,20 @@ export const useAppStore = create<AppState>((set, get) => ({
           return
         }
         const namespace = profileNamespace(activeProfile)
-        const [token, sessions, pins, workspace, profiles] = await Promise.all([
-          loadProfileToken(activeProfile.id, activeProfile.credentialVersion),
+        const activeToken = loadProfileToken(activeProfile.id, activeProfile.credentialVersion)
+        const accessFlags = settings.profiles.map(profile =>
+          (profile.id === activeProfile.id ? activeToken : loadProfileToken(profile.id, profile.credentialVersion)).then(Boolean))
+        const [token, sessions, pins, workspace, hasTokens] = await Promise.all([
+          activeToken,
           loadCachedSessions(namespace),
           loadPins(namespace),
           loadWorkspacePreferences(namespace),
-          hydratePublicProfiles(settings.profiles, activeProfile.id),
+          Promise.all(accessFlags),
         ])
+        const profiles = settings.profiles.map((profile, index) => publicProfile(profile, hasTokens[index], profile.id === activeProfile.id ? {
+          connectionState: sessions.length ? 'cached' : 'connecting',
+          cachedUnreadCount: unreadCount(sessions),
+        } : {}))
         const scope = installConnection(activeProfile.id, activeProfile.serverURL, token, namespace, set)
         const selected = workspace.selectedSessionId && sessions.some(value => value.id === workspace.selectedSessionId)
           ? workspace.selectedSessionId
@@ -822,11 +828,31 @@ export const useAppStore = create<AppState>((set, get) => ({
           const cached = await loadSnapshot(namespace, selected)
           if (connectionIsCurrent(scope) && cached) set(state => ({ snapshots: snapshotMapWith(state.snapshots, selected, cached) }))
         }
-        if (NativeAppState.currentState === 'active' && shouldAutoConnectServer(get())) {
-          await get().reconnect()
-          if (get().connected) {
-            void updateBadge(get())
-          }
+        const connection = NativeAppState.currentState === 'active' && shouldAutoConnectServer(get())
+          ? get().reconnect() : null
+        // Reading a large chat list for another server only supplies its badge.
+        // Keep it off the active workspace's launch and connection path.
+        const inactive = profiles.filter(profile => profile.id !== activeProfile.id)
+        void Promise.all(inactive.map(async profile =>
+          [profile, unreadCount(await loadCachedSessions(profileNamespace(profile)))] as const
+        )).then(entries => {
+          const counts = new Map(entries)
+          let changed = false
+          set(state => {
+            const updated = state.profiles.map(profile => {
+              // Switching, editing or removing a profile replaces its original object.
+              const count = counts.get(profile)
+              if (count === undefined || profile.cachedUnreadCount === count) return profile
+              changed = true
+              return { ...profile, cachedUnreadCount: count }
+            })
+            return changed ? { profiles: updated } : state
+          })
+          if (changed && get().connected) void updateBadge(get())
+        }).catch(() => { /* A damaged inactive cache must not interrupt the active chat. */ })
+        if (connection) {
+          await connection
+          if (get().connected) void updateBadge(get())
         }
       } catch (error) {
         set({ initialized: true, connecting: false, connected: false, error: `Could not load saved server profiles: ${errorMessage(error)}` })
@@ -4407,19 +4433,6 @@ function publicProfile(
     lastConnectionCheckedAt: runtime.lastConnectionCheckedAt ?? null,
     serverVersion: runtime.serverVersion ?? null,
   }
-}
-
-async function hydratePublicProfiles(profiles: readonly StoredServerProfile[], activeProfileId: string): Promise<PublicServerProfile[]> {
-  return Promise.all(profiles.map(async profile => {
-    const [token, summary] = await Promise.all([
-      loadProfileToken(profile.id, profile.credentialVersion),
-      cachedServerSummary(profileNamespace(profile)),
-    ])
-    return publicProfile(profile, Boolean(token), {
-      connectionState: profile.id === activeProfileId ? (summary.sessionCount ? 'cached' : 'connecting') : 'cached',
-      cachedUnreadCount: summary.unreadCount,
-    })
-  }))
 }
 
 function updateProfileRuntime(
