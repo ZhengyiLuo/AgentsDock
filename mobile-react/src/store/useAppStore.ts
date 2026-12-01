@@ -1156,11 +1156,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     const profile = state.profiles.find(profile => profile.id === state.activeProfileId)
-    const refreshList = !state.selectedSessionId || profile?.connectionState === 'degraded'
-    const refreshTimeline = state.selectedSessionId && (!refreshList || !state.liveConnected || state.syncStatus !== 'live')
+    const sessionId = state.selectedSessionId
+    const refreshList = !sessionId || profile?.connectionState === 'degraded'
+    let timeline: Promise<void> | undefined
+    if (sessionId) {
+      if (!hasSelectedStream(sessionId) || state.syncStatus === 'error') {
+        timeline = state.syncSelectedSession('manual')
+      } else if (!state.liveConnected && state.syncStatus === 'reconnecting' && state.syncError) {
+        // Bypass the failed socket's backoff and replay from its last received event.
+        startSelectedStream(sessionId, streamLatestSeq, selectionEpoch, set, get)
+      } else if (state.liveConnected && !refreshList) {
+        timeline = state.syncSelectedSession('refresh')
+      }
+    }
     await Promise.all([
       refreshList && state.refreshSessions(state.profileGeneration),
-      refreshTimeline && state.syncSelectedSession('manual'),
+      timeline,
     ])
   },
 
@@ -1559,13 +1570,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           loadingSessionId: null,
           syncSessionId: sessionId,
           syncStatus: hasSelectedStream(sessionId) ? (state.liveConnected ? 'live' : 'reconnecting') : 'syncing',
-          syncError: null,
+          syncError: hasSelectedStream(sessionId) && !state.liveConnected ? state.syncError : null,
           lastTimelineSyncAt: now,
         }))
         cancelSyncRecovery(set)
         scheduleLiveSnapshotSave(scope, next, true)
         if (queueChanged) void refreshQueueAfterSparseSnapshot(scope, sessionId, set, get)
-        if (reason === 'selection' || reason === 'manual' || reason === 'foreground') {
+        if (reason === 'selection' || reason === 'manual' || reason === 'refresh' || reason === 'foreground') {
           void get().refreshFiles(sessionId)
         }
 
@@ -4894,7 +4905,10 @@ function startSelectedStream(
         }))
         if (detail.code === 4404) void get().refreshSessions()
       } else {
-        set({ liveConnected: false, syncSessionId: sessionId, syncStatus: 'reconnecting' })
+        set({
+          liveConnected: false, syncSessionId: sessionId, syncStatus: 'reconnecting',
+          ...(detail ? { syncError: detail.error.message } : {}),
+        })
       }
     },
     event => {

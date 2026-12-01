@@ -1080,11 +1080,11 @@ export class AgentServerClient {
         if (socket === connectingSocket) socket = null
         if (stopped) return
         const fatal = FATAL_WEBSOCKET_CLOSE_CODES.has(event.code)
-        const detail = fatal ? websocketCloseDetail('timeline', event.code, event.reason, true, false) : undefined
+        const detail = websocketCloseDetail('timeline', event.code, event.reason, fatal, !fatal)
         // A 4401 is an explicit authentication rejection. Return validation-
         // required clients to health-only mode before notifying UI callers so
         // no HTTP work can slip through while the reconnect UI is catching up.
-        if (event.code === 4401 && detail) {
+        if (event.code === 4401) {
           this.invalidateValidation(true)
           this.reportAuthorizationFailure(detail.error)
         }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { AppState as NativeAppState } from 'react-native'
-import { AgentServerRequestInterruptedError, AgentServerRequestTimeoutError, ServerError } from '../api/AgentServerClient'
+import { AgentServerRequestInterruptedError, AgentServerRequestTimeoutError, ServerError, WebSocketConnectionError } from '../api/AgentServerClient'
 import { SNAPSHOT_CACHE_VERSION } from '../lib/history'
 import type { FilesPage, Health, Session, Snapshot, TimelinePage } from '../types'
 import { client, useAppStore } from './useAppStore'
@@ -293,6 +293,39 @@ try {
   assert.equal(pageCalls.length, failedPageCalls + 1, 'one tap must recover both a failed list and a failed chat')
   assert.equal(useAppStore.getState().syncStatus, 'live')
   assert.equal(useAppStore.getState().error, 'The last send failed', 'successful sync must preserve independent errors')
+
+  const sockets: Array<{ after: number; report: Parameters<typeof client.stream>[3]; stopped: boolean }> = []
+  client.stream = (_id, after, _event, report) => {
+    const socket = { after, report, stopped: false }
+    sockets.push(socket)
+    return () => { socket.stopped = true }
+  }
+  await useAppStore.getState().syncSelectedSession('manual')
+  const initial = sockets[0]!
+  await useAppStore.getState().retryConnection()
+  assert.equal(initial.stopped, false, 'an initial handshake must remain uninterrupted')
+  assert.equal(useAppStore.getState().syncError, null)
+  initial.report(true)
+  let completeDelta!: (value: TimelinePage) => void
+  client.sessionPage = () => new Promise(resolve => { completeDelta = resolve })
+  const delta = useAppStore.getState().retryConnection()
+  assert.equal(initial.stopped, false, 'refreshing a healthy stream must preserve its subscription')
+  const reason = 'Server restarting'
+  initial.report(false, { code: 1012, reason, fatal: false, retrying: true, error: new WebSocketConnectionError(1012, reason, false, 'timeline') })
+  assert.equal(useAppStore.getState().syncError, reason)
+  completeDelta(page(sessionB))
+  await delta
+  assert.equal(useAppStore.getState().syncStatus, 'reconnecting')
+  assert.equal(useAppStore.getState().syncError, reason, 'an HTTP success cannot clear an outstanding socket failure')
+  await Promise.all([useAppStore.getState().retryConnection(), useAppStore.getState().retryConnection()])
+  assert.equal(initial.stopped, true, 'a manual retry must cancel socket backoff immediately')
+  assert.equal(sockets.length, 2)
+  assert.equal(sockets[1]!.after, initial.after, 'the replacement stream keeps its replay cursor')
+  initial.report(true)
+  assert.equal(useAppStore.getState().liveConnected, false, 'an obsolete socket cannot complete the new handshake')
+  sockets[1]!.report(true)
+  assert.equal(useAppStore.getState().syncStatus, 'live')
+  assert.equal(useAppStore.getState().syncError, null)
 
   console.log('selected timeline bounded recovery regressions passed')
 } finally {

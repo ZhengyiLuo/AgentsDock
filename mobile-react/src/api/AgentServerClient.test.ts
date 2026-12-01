@@ -1274,11 +1274,15 @@ globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket
 try {
   FakeWebSocket.instances = []
   const captured = new AgentServerClient('https://captured.example', 'captured-token')
-  captured.stream('session-one', 4, () => undefined, () => undefined)
+  const closeDetails: WebSocketStateDetail[] = []
+  captured.stream('session-one', 4, () => undefined, (_connected, detail) => { if (detail) closeDetails.push(detail) })
   const firstSocket = FakeWebSocket.instances[0]
   assert(firstSocket, 'Timeline stream should create a socket')
   assert(new URL(firstSocket.url).searchParams.get('visible') === 'true', 'Timeline streams should identify themselves as visible clients')
-  firstSocket.emitClose(1006)
+  firstSocket.onerror?.()
+  firstSocket.emitClose(1012, 'Server restarting')
+  assert(closeDetails[0]?.code === 1012 && closeDetails[0].retrying && !closeDetails[0].fatal, 'the actual retryable close must reach the store after a generic socket error')
+  assert(closeDetails[0].error.message === 'Server restarting', 'a retryable close should preserve the server reason')
   ;(captured as unknown as { configuration: { baseURL: string; token: string } }).configuration = {
     baseURL: 'https://mutated.example',
     token: 'mutated-token',
