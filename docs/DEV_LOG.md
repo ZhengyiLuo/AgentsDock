@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-11-30 — Retain Send now through provider startup
+
+- Replace the provider-starting retry response with durable acceptance of the selected queued message. Keep it first in the queue and complete its Send now through the existing coordinator when the native provider becomes ready; normal completion also drains the accepted message.
+- Readiness callbacks preserve the exact owner and selected row, honor Stop/removal, coalesce duplicate callbacks and do not retry uncertain delivery. Existing native steering remains responsible for preserving child work.
+- Validation: 112 queue/steering tests passed, including automatic readiness delivery exactly once and cancellation by explicit Stop. Native Electron exercised one Send now click through authenticated production HTTP, retained it without the retry toast, and invoked the delivery path once on readiness. Provider acceptance was synthetic; live-provider latency remains unmeasured. No deployment or production restart.
+
 ## 2026-11-30 — Side-chat identity and synced desktop workspaces
 
 - Append the side-chat developer context to the actual Codex child thread after fork/resume. Native fork settings alone did not reliably replace inherited parent identity. A live disposable Codex chat identified itself as a side chat on first use and after resuming the same native thread; the parent and history were preserved.
