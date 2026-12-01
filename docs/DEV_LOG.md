@@ -11369,3 +11369,9 @@ tests. A fresh locally signed QA package was built with the isolated feed, but
 it did not reach the application UI on this machine, so the revised offline
 message and automatic app exit are still unverified in a packaged App. This QA
 package is not a release candidate. The disposable server was restored.
+
+## 2026-11-30 — Integrate recent fixes for 1.0.12-beta.12
+
+Merged the desktop release line back with current main, preserving external mailbox support, and integrated the duplicate-history, inline-image, same-machine file reveal and pending paired-update fixes. Added synced workspace documents with explicit conflict choices, Codex side-thread identity and automatic Send now completion after provider startup. Internal goal context remains filtered with provenance-aware history repair.
+
+Combined TypeScript validation and 781 targeted Electron tests passed. Product acceptance contract tests (100) and installer/package/deploy inventory tests (9) passed after adding workspace-layout import smoke coverage. This is preparation, not an accepted or published build. Native candidate and signing receipts follow separately.
