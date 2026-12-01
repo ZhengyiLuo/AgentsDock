@@ -121,6 +121,32 @@ assert.equal(projectTimeline([mailbox(8, 'mailbox_migrated')], []).length, 1)
 assert.deepEqual(projectTimeline([arrival, read, mailbox(6, 'deleted', { inbox_state: 'deleted' }), mailbox(7, 'received')], []), [])
 assert.equal(isAsyncCrossChatMessage(message(1, 'read')), false)
 assert.equal(isAsyncCrossChatMessage(mailbox(1, 'deleted', { conversation_mode: undefined })), false)
+// A bounded native cache can evict the arrival but retain the actual read
+// receipt. Its server-recorded arrival time and message identity survive.
+const externalRead = { ...read, source_session_id: 'extpeer_reader', source_title: 'External reader' }
+const cachedRead = historicalTimelineEvents(JSON.parse(JSON.stringify([sanitizeTimelineEvent(externalRead)])))
+const readOnlyRows = projectTimeline(cachedRead, [])
+assert.equal(readOnlyRows.length, 1)
+const cachedRow = readOnlyRows[0]
+assert.ok(cachedRow.kind === 'system' && cachedRow.mailboxMessages?.length === 1)
+assert.equal(cachedRow.anchorTs, read.received_at)
+assert.equal(cachedRow.event.handoff_preview, read.handoff_preview)
+assert.equal(cachedRow.event.source_title, 'External reader')
+assert.deepEqual(projectTimeline([{ ...read, received_at: null }], []), [])
+assert.deepEqual(projectTimeline([{ ...read, type: 'chat_conversation_message_deleted', inbox_state: 'deleted' }], []), [])
+
+// Imported/legacy handoff status packets can share the envelope’s key. They
+// must not take over its direction, body or rendering after a newer sync.
+const oldStatus = message(7, 'delivered', { type: 'cross_chat_handoff_delivered', conversation_mode: undefined,
+  handoff_preview: 'Legacy status detail', message: 'Delivery finished.' })
+for (const receipt of [arrival, { ...arrival, type: 'chat_conversation_message_registered', session_id: 'sender' }]) {
+  const [card] = projectTimeline([receipt, oldStatus], [])
+  assert.ok(card.kind === 'system' && card.crossChatMessage)
+  assert.equal(card.event, receipt)
+  assert.deepEqual(card.events, [receipt])
+  assert.equal(card.mailboxMessages?.length, receipt === arrival ? 1 : undefined)
+  assert.ok(timelineTargetIsRepresented([card], { eventId: oldStatus.id, seq: oldStatus.seq }))
+}
 const legacyLeg = (seq: number, id: string, incoming: boolean) => message(seq, 'delivered', {
   type: 'cross_chat_exchange_leg_delivered', conversation_mode: undefined, exchange_id: 'exchange',
   exchange_leg_id: id, exchange_leg_kind: incoming ? 'reply' : 'request', exchange_leg_status: 'delivered',

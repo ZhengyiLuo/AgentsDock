@@ -1,5 +1,14 @@
 # Public development log
 
+## 2026-11-30 — Purple agent-to-agent messages on mobile
+
+- Both the message text and the card edge now use purple in light and dark
+  mode. The incoming inbox preview uses chat-sized text. Received messages
+  stay on the left, and sent messages and replies stay on the right.
+- A saved mailbox read receipt can restore its message after the original
+  arrival falls outside the local history window. Later legacy status events
+  keep the message on its original card.
+
 ## 2026-11-30 — Mobile Run now feedback
 
 - **Run now** keeps its tap target in place and shows **Sending…** immediately.

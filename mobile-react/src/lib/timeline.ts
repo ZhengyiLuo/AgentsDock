@@ -602,9 +602,10 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
         }
       })
     }
-    if (!isAsyncCrossChatMessage(item.event)) return [item]
+    if (!item.key.startsWith('cross-chat:handoff:') && !isAsyncCrossChatMessage(item.event)) return [item]
     const lifecycle = (item.events ?? [item.event]).filter(isAsyncCrossChatMessage)
-    const latest = lifecycle.at(-1)!
+    const latest = lifecycle.at(-1)
+    if (!latest) return [item]
     const incoming = latest.target_session_id === latest.session_id && latest.source_session_id !== latest.session_id
     const mailbox = lifecycle.some(event => event.delivery_mode === 'mailbox')
     // Mailbox delivery is visible at receipt. Older queued deliveries become
@@ -614,7 +615,12 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
       mailbox && (event.type === 'chat_conversation_message_received' || event.type === 'chat_conversation_message_mailbox_migrated')
       || event.type === 'chat_conversation_message_started' || event.type === 'chat_conversation_message_delivered'
     )) : lifecycle[0]
-    return arrived ? [{ ...item, seq: arrived.seq, anchorTs: mailbox ? (latest.received_at || arrived.received_at || arrived.ts) : arrived.ts, crossChatMessage: true }] : []
+    // A receipt can outlive the arrival in the bounded mobile cache. The
+    // mailbox records when the exact message reached the recipient.
+    const anchor = arrived ?? lifecycle.find(event => event.type === 'chat_conversation_message_read'
+      && event.inbox_state === 'read' && event.received_at && event.source_session_id && event.target_session_id === event.session_id)
+    return anchor ? [{ ...item, seq: anchor.seq, event: latest, events: lifecycle, crossChatMessage: true,
+      anchorTs: mailbox ? (latest.received_at || anchor.received_at || anchor.ts) : anchor.ts }] : []
   })
   for (const item of displayItems.sort((a, b) => a.seq - b.seq)) {
     if ('kind' in item) { rows.push(item); continue }
