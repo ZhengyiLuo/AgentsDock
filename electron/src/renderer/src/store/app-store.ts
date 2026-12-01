@@ -269,6 +269,7 @@ interface AppState {
   focusChatPane(pane: ChatPane): void
   closeChatPane(pane: ChatPane): void
   swapChatPanes(): void
+  applySharedWorkspaces(document: import('@shared/workspace-layout').WorkspaceDocument): void
   createChatWorkspace(sessionId?: string): Promise<void>
   toggleChatWorkspaceBar(): void
   selectChatWorkspace(workspaceId: string): Promise<void>
@@ -1615,6 +1616,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     unsubscribeHiddenChatSessions(state.chatPanes, get().chatPanes, captureProfileScope(state))
     persistChatPaneState(get())
     if (get().chatWorkspaceBarVisible || state.selectedSessionId !== get().selectedSessionId) void hydrateVisibleChatPanes(get)
+  },
+
+  applySharedWorkspaces(document) {
+    const state = get()
+    const workspaces: ChatWorkspace[] = document.workspaces.map(shared => {
+      const local = state.chatWorkspaces.find(workspace => workspace.id === shared.id)
+      return {
+        ...newChatWorkspace(shared.id, { panes: { primary: null, secondary: null }, focusedPane: 'primary', paneCount: shared.paneCount }),
+        ...local, ...shared, title: shared.title ?? undefined,
+        panes: { primary: null, secondary: null, ...shared.panes },
+        focusedPane: local?.focusedPane ?? 'primary'
+      }
+    })
+    const activeWorkspaceId = workspaces.some(w => w.id === state.activeChatWorkspaceId)
+      ? state.activeChatWorkspaceId : workspaces[0]?.id ?? ''
+    captureChatTimelines(state.chatPanes)
+    set(current => chatWorkspaceAliases(current, { workspaces, activeWorkspaceId,
+      barVisible: state.chatWorkspaces.length ? state.chatWorkspaceBarVisible : workspaces.length > 0 }))
+    unsubscribeHiddenChatSessions(state.chatPanes, get().chatPanes, captureProfileScope(state))
+    persistChatPaneState(get())
+    void hydrateVisibleChatPanes(get)
   },
 
   async createChatWorkspace(sessionId) {

@@ -1,3 +1,4 @@
+import { WorkspaceSync } from './components/WorkspaceSync'
 // Localized display strings use semantic catalog keys.
 import { t } from '@shared/i18n'
 import { useLocale } from './lib/i18n'
@@ -548,6 +549,7 @@ function AppWorkspace() {
       <ChatFontApplier />
       <Sidebar key={`sidebar:${activeRenderKey}`} hidden={!sidebarVisible} />
       <section className={`conversation-pane${teamspaceOpen ? ' teamspace-pane' : noServerConfigured ? '' : ' grid-workspace-open'}`} aria-busy={Boolean(switchingProfileId)} inert={switchingProfileId ? true : undefined}>
+        <WorkspaceSync />
         {teamspaceOpen
           ? <TeamNetwork
             key={`teamspace:${activeRenderKey}`}

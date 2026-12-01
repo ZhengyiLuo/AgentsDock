@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-11-30 — Side-chat identity and synced desktop workspaces
+
+- Append the side-chat developer context to the actual Codex child thread after fork/resume. Native fork settings alone did not reliably replace inherited parent identity. A live disposable Codex chat identified itself as a side chat on first use and after resuming the same native thread; the parent and history were preserved.
+- Store workspace definitions per server and stream changes to connected desktop clients. Sync tab order, names, layouts and chat pane assignments; retain active focus, pane proportions, file tabs and drafts locally. Offline edits stay on-device. Concurrent revisions expose Keep this device / Use synced layout / Keep both without blocking chat use.
+- Validation: 33 side adapter tests and shared-layout revision/restart/conflict checks passed. Two isolated native Electron profiles exercised authenticated production HTTP and websocket paths: UI-created tabs propagated in both directions; offline edits survived; a concurrent persisted revision displayed conflict choices; Keep both converged on both clients. The concurrent remote edit was seeded while the isolated server was stopped. No production services changed.
+
 ## 2026-11-30 — Hide current Codex goal continuation metadata
 
 - Recognize the native goal continuation format that references `goal_objective`, alongside the older embedded-objective format. Typed runtime context is omitted from new history imports; user-authored quotations remain visible.

@@ -444,6 +444,12 @@ const api: AgentsDockAPI = {
     put: (scope, item) => ipcRenderer.invoke('pins:put', scope, item),
     remove: (scope, sessionId, itemId) => ipcRenderer.invoke('pins:remove', scope, sessionId, itemId)
   },
+  workspaceLayouts: {
+    read: scope => ipcRenderer.invoke('workspace-layout:read', scope),
+    save: (scope, revision, document) => ipcRenderer.invoke('workspace-layout:save', scope, revision, document),
+    watch: scope => ipcRenderer.invoke('workspace-layout:watch', scope),
+    unwatch: scope => ipcRenderer.invoke('workspace-layout:unwatch', scope)
+  },
   preferences: {
     get: (key, fallback) => ipcRenderer.invoke('preferences:get', key, fallback),
     set: (key, value) => ipcRenderer.invoke('preferences:set', key, value),

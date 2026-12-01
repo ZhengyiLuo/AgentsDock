@@ -630,6 +630,12 @@ export interface AgentsDockAPI {
     put(scope: WorkspaceProfileScope, item: PinnedItem): Promise<PinnedItem[]>
     remove(scope: WorkspaceProfileScope, sessionId: string, itemId: string): Promise<PinnedItem[]>
   }
+  workspaceLayouts: {
+    read(scope: WorkspaceProfileScope): Promise<import('./workspace-layout').WorkspaceSnapshot | null>
+    save(scope: WorkspaceProfileScope, revision: number, document: import('./workspace-layout').WorkspaceDocument): Promise<{ snapshot: import('./workspace-layout').WorkspaceSnapshot; conflict: boolean }>
+    watch(scope: WorkspaceProfileScope): Promise<void>
+    unwatch(scope: WorkspaceProfileScope): Promise<void>
+  }
   preferences: {
     get<T>(key: string, fallback: T): Promise<T>
     set<T>(key: string, value: T): Promise<void>

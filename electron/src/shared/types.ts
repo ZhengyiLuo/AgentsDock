@@ -2609,6 +2609,7 @@ export interface NativeFileRef {
 }
 
 export interface AppEventMap {
+  'server:workspace-layout': import('./workspace-layout').WorkspaceNotice
   'provider-usage:changed': { profileId: string; profileGeneration: number; serverIdentity?: string | null; sessionId: string; backend: 'codex' | 'claude' }
   'side-chat:changed': { profileId: string; profileGeneration: number; sessionId: string; revision: number; sideChatId?: string }
   'app:storage': { full: boolean }

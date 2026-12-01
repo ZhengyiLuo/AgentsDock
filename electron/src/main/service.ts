@@ -5231,6 +5231,36 @@ export class AppService {
     this.cache.putPreference(this.captureScope().namespace, key, value)
     if (key === 'selectedSessionId') this.focusedSessionId = typeof value === 'string' ? value : null
   }
+  private workspaceLayoutWatch: { key: string; stop: () => void } | null = null
+  async workspaceLayout(expected: WorkspaceProfileScope) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const snapshot = await scope.client.workspaceLayout()
+    this.assertCurrentScope(scope)
+    return snapshot
+  }
+  async saveWorkspaceLayout(expected: WorkspaceProfileScope, revision: number, document: import('../shared/workspace-layout').WorkspaceDocument) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const result = await scope.client.saveWorkspaceLayout(revision, document)
+    this.assertCurrentScope(scope)
+    return result
+  }
+  watchWorkspaceLayout(expected: WorkspaceProfileScope) {
+    const scope = this.requireWorkspaceScope(expected)
+    const key = JSON.stringify(expected)
+    this.workspaceLayoutWatch?.stop()
+    this.workspaceLayoutWatch = { key, stop: scope.client.watchWorkspaceLayout(snapshot => {
+      try { this.assertCurrentScope(scope); this.emit('server:workspace-layout', { ...expected, snapshot }) } catch { /* old profile */ }
+    }) }
+  }
+  unwatchWorkspaceLayout(expected: WorkspaceProfileScope) {
+    if (this.workspaceLayoutWatch?.key === JSON.stringify(expected)) {
+      this.workspaceLayoutWatch.stop(); this.workspaceLayoutWatch = null
+    }
+  }
   scopedPreference<T>(expected: WorkspaceProfileScope, key: string, fallback: T): T {
     return this.cache.preference(this.requireWorkspaceScope(expected).namespace, key, fallback)
   }
