@@ -1,3 +1,3 @@
-.workspace-sync-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; font-size: 12px; background: var(--surface-secondary, #29282c); border-bottom: 1px solid var(--border, #5554); }
+.workspace-sync-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; font-size: 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .workspace-sync-notice > span { flex: 1 1 240px; }
 .workspace-sync-notice button { padding: 5px 9px; border-radius: 6px; white-space: nowrap; }
