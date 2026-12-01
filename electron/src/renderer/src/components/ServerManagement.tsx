@@ -43,6 +43,7 @@ export function ServerManagement({ addRequest = 0, manageRequest = 0, activeServ
   const [testedHealth, setTestedHealth] = useState<Health | null>(null)
   const [testError, setTestError] = useState<string | null>(null)
   const [activationError, setActivationError] = useState<{ profileId: string; message: string } | null>(null)
+  const [removalError, setRemovalError] = useState<{ profileId: string; message: string } | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
   const [tokenCopy, setTokenCopy] = useState<{ profileId: string; failed: boolean } | null>(null)
   const [tokenPreviewRevisions, setTokenPreviewRevisions] = useState<Record<string, number>>({})
@@ -257,12 +258,13 @@ export function ServerManagement({ addRequest = 0, manageRequest = 0, activeServ
       useAppStore.getState().setModal('settings', false)
       useAppStore.getState().setModal('appSettings', false)
     } catch (error) {
+      if (!useAppStore.getState().profiles.some(profile => profile.id === profileId)) return
       trackEvent('server_switched', { success: false })
       const detail = errorMessage(error)
       setActivationError({ profileId, message: detail })
       useAppStore.getState().setError(detail)
     } finally {
-      setBusy(null)
+      setBusy(current => current === `switch:${profileId}` ? null : current)
     }
   }
 
@@ -272,14 +274,17 @@ export function ServerManagement({ addRequest = 0, manageRequest = 0, activeServ
       return
     }
     invalidateTest()
+    setRemovalError(null)
     setBusy(`remove:${profile.id}`)
     try {
       const removed = await useAppStore.getState().removeServer(profile.id)
-      if (!removed) return
+      if (!removed) throw new Error(useAppStore.getState().error || 'The connection could not be removed. Retry removing it.')
       if (draft?.profileId === profile.id) setDraft(null)
       setConfirmRemoveId(null)
     } catch (error) {
-      useAppStore.getState().setError(errorMessage(error))
+      const message = errorMessage(error)
+      setRemovalError({ profileId: profile.id, message })
+      useAppStore.getState().setError(message)
     } finally {
       setBusy(null)
     }
@@ -384,10 +389,11 @@ export function ServerManagement({ addRequest = 0, manageRequest = 0, activeServ
                 className={confirmRemoveId === profile.id ? 'danger-button server-management-remove' : 'quiet-button server-management-remove'}
                 aria-label={t("ui.ServerManagement.remove_6f8460e", { "filename": String(profile.name) })}
                 title={t('serverProfile.removeHint')}
-                disabled={mutationBusy || Boolean(switchingProfileId)}
+                disabled={mutationBusy && !busy?.startsWith('switch:')}
                 onClick={() => void remove(profile)}
               >{working ? <LoaderCircle className="spin" size={12} /> : confirmRemoveId === profile.id ? t('serverProfile.confirmRemove') : <><Trash2 size={13} /> {t('serverProfile.remove')}</>}</button>
             </div>
+            {removalError?.profileId === profile.id && <p className="field-error" role="alert">{removalError.message}</p>}
             {draft?.profileId === profile.id && editor}
             {current && activeServerControls}
           </div>}

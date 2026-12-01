@@ -1,3 +1,4 @@
+import { parseWorkspaceSnapshot, type WorkspaceSnapshot, type WorkspaceDocument } from '../shared/workspace-layout'
 import { createReadStream, openAsBlob } from 'node:fs'
 import NativeWebSocket from 'ws'
 import { CODE_INTELLIGENCE_PROTOCOL, codeIntelligenceLanguage, parseCodeIntelligenceStatus, type CodeIntelligenceLanguage, type CodeIntelligenceStatus } from '../shared/code-intelligence'
@@ -331,6 +332,45 @@ export class TeamHubBootstrapTransportError extends Error {
 }
 
 export class AgentServerClient {
+  async workspaceLayout(): Promise<WorkspaceSnapshot | null> {
+    try { return parseWorkspaceSnapshot(await this.privilegedNativeRequest('/api/workspace-layout')) }
+    catch (error) { if (error instanceof ServerError && error.status === 404) return null; throw error }
+  }
+  async saveWorkspaceLayout(revision: number, document: WorkspaceDocument): Promise<{ snapshot: WorkspaceSnapshot; conflict: boolean }> {
+    try {
+      const snapshot = parseWorkspaceSnapshot(await this.privilegedNativeRequest('/api/workspace-layout', {
+        method: 'PUT', body: JSON.stringify({ expected_revision: revision, document })
+      }))
+      return { snapshot, conflict: false }
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 409) return { snapshot: parseWorkspaceSnapshot(error.detail), conflict: true }
+      throw error
+    }
+  }
+  watchWorkspaceLayout(onSnapshot: (snapshot: WorkspaceSnapshot) => void): () => void {
+    const configuration = this.configuration
+    const endpoint = new URL(configurationURL(configuration, '/api/workspace-layout/events'))
+    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
+    let stopped = false, delay = 500
+    let socket: WebSocket | null = null, retry: NodeJS.Timeout | null = null
+    const stop = (): void => { stopped = true; if (retry) clearTimeout(retry); socket?.close(); configuration.transports.delete(stop) }
+    const connect = (): void => {
+      if (stopped) return
+      const current = new WebSocket(endpoint, ['agentsdock.workspace-layout.v1', ...agentTokenWebSocketProtocols(configuration.token)])
+      socket = current
+      current.addEventListener('message', event => {
+        if (stopped || socket !== current) return
+        try { const snapshot = parseWorkspaceSnapshot(JSON.parse(String(event.data))); delay = 500; onSnapshot(snapshot) } catch { current.close() }
+      })
+      current.addEventListener('error', () => current.close())
+      current.addEventListener('close', () => {
+        if (stopped || socket !== current) return
+        retry = setTimeout(connect, delay); delay = Math.min(10000, delay * 2)
+      })
+    }
+    configuration.transports.add(stop); connect(); return stop
+  }
+
   private readonly placeholderClientId?: string
   private configuration: ClientConfiguration
   private readonly historyProjectionRevisions = new Map<string, string>()
@@ -3435,6 +3475,7 @@ function isPrivilegedNativeControlTarget(
     || !target.pathname.startsWith(`${serverPrefix}/api/`)
   ) return false
   const path = target.pathname.slice(serverPrefix.length)
+  if (path === '/api/workspace-layout') return !target.search && (method === 'GET' || method === 'PUT')
   if (path === '/api/connection-addresses') return !target.search && method === 'GET'
   if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/claude\/goal$/.test(path)) {
     return !target.search && (method === 'PUT' || method === 'DELETE')

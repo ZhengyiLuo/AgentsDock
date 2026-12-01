@@ -908,6 +908,7 @@ body.column-resizing { cursor: col-resize; user-select: none; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
 .markdown p { margin: 0 0 11px; white-space: normal; }
+.markdown img { max-width: 100%; height: auto; }
 .message-row.user .markdown p { white-space: pre-line; }
 .markdown h1, .markdown h2, .markdown h3 { margin: 20px 0 8px; color: #fafaf8; line-height: 1.3; letter-spacing: 0; }
 .markdown h1 { font-size: 19px; }
@@ -1729,8 +1730,8 @@ button.tool-event-toggle:hover { background: #242424; }
 .send-button:disabled { color: #717171; background: #343434; }
 .stop-button { height: 30px; padding: 0 9px; color: #f3aeaa; background: #392322; border: 1px solid #57302e; font-size: var(--text-size-label); }
 .activity-ring { width: 8px; height: 8px; border: 2px solid #ff716c; border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
-.steering-pending { height: 30px; display: inline-flex; align-items: center; gap: 6px; color: #d7bc73; font-size: var(--text-size-meta); white-space: nowrap; }
-.steering-pending .activity-ring { width: 9px; height: 9px; border-color: #d7bc73; border-top-color: transparent; }
+.steering-pending { height: 30px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
+.steering-pending .activity-ring { width: 9px; height: 9px; border-color: currentColor; border-top-color: transparent; }
 .attachment-shelf { display: flex; gap: 7px; padding: 2px 4px 7px; overflow-x: auto; }
 .attachment-chip { width: 190px; height: 48px; position: relative; display: flex; align-items: center; gap: 8px; overflow: hidden; padding: 5px 7px; background: #2c2c2c; border: 1px solid #393939; border-radius: 7px; }
 .attachment-chip.pending { background: color-mix(in srgb, var(--accent) 5%, #292929); border-color: color-mix(in srgb, var(--accent) 28%, #393939); }
@@ -2546,10 +2547,6 @@ button.tool-event-toggle:hover { background: #242424; }
 .update-toast strong, .update-toast span { overflow-wrap: anywhere; }
 .update-toast span { color: #aebed0; font-size: var(--text-size-label); }
 .update-toast .primary-button, .update-toast .icon-button { flex: none; -webkit-app-region: no-drag; }
-.coordinated-update-gate { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: #111b25e8; -webkit-app-region: no-drag; }
-.coordinated-update-gate-card { max-width: 460px; display: grid; gap: 12px; padding: 24px; color: #e8f3ff; background: #202b37; border: 1px solid #38526d; border-radius: 12px; box-shadow: 0 18px 50px #0009; }
-.coordinated-update-gate-card span { overflow-wrap: anywhere; }
-.coordinated-update-gate-card small { color: #aebed0; line-height: 1.5; }
 .emergency-toast { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; color: #ffe1df; background: #44201f; border: 1px solid #9a4541; border-radius: 8px; box-shadow: 0 12px 30px #0009; pointer-events: auto; -webkit-app-region: no-drag; }
 .emergency-toast > svg { flex: none; margin-top: 2px; color: #ff7772; }
 .emergency-toast > div { min-width: 0; flex: 1; display: grid; gap: 3px; }
@@ -3616,3 +3613,12 @@ button.tool-event-toggle:hover { background: #242424; }
 }
 .codex-endpoint-pending button:hover { background: var(--surface-3); }
 .codex-endpoint-pending button:disabled { opacity: .55; cursor: default; }
+
+.update-install-progress { align-items: flex-start; }
+.update-install-progress ul { margin: 6px 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.update-install-progress li { display: grid; gap: 2px; min-width: 0; }
+.update-install-progress small { color: var(--muted); }
+
+/* Delivery progress belongs to the message, without warning styling. */
+.queue-sending { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .queue-sending .spin { animation: none; } }

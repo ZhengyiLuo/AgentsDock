@@ -4337,13 +4337,13 @@ describe('Composer', () => {
 
     try {
       await waitFor(() => expect(runNow).toHaveBeenCalledExactlyOnceWith('chat-1', instruction.queued_id))
-      expect(instructionRow().getByRole('button', { name: 'Send now' })).toBeDisabled()
-      expect(screen.getByText('Sending now…')).toBeInTheDocument()
+      expect(instructionRow().queryByRole('button', { name: 'Send now' })).not.toBeInTheDocument()
+      expect(instructionRow().getByText('Sending…')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
       expect(useAppStore.getState().snapshots['chat-1'].queuedTurns).toMatchObject([unrelated, instruction])
       expect(useAppStore.getState().sessions[0].codex_goal).toEqual(goalSession.codex_goal)
 
-      fireEvent.click(instructionRow().getByRole('button', { name: 'Send now' }))
+      fireEvent.click(instructionRow().getByText('Sending…'))
       fireEvent.keyDown(editor, { key: 'Enter', metaKey: true })
       expect(runNow).toHaveBeenCalledTimes(1)
       expect(list).not.toHaveBeenCalled()
@@ -4356,7 +4356,7 @@ describe('Composer', () => {
       })
     }
 
-    await waitFor(() => expect(screen.queryByText('Sending now…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
     expect(useAppStore.getState().turnAdmissionTokens['chat-1']).toBeUndefined()
     expect(useAppStore.getState().sessions[0].codex_goal).toEqual(goalSession.codex_goal)
     expect(useAppStore.getState().activeSessionIds.has('chat-1')).toBe(true)
@@ -4518,8 +4518,11 @@ describe('Composer', () => {
     // The pre-delivery fence arrives over the event stream before the HTTP acknowledgement.
     act(() => useAppStore.setState(state => ({ snapshots: { ...state.snapshots,
       [session.id]: { ...state.snapshots[session.id], queuedTurns: [fenced] } } })))
-    expect(screen.getByText('Waiting for Claude’s confirmation…')).toBeInTheDocument()
-    expect(screen.getByText('Waiting for provider confirmation…')).toBeInTheDocument()
+    expect(screen.getAllByText('Sending…')).toHaveLength(1)
+    expect(screen.queryByText('Waiting for Claude’s confirmation…')).not.toBeInTheDocument()
+    expect(screen.queryByText('Waiting for provider confirmation…')).not.toBeInTheDocument()
+    expect(document.querySelector('.composer-actions .steering-pending')).toBeNull()
+    expect(screen.getByText('Sending…').closest('.queued-row')).not.toBeNull()
     expect(screen.queryByText('Delivery unconfirmed — review before retrying')).not.toBeInTheDocument()
     expect(screen.queryByText('Paused')).not.toBeInTheDocument()
     expect(view.container.querySelector('.queued-row')).not.toHaveClass('paused')
@@ -4531,7 +4534,7 @@ describe('Composer', () => {
       if (outcome === 'accepted') accept()
       else reject(new Error('Claude delivery acknowledgement failed'))
     })
-    await waitFor(() => expect(screen.queryByText('Waiting for provider confirmation…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
     expect(screen.queryByText('Waiting for Claude’s confirmation…')).not.toBeInTheDocument()
     expect(screen.getAllByText('Delivery unconfirmed — review before retrying')).toHaveLength(outcome === 'failed' ? 2 : 1)
     expect(runNow).toHaveBeenCalledTimes(1)
@@ -5247,15 +5250,14 @@ describe('Composer', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send now' }))
 
-    expect(screen.getByRole('button', { name: 'Send now' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Send now' })).toHaveAttribute('title', 'A queued turn action is already in progress')
-    expect(screen.getAllByText('Starting…').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Send now' })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Sending…')).toHaveLength(1)
     expect(runNow).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: 'Send now' }))
+    await user.click(screen.getByText('Sending…'))
     expect(runNow).toHaveBeenCalledTimes(1)
 
     await act(async () => accept())
-    await waitFor(() => expect(screen.queryByText('Starting…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
   })
 
   it('keeps the running Stop control in the trailing action rail and keyboard reachable during a pending steer', async () => {
@@ -5284,7 +5286,7 @@ describe('Composer', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send now' }))
 
-    expect(screen.getByText('Sending now…').closest('[role="status"]')).toHaveClass('steering-pending')
+    expect(screen.getByText('Sending…').closest('[role="status"]')).toHaveClass('queue-sending')
     const stop = screen.getByRole('button', { name: 'Stop' })
     const actions = stop.closest('.composer-actions')
     expect(actions).not.toBeNull()
@@ -5296,7 +5298,7 @@ describe('Composer', () => {
     expect(stop).toHaveFocus()
 
     await act(async () => accept())
-    await waitFor(() => expect(screen.queryByText('Sending now…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
   })
 
   it('keeps a handoff wait beside the draft without a global toast and retries once', async () => {

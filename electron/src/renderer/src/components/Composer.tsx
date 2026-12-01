@@ -2449,9 +2449,9 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
           {session.backend === 'gemini' && !window.agentsDock.sharedChat && <GeminiPermissionMenu session={session} running={running} open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen} />}
         </div>
         <div className="composer-actions">
-          {(steeringPending || admitting) && <span className="steering-pending" role="status"><span className="activity-ring" /><span className="steering-pending-label">{
+          {(steeringPending || admitting) && !(steeringScope && pendingSteeringQueuedId(steeringScope)) && <span className="steering-pending" role="status"><span className="activity-ring" /><span className="steering-pending-label">{
             steeringPending || pendingSubmissionMode === 'steer'
-              ? running ? session.backend === 'claude' ? t("composer.waitingClaudeConfirmation") : t("ui.Composer.Composer.sending_now_2e3b74f") : t("ui.Composer.Composer.starting_bbe5fc3")
+              ? running ? t("composer.sending") : t("ui.Composer.Composer.starting_bbe5fc3")
               : pendingSubmissionMode === 'queue'
                 ? t('timeline.ui.waitingToStart')
                 : running
@@ -4530,9 +4530,7 @@ function QueuedRow({ profileId, profileGeneration, steeringScope, turn, sourceSe
     if (await loadMessageBody() != null) setExpandedBody(bodyIdentity)
   }
   const awaitingConfirmation = steeringPending && pendingSteeringQueuedId(steeringScope) === turn.queued_id
-  const pausedLabel = awaitingConfirmation
-    ? t('composer.waitingProviderConfirmation')
-    : turn.paused !== true
+  const pausedLabel = awaitingConfirmation || turn.paused !== true
     ? null
     : turn.pause_reason === 'delivery_uncertain'
       ? 'Delivery unconfirmed — review before retrying'
@@ -4696,7 +4694,9 @@ function QueuedRow({ profileId, profileGeneration, steeringScope, turn, sourceSe
         ? <small>{securePeerDelivery ? `Encrypted peer delivery · position ${turn.position ?? 'pending'} · starts automatically` : t('ui.composer.deliveryPosition', { position: turn.position ?? t("ui.Composer.QueuedRow.pending_62a2fed") })}</small>
         : pausedLabel && <small>{pausedLabel}</small>}
     </span>
-    {promoted
+    {awaitingConfirmation
+      ? <div className="queue-actions"><span className="queue-sending" role="status"><LoaderCircle className="spin" size={13} aria-hidden="true" />{t('composer.sending')}</span></div>
+      : promoted
       ? <div className="queue-actions"><span className="queue-starting-label">{securePeerDelivery ? 'Starting…' : t("ui.Composer.QueuedRow.starting_bbe5fc3")}</span></div>
       : scheduledJob
       ? <div className="queue-actions"><button

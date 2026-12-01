@@ -1,5 +1,180 @@
 # Public development log
 
+## 2026-11-30 — Retain Send now through provider startup
+
+- Replace the provider-starting retry response with durable acceptance of the selected queued message. Keep it first in the queue and complete its Send now through the existing coordinator when the native provider becomes ready; normal completion also drains the accepted message.
+- Readiness callbacks preserve the exact owner and selected row, honor Stop/removal, coalesce duplicate callbacks and do not retry uncertain delivery. Existing native steering remains responsible for preserving child work.
+- Validation: 112 queue/steering tests passed, including automatic readiness delivery exactly once and cancellation by explicit Stop. Native Electron exercised one Send now click through authenticated production HTTP, retained it without the retry toast, and invoked the delivery path once on readiness. Provider acceptance was synthetic; live-provider latency remains unmeasured. No deployment or production restart.
+
+## 2026-11-30 — Side-chat identity and synced desktop workspaces
+
+- Append the side-chat developer context to the actual Codex child thread after fork/resume. Native fork settings alone did not reliably replace inherited parent identity. A live disposable Codex chat identified itself as a side chat on first use and after resuming the same native thread; the parent and history were preserved.
+- Store workspace definitions per server and stream changes to connected desktop clients. Sync tab order, names, layouts and chat pane assignments; retain active focus, pane proportions, file tabs and drafts locally. Offline edits stay on-device. Concurrent revisions expose Keep this device / Use synced layout / Keep both without blocking chat use.
+- Validation: 33 side adapter tests and shared-layout revision/restart/conflict checks passed. Two isolated native Electron profiles exercised authenticated production HTTP and websocket paths: UI-created tabs propagated in both directions; offline edits survived; a concurrent persisted revision displayed conflict choices; Keep both converged on both clients. The concurrent remote edit was seeded while the isolated server was stopped. No production services changed.
+
+## 2026-11-30 — Hide current Codex goal continuation metadata
+
+- Recognize the native goal continuation format that references `goal_objective`, alongside the older embedded-objective format. Typed runtime context is omitted from new history imports; user-authored quotations remain visible.
+- Repair already-imported entries using the original rollout and ledger proof, including the importer-inferred `user` origin that previously prevented repair. The display projection preserves the stored transcript and real user messages.
+- Validation: 21 history/projection tests, 16 repair-cache tests and 52 renderer/shared tests passed; TypeScript and production compilation passed. A native offscreen Electron run through authenticated isolated AgentsServer HTTP/websocket transport showed the continuation answer with no internal goal prompt or token budget. Provider records were synthetic; the affected production chat has not been retested with the patch.
+- Source fix only in this pass; no production restart, server deployment or public release.
+
+## 2026-11-29 — Compact Force Send progress
+
+- Codex and Claude now show one neutral spinner and “Sending…” beside the exact queued message while its delivery is pending. The duplicate footer confirmation label and warning-colored queue subtitle are removed. Stop stays available, and genuine delivery uncertainty remains visible after failure.
+- Validation: all 282 Composer tests passed, including goal steering, duplicate-send prevention, keyboard Stop access and delivery failure. TypeScript and production compilation passed. Two repeated sends passed through the production Electron UI/preload/IPC and authenticated isolated AgentsServer queue routes; the native offscreen app was visually checked in dark/wide and light/narrow layouts. Provider acknowledgements were synthetic; this validates presentation and queue integration, not live-provider latency or native-client parity.
+- Local package: Apple Silicon Developer ID build `1.0.12-beta.10+local.d8603f11`, build `1283.1`, from committed source `d8603f11`. Bundle audit and strict signature verification passed. The packaged ASAR passed two repeated Force Send interactions through offscreen native Electron and authenticated isolated server routes, with synthetic provider acknowledgements. This did not test Gatekeeper or live-provider latency. Automatic updates are disabled for this local build; no installed app replacement, server change or public release.
+
+## 2026-11-29 — Accepted beta.10 desktop/server packages
+
+- Artifact source `de14c2f91a5cb4f00dcbeb0e5f5b0d432d0d7092`, version `1.0.12-beta.10`, native build 1283. No product changes after that source was committed.
+- [Desktop preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46306683492) passed on universal macOS, Windows x64, Linux x64 and Linux ARM64. All 16 private release asset digests match checksum inventory `353fdce5c6377e8b0d89717ac20e7a521fcd218703855b927e86d0fca38723d1`. Existing Mac signing/notarization was preserved; Windows remains unsigned.
+- [Native paired npm checks](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46306685788) passed on Mac and Linux. Original Actions ZIP digests, source/version, CLI receipt and signed runtime descriptor were independently checked. Signed descriptor SHA-256: `e1be9731bf65428bb3e93e17f84245bb00cc961bdbc2a3723e9674867c397f38`.
+- Two isolated native UI journeys loaded the exact signed Mac ASAR through stock Electron, using production main/preload/renderer and local profile persistence. Passed notice dismissal and per-server explanations, offline connection removal, and removal while the real switch IPC reply was deliberately delayed. Releasing the late reply did not restore the deleted connection. Synthetic update status was used; no production server or provider was called. The app signature and ASAR digest remained unchanged after testing.
+- [Mac upgrade/recovery run](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46308225463) passed all 11 scoped jobs; [Linux rollback/retry run](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46308227274) passed both jobs. Verified all 13 original artifact ZIPs and 31 reports against GitHub digests and candidate receipt `aafd1ef7a4c33e0e487e6a26c3dda9ec80b792ad7288e30e6a9c1f282a46824b`.
+- These are scoped beta receipts, not full production acceptance. Reports retain `publicationEligible:false`, `releaseAcceptance:false`, and eight explicitly blocked checks. Live provider chat, populated native history, actual busy/queued provider upgrades, pairing/optional-dependency interaction, logout/reboot, Mac post-takeover rollback and Windows native updater acceptance remain unverified.
+- Published the exact accepted bytes: [matched npm publisher](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46309717929) and [desktop publisher](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46310835408) passed. The signed legacy server bridge is public at `ZhengyiLuo/AgentsServer` tag `v1.0.12-beta.10`. Both desktop repositories expose the same 16 accepted assets; canonical tag resolves to the frozen artifact source above.
+- Independently verified both public npm tarballs against accepted SHA-256 hashes, fresh installed CLI/runtime versions and exact dependency, and CLI help in isolated state with lifecycle scripts disabled. Both npm `beta` tags are `1.0.12-beta.10`; stable `latest` remains `1.0.11`. Canonical and mirror stable desktop latest remain `v1.0.11`.
+- [Public beta download](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.12-beta.10) and mirror pages returned anonymous HTTP 200. The actual universal Mac ZIP download followed redirects to HTTP 200 (221,311,935 bytes). No installed app, live server, provider credential or server work was changed by publication. Layout sync remains deferred to the next change.
+
+## 2026-11-29 — Remove a server while its switch reply is outstanding
+
+The native pending-switch journey found an additional renderer failure: main had already changed profile authority, so removal retried a draft save against the retired workspace and failed before invoking local removal. Removal now reuses the original switch draft-save promise. It still waits for an unfinished save, supersedes the switch, and ignores the late reply; a real save failure is not swallowed. Finished superseded transitions release their workspace bookkeeping.
+
+Validation: 6,093 Electron tests passed (6 skipped), TypeScript passed, and the compiled native UI removed AIR while the real switch IPC reply was deliberately delayed. Persisted removal survived release of that reply. The fixture used synthetic update status and isolated local profiles, not a production server. Signed-package replay is pending.
+
+## 2026-11-29 — Beta.10 candidate integration corrections
+
+Full source CI rejected the first private candidate for Chinese terminology and an outdated notice-stack assertion. Replaced the three new uses of 聊天 with the established 对话 terminology and updated the assertion to include the new dismissible notice while preserving emergency/storage ordering. Both suites passed (10 tests). Cancelled the first desktop/native preparation; no public beta.10 assets or npm versions were published. New signed artifacts will be prepared from the corrected committed source.
+
+## 2026-11-29 — Remove unreachable connections during update waits
+
+- Local connection removal remains available during a pending server switch.
+  Removing that switch's target supersedes its late response and restores the
+  remaining workspace. Removal failures appear beside the affected connection.
+- Coordinated installation drops removed profiles from both readiness counts
+  and its durable plan, including when an old update response arrives late.
+  Removal does not contact the deleted server or cancel remote work.
+- Validation: 150 focused coordinator, connection-management and notice tests;
+  targeted store race regression; TypeScript checking and compilation passed.
+  An isolated native Electron run clicked Remove on an unreachable connection
+  and verified persisted deletion through production IPC, service and settings.
+  Update-status inputs were synthetic. Exact beta.10 package checks are pending.
+
+## 2026-11-29 — Dismissible update progress with server wait reasons
+
+- Replaced the full-screen installing overlay with a dismissible notice in the
+  existing notice area. Hiding progress does not cancel an update or restart
+  server work. Repeated progress events keep it hidden; a later installation
+  attempt shows a new notice. Settings remains available.
+- Forwarded live server blocker counts and preparation phase into coordinated
+  update records. The notice and Settings show running chats, queued turns,
+  background tasks and server changes when waiting for idle. Offline servers
+  retain their connection explanation; missing counts are not treated as zero.
+  Counts clear after loss of contact or a response that no longer supplies them.
+- Validation: 133 focused coordinator/settings/notice tests passed across the
+  affected suites; TypeScript checking and production compilation passed.
+  An isolated compiled Electron run exercised native mouse dismissal, later
+  progress events, opening Settings, a second attempt and narrow light/dark
+  presentation. The updater status was synthetic over native IPC; no provider,
+  live-server update or native installer was exercised by that UI check.
+- Availability: source fix and local compilation only. Existing public beta.9
+  files and installed apps remain unchanged. This change explains and hides the
+  wait; it does not change update ordering or force/cancel server operations.
+
+## 2026-11-28 — Verified beta.9 desktop/server candidate
+
+- Accepted package source `caf04593e0f1a80224e756d169af08aedd3b1991`, version
+  `1.0.12-beta.9`, native build 1279. Includes PR #190's bounded workspace
+  dragging and the completed sending, connection, multiple Side chat, file/chat
+  split and Codex imported-history fixes from the preceding candidate.
+- [Native package preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46231514472)
+  passed on universal macOS, Linux x64/ARM64 and Windows x64. Mac packages are
+  signed and notarized; Windows follows the existing unsigned policy. All 16
+  assets agree with checksum inventory
+  `ef919ba3e1cf332b42ed24ae999469ed9a1eaf021828f2164f54e626a85b84bf`.
+- [Matched npm native acceptance](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46231517304)
+  passed on macOS and Linux, including installed runtime, repeated installation,
+  service lifecycle and cache independence. Original artifact ZIP digests and
+  report source/version identities were independently checked.
+- Seven isolated checks loaded the exact signed Mac package's main, preload and
+  renderer through offscreen Electron, using production IPC, authenticated
+  server routes and persistence. Passed workspace drag bounds and wheel scroll,
+  light/dark file/chat layouts, automatic Send now after Stop cleanup for both
+  providers, acknowledgement waiting, Side chat sizing and disconnected server
+  controls. Provider callbacks were synthetic; this is not live-provider or
+  Gatekeeper acceptance. Existing provider credentials were unchanged.
+- The screenshot's Claude separate-turn rejection is absent from the signed
+  runtime. Requests now retain automatic delivery when Claude becomes ready.
+  This requires the paired server update. Live Claude latency and interruption
+  parity remain unverified because the available test sign-in is expired.
+- All eleven Mac jobs in [upgrade/recovery rehearsal](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46233010290)
+  and both [Linux rollback jobs](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46233012631)
+  passed on attempt 1. Independently verified all 13 original artifact archive
+  digests and all 31 reports against the frozen source and candidate receipt.
+  Eight checks retain blocked full acceptance: populated provider history,
+  actual busy/queued provider work, interactive setup and logout/reboot remain
+  unobserved. Reports preserve publicationEligible/releaseAcceptance false;
+  native Windows updater acceptance is also not established.
+- [Matched npm publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46234179064)
+  passed, publishing both `agentsdock` and `@agentsdock/server`. Their public
+  archive bytes match the accepted receipts; both `beta` tags are beta.9 and
+  both stable `latest` tags remain 1.0.11. A fresh isolated scripts-disabled
+  registry installation and installed CLI help passed.
+- [Desktop publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46234843521)
+  reverified all four native platforms and published the unchanged build 1279
+  to the [canonical release](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.12-beta.9)
+  and [legacy desktop feed](https://github.com/ZhengyiLuo/AgentsDock-Releases/releases/tag/v1.0.12-beta.9).
+  Both public pages respond anonymously, all 16 assets on each feed match the
+  accepted checksum inventory, and the source tag resolves to the frozen source.
+  The [signed server bridge](https://github.com/ZhengyiLuo/AgentsServer/releases/tag/v1.0.12-beta.9)
+  is public with identical runtime contents and executable permissions. Stable
+  desktop feeds remain 1.0.11. No existing installation or production server
+  was changed. The provider and migration acceptance limitations above remain.
+
+## 2026-11-27 — Prepare beta.8 Mac candidate and verify desktop controls
+
+- Frozen product source: `71b179a39e35688da75b1ca743d17b44c9c120e3`;
+  matched app/server `1.0.12-beta.8`, native build 1278. PRs #189 and #188
+  integrate the fixes into main. The earlier beta.8 preparation source was
+  rejected before staging after CSS token validation failed; only the corrected
+  source is used by the candidate drafts.
+- The macOS package passed signing, notarization and native bundle verification
+  in [desktop preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46110117619).
+  Its original packaged main/preload/renderer were then loaded offscreen by
+  stock Electron against the exact signed server runtime in isolated state.
+  Repeated file/chat splits, left/right placement, narrow widths, dark/light
+  appearance and the compact blocked-goal explanation passed.
+- The same packaged app/server passed selected-message delivery after controlled
+  Stop cleanup for Codex and Claude, and two delayed Claude acknowledgements
+  on the same parent run. Provider callbacks were synthetic. A test-only
+  synchronization race initially checked the durable delivery fence before
+  the request reached the server; waiting for that event resolved the probe
+  without changing packaged bytes. These checks do not establish live Claude
+  interruption parity or acknowledgement latency.
+- [Fresh native CLI acceptance](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46110202315)
+  passed on macOS and Linux. Original report archives match their Actions
+  digests and exact source/runtime/CLI pins. Reports retain their explicit
+  provider-chat, populated-history, reboot and busy-update limitations.
+- All four platform builds passed in preparation attempt 2. ARM Linux passed
+  on an unchanged retry after an existing mailbox UI test failed in attempt 1;
+  that same suite passed locally and in source CI. The final 16-file draft
+  inventory matches its asset digests and the locally exercised Mac package.
+- All eleven scoped Mac jobs in [upgrade rehearsal](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46111733369)
+  and both [Linux rollback jobs](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46111735340)
+  completed successfully. The original 13 artifact archives match their Actions
+  digests; all 31 reports retain the exact source and candidate receipt pins.
+  Six upgrade reports, fresh setup and busy drain still explicitly mark full
+  acceptance blocked: native provider history, actual active/queued work,
+  provider chat, interactive setup and logout/reboot remain unobserved.
+  All reports keep publicationEligible/releaseAcceptance false.
+- Packaged app checks also covered resize bounds, keyboard resizing, independent
+  Side chat drafts, offline connection save/cancel/removal and last-connection
+  removal for Codex and Claude configurations. Light presentation used an
+  emulated OS preference. No real provider turn was exercised by those checks;
+  live Claude validation requires a renewed test sign-in.
+- Availability: tested local Mac package and private candidate drafts only.
+  No public release, installed-app replacement or production server restart.
 ## 2026-11-30 — External mailbox release integration
 
 - Integrate scoped external mailbox support with current maintained server
@@ -443,6 +618,24 @@
   storage regressions, media permission composition, TypeScript, production
   Android JavaScript export and regenerated native configuration. Native
   configuration retains the 64 MB AsyncStorage limit and original package ID.
+## Unreleased — Desktop inline image sizing
+
+- Constrain inline Markdown images to their containing content width and retain
+  their aspect ratio. Small images stay at their intrinsic size; code blocks and
+  wide tables keep their independent horizontal scrolling. Addresses the
+  oversized chat-image report in issue #176.
+- Reproduced before the fix in native Electron: a 2,400-pixel-wide image rendered
+  at full width inside a 756-pixel message. After the fix it fits that message;
+  list and blockquote images respect their narrower containing blocks.
+- Verification: the new three-test style guard failed before the fix and passed
+  afterward. All 6,041 Electron tests passed with six skipped, plus eight
+  compile/license checks; typecheck and production build passed. Isolated native
+  Electron pointer/keyboard checks exercised dark/light themes, window resizing,
+  narrow split-chat panes, right-panel toggling, wide/small/portrait images, and
+  code/table scrolling.
+  Messages used the real server transport with deterministic content and local
+  image fixtures, without provider inference or production analytics. Native
+  Linux validation remains pending; no release was published.
 
 ## Unreleased — Mobile model inventory parity
 
@@ -566,6 +759,31 @@
   This does not establish that every reported blank-terminal symptom has the
   same cause. Portable process regressions ran on macOS; live Linux acceptance
   remains untested.
+## Unreleased — Finish pending server updates from the installed desktop app
+
+- Keep the existing Settings layout and add **Update servers** when the desktop
+  app is current but paired server updates remain pending. Confirmation names
+  the affected servers and signed target, warns that interrupted operations can
+  repeat, and lets each server proceed independently. No new analytics payload
+  is collected; the existing explicit update-request event is reused.
+- Continue through the native updater/coordinator transport without reinstalling
+  the desktop app. Only capable servers may interrupt and resume supported work;
+  legacy servers retain idle-only updates and get an explicit explanation.
+  Replace an older reservation only after reviewing its exact identity, boot,
+  schedule and version. Refuse changed, installing or newer reservations.
+- Preserve admitted restart request identities across lost responses and retries.
+  Background checks never acquire interruption consent, and consent is cleared
+  when the signed target changes or the operation fails or completes.
+- Verification: coordinator, updater, transport, UI and localization regressions
+  cover explicit confirmation, cancellation, repeated clicks, legacy idle
+  behavior, stale reservations and restart recovery. After integrating current
+  main, 6,004 Electron tests passed (6 skipped), plus 8 compile/license checks;
+  TypeScript checks and production compilation passed. Native end-to-end acceptance
+  of the new button remains pending because OS credential access blocked the
+  isolated packaged app's connection. Earlier API-triggered update checks do
+  not count as acceptance of this UI workflow.
+- Availability: source and an isolated ad-hoc QA package only. No server/mobile
+  source changes, production deployment or release publication are included.
 
 ## Unreleased — Account-scoped model inventories and explicit checks
 
@@ -1091,6 +1309,29 @@
   No provider request is needed. No Windows/Linux native, real WAN, or exhaustive
   shell/password-program acceptance is claimed. Source and local test runtime
   only; no release, mobile change or production-server deployment.
+## 2026-11-06 - Reveal same-machine files without downloading them
+
+- Show in folder now reveals an existing original file, or its stored attachment,
+  when the connected server is found by the existing local-server discovery.
+  Previously it downloaded the entire attachment before revealing a temporary
+  copy, even on the server's own machine. Remote servers and missing local
+  files retain the download fallback. Paths come from chat-scoped server
+  metadata; changing servers during lookup cancels the obsolete action.
+- Source `8398a5cb`, local desktop package 0.2.0/build 86, Electron 43.1.1.
+  Focused file regressions, TypeScript, production compilation, existing build
+  checks and Developer ID signature verification passed.
+- Exercised actual offscreen Electron pointer clicks through production IPC,
+  authenticated disposable AgentsServer instances and Finder. The previous
+  package waited for an 8 MiB download with a deliberate two-second transport
+  delay. The corrected compiled and packaged app revealed local originals and
+  stored fallbacks with zero file-body requests; repeated clicks and a separate
+  server identity retained correct behavior. A personal packaged-app repeat
+  reached the native reveal call in 29 ms. Finder selections were verified.
+- Packaged ASAR main, preload and renderer ran under stock Electron with an
+  isolated profile. Discovery home, artifact data and download delay were test
+  fixtures; file transport and Finder were real. No provider invocation or
+  Gatekeeper launch test. Local package only; no installed-app replacement,
+  release, server update or production restart. No server change is required.
 
 ## 2026-11-06 - Clarify Claude context usage and recover failed reads
 
@@ -11128,3 +11369,15 @@ tests. A fresh locally signed QA package was built with the isolated feed, but
 it did not reach the application UI on this machine, so the revised offline
 message and automatic app exit are still unverified in a packaged App. This QA
 package is not a release candidate. The disposable server was restored.
+
+## 2026-11-30 — Integrate recent fixes for 1.0.12-beta.12
+
+Merged the desktop release line back with current main, preserving external mailbox support, and integrated the duplicate-history, inline-image, same-machine file reveal and pending paired-update fixes. Added synced workspace documents with explicit conflict choices, Codex side-thread identity and automatic Send now completion after provider startup. Internal goal context remains filtered with provenance-aware history repair.
+
+Combined TypeScript validation and 781 targeted Electron tests passed. Product acceptance contract tests (100) and installer/package/deploy inventory tests (9) passed after adding workspace-layout import smoke coverage. This is preparation, not an accepted or published build. Native candidate and signing receipts follow separately.
+
+### Goal leak: saved-history recovery
+
+Read-only inspection confirmed the reported old bubble was a typed Codex goal-context record imported as a user message. The candidate correctly hides that exact entry in memory without changing either transcript. A scan concurrent with provider writes could previously cache an incomplete result; incomplete evidence now retries on a later history read while retaining independently proven entries. A regression test appends during the first scan, verifies no destructive projection, then verifies successful recovery on the next read.
+
+17 repair tests, 21 goal-history tests, 15 lifecycle and 32 child-continuation tests passed. The isolated lifecycle harness now loads the actual new readiness helper, and the goal-history test imports correctly under both discovery modes. 63 renderer regression checks passed; workspace conflict notice uses the existing light/dark surface token. Native combined-source workspace sync, queued startup Send now, and goal-context visibility journeys passed through production IPC and authenticated isolated server boundaries. Provider readiness in the Send now UI fixture is synthetic; the read-only real-history check is separate evidence.

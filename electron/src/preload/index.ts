@@ -166,6 +166,7 @@ const api: AgentsDockAPI = {
     install: () => ipcRenderer.invoke('updates:install'),
     cancel: () => ipcRenderer.invoke('updates:cancel'),
     retryServers: profileId => ipcRenderer.invoke('updates:retry-servers', profileId),
+    finishServerUpdate: request => ipcRenderer.invoke('updates:finish-server', request),
     setTrack: track => ipcRenderer.invoke('updates:set-track', track)
   },
   settings: {
@@ -443,6 +444,12 @@ const api: AgentsDockAPI = {
     list: (scope, sessionId) => ipcRenderer.invoke('pins:list', scope, sessionId),
     put: (scope, item) => ipcRenderer.invoke('pins:put', scope, item),
     remove: (scope, sessionId, itemId) => ipcRenderer.invoke('pins:remove', scope, sessionId, itemId)
+  },
+  workspaceLayouts: {
+    read: scope => ipcRenderer.invoke('workspace-layout:read', scope),
+    save: (scope, revision, document) => ipcRenderer.invoke('workspace-layout:save', scope, revision, document),
+    watch: scope => ipcRenderer.invoke('workspace-layout:watch', scope),
+    unwatch: scope => ipcRenderer.invoke('workspace-layout:unwatch', scope)
   },
   preferences: {
     get: (key, fallback) => ipcRenderer.invoke('preferences:get', key, fallback),

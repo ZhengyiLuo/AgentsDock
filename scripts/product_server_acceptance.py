@@ -88,10 +88,12 @@ BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256 = BETA1123_ROOT_NORMALIZING_INSTALLER
 # import checks. Locks, permissions and recovery remain byte-for-byte unchanged.
 # Historical beta/stable pins remain frozen; new bytes cannot impersonate them.
 BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256 = "a2b390dbe702c88e45afba5aff06c03e7d24e5fd3469175064d50fd879e32a55"
+# Beta.12 combines external peers and workspace layouts in the reviewed inventory.
+BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256 = "a4d8d44a346c9a3f9490636c15e6a5d5ceb2e94bf2aee944b1b2585d5a87fffc"
 NPM_BASELINE_VERSIONS = {"stable108": "1.0.8", "beta1085": "1.0.8-beta.5", "beta1101": "1.0.10-beta.1", "stable109": "1.0.9", "stable110": "1.0.10", "beta11112": "1.0.11-beta.12", "stable111": "1.0.11", "beta1121": "1.0.12-beta.1", "beta1122": "1.0.12-beta.2", "beta1124": "1.0.12-beta.4", "beta1126": "1.0.12-beta.6"}
 NPM_BASELINE_TARGETS = {"stable108": ("1.0.9",), "beta1085": ("1.0.9",),
                         "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-                        "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta1126": ("1.0.12-beta.7", "1.0.12")}
+                        "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12")}
 ROLLBACK_STAGES = {"preflight", "start-request", "observe-rollback", "rollback-proof", "preservation",
                    "retry-request", "retry-health", "retry-completion", "retry-verification"}
 
@@ -1480,8 +1482,9 @@ def root_normalization_contract(bundle: Path, receipt: dict) -> str:
                 installers.append(stream.read(2 * 1024 * 1024 + 1))
     # Bind each release to its reviewed whole installer; never relabel new
     # inventory bytes as a frozen historical beta or stable release.
-    expected_hash = (BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.11"
-                     else BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.12-beta.7", "1.0.12"}
+    expected_hash = (BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.12"
+                     else BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.11"
+                     else BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12"}
                      else BETA1126_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.6"
                      else BETA1125_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.5"
                      else BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.3"
@@ -1507,7 +1510,7 @@ def native_root_state(fixture: dict) -> dict:
 
 
 def verify_root_normalization(before: dict, after: dict, installer_hash: str) -> dict:
-    need(installer_hash in {ROOT_NORMALIZING_INSTALLER_SHA256, STABLE109_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1101_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1111_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1121_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1122_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256},
+    need(installer_hash in {ROOT_NORMALIZING_INSTALLER_SHA256, STABLE109_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1101_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1111_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1121_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1122_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256},
          "Root normalization requires the reviewed signed installer contract.")
     identity = before.get("rootIdentity")
     need(isinstance(identity, list) and len(identity) == 3

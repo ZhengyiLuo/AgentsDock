@@ -269,6 +269,7 @@ interface AppState {
   focusChatPane(pane: ChatPane): void
   closeChatPane(pane: ChatPane): void
   swapChatPanes(): void
+  applySharedWorkspaces(document: import('@shared/workspace-layout').WorkspaceDocument): void
   createChatWorkspace(sessionId?: string): Promise<void>
   toggleChatWorkspaceBar(): void
   selectChatWorkspace(workspaceId: string): Promise<void>
@@ -549,6 +550,7 @@ let initializationInFlight = false
 let selectionEpoch = 0
 let profileSwitchEpoch = 0
 let profileSwitchIntent = 0
+let profileSwitchDraftFlush: { intent: number; promise: Promise<void> } | null = null
 let notificationRouteIntent = 0
 let pendingSessionPatchVersion = 0
 let pendingNamespaceAdoption: PendingNamespaceAdoption | null = null
@@ -1197,7 +1199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async removeServer(profileId) {
-    if (profileId !== get().activeProfileId) {
+    if (profileId !== get().activeProfileId && profileId !== get().switchingProfileId) {
       await window.agentsDock.servers.remove(profileId)
       set({ profiles: await window.agentsDock.servers.list() })
       return true
@@ -1209,7 +1211,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         throw new Error('The connection was removed, but the remaining workspace could not be loaded. Reopen the app.')
       }
       return { ...payload, activeProfileId: payload.activeProfileId, profileGeneration: payload.profileGeneration, profiles: payload.profiles }
-    }, get, set)
+    }, get, set, true)
   },
 
   async restartServer(expectedServerInstanceId, forceConfirmation) {
@@ -1614,6 +1616,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     unsubscribeHiddenChatSessions(state.chatPanes, get().chatPanes, captureProfileScope(state))
     persistChatPaneState(get())
     if (get().chatWorkspaceBarVisible || state.selectedSessionId !== get().selectedSessionId) void hydrateVisibleChatPanes(get)
+  },
+
+  applySharedWorkspaces(document) {
+    const state = get()
+    const workspaces: ChatWorkspace[] = document.workspaces.map(shared => {
+      const local = state.chatWorkspaces.find(workspace => workspace.id === shared.id)
+      return {
+        ...newChatWorkspace(shared.id, { panes: { primary: null, secondary: null }, focusedPane: 'primary', paneCount: shared.paneCount }),
+        ...local, ...shared, title: shared.title ?? undefined,
+        panes: { primary: null, secondary: null, ...shared.panes },
+        focusedPane: local?.focusedPane ?? 'primary'
+      }
+    })
+    const activeWorkspaceId = workspaces.some(w => w.id === state.activeChatWorkspaceId)
+      ? state.activeChatWorkspaceId : workspaces[0]?.id ?? ''
+    captureChatTimelines(state.chatPanes)
+    set(current => chatWorkspaceAliases(current, { workspaces, activeWorkspaceId,
+      barVisible: state.chatWorkspaces.length ? state.chatWorkspaceBarVisible : workspaces.length > 0 }))
+    unsubscribeHiddenChatSessions(state.chatPanes, get().chatPanes, captureProfileScope(state))
+    persistChatPaneState(get())
+    void hydrateVisibleChatPanes(get)
   },
 
   async createChatWorkspace(sessionId) {
@@ -5580,9 +5603,12 @@ export function sessionRunning(sessionId: string): boolean { return useAppStore.
 async function transitionServer(
   profileId: string, force: boolean,
   operation: () => Promise<ProfileBootstrapPayload>,
-  get: () => AppState, set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void
+  get: () => AppState, set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
+  reusePendingDraftFlush = false
 ): Promise<boolean> {
   const current = get()
+  const pendingDraftFlush = reusePendingDraftFlush && current.switchingProfileId
+    && profileSwitchDraftFlush?.intent === profileSwitchIntent ? profileSwitchDraftFlush.promise : null
   if (!profileId) return false
   if (pendingNamespaceAdoption) {
     set({ error: 'AgentsDock is finishing server identity verification. Retry the switch in a moment.' })
@@ -5617,14 +5643,23 @@ async function transitionServer(
       importChats: false
     }
   }))
+  // A switch flushes drafts before main changes profile authority. Removing its
+  // target must await that same save, not attempt a stale write after the switch.
+  const draftFlush = pendingDraftFlush ?? flushActiveWorkspace()
+  profileSwitchDraftFlush = { intent, promise: draftFlush }
   try {
-    await flushActiveWorkspace()
+    await draftFlush
   } catch (error) {
+    workspaceTransition.finish()
+    if (profileSwitchDraftFlush?.intent === intent) profileSwitchDraftFlush = null
     if (intent !== profileSwitchIntent) return false
     set({ switchingProfileId: null, mailHints: consumeBufferedMailHints({ ...get(), switchingProfileId: null }, get().mailHints), error: errorMessage(error) })
     throw error
   }
-  if (intent !== profileSwitchIntent) return false
+  if (intent !== profileSwitchIntent) {
+    workspaceTransition.finish()
+    return false
+  }
 
   const requestEpoch = ++profileSwitchEpoch
   try {
@@ -5658,6 +5693,7 @@ async function transitionServer(
     }
     return false
   } finally {
+    if (profileSwitchDraftFlush?.intent === intent) profileSwitchDraftFlush = null
     workspaceTransition.finish()
   }
 }

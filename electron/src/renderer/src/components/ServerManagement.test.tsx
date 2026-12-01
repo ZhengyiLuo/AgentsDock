@@ -388,6 +388,30 @@ describe('ServerManagement', () => {
     expect(add).not.toHaveBeenCalled()
   })
 
+  it('lets an offline profile be removed while a connection switch is waiting', async () => {
+    useAppStore.setState({ profiles: [alpha, { ...beta, connectionState: 'offline' }], switchingProfileId: 'gamma' })
+    list.mockResolvedValue([alpha])
+    const user = userEvent.setup()
+    renderExpanded(<ServerManagement />)
+    const button = screen.getByRole('button', { name: 'Remove Beta' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    await user.click(button)
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('beta'))
+    expect(testConnection).not.toHaveBeenCalled()
+    expect(switchServer).not.toHaveBeenCalled()
+  })
+
+  it('shows a removal failure beside the server instead of hiding it behind Settings', async () => {
+    useAppStore.setState({ profiles: [alpha, beta] })
+    remove.mockRejectedValue(new Error('Could not save local connections.'))
+    const user = userEvent.setup()
+    renderExpanded(<ServerManagement />)
+    await user.click(screen.getByRole('button', { name: 'Remove Beta' }))
+    await user.click(screen.getByRole('button', { name: 'Remove Beta' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save local connections.')
+    expect(screen.getByRole('button', { name: 'Remove Beta' })).toBeEnabled()
+  })
   it('allows removal of the active profile and confirms removal of another profile', async () => {
     useAppStore.setState({ profiles: [alpha, beta] })
     list.mockResolvedValue([alpha])

@@ -15,7 +15,7 @@ import { open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isImportedProviderControlMetadata, mergeProviderInterruptionEvent } from '../shared/provider-origin'
 import type { ChatShareMode, CreateChatShareInput } from '../shared/chat-shares'
 import type { WorkspaceGitAction, WorkspaceGitView } from '../shared/workspace-git'
@@ -399,6 +399,7 @@ export interface AppServiceOptions {
 export class AppService {
   private readonly localServerDiscovery: () => Promise<DiscoveredLocalServer[]>
   private localDiscoveryStarted = false
+  private readonly localServerIdentities = new Set<string>()
   readonly settings: SettingsStore
   readonly cache: LocalCache
   client: AgentServerClient
@@ -1585,6 +1586,7 @@ export class AppService {
     try {
       const found = await this.localServerDiscovery()
       if (!this.running || this.shutdownEpoch !== epoch) return
+      for (const server of found) this.localServerIdentities.add(server.serverIdentity)
       for (const server of found) {
         if (!this.running || this.shutdownEpoch !== epoch) return
         const profiles = this.settings.listProfiles()
@@ -5006,6 +5008,24 @@ export class AppService {
     if (error) throw new Error(`Native file open failed: ${error}`)
   }
   async revealFile(sessionId: string, file: AgentFile): Promise<void> {
+    requireSessionFile(sessionId, file)
+    const scope = this.captureScope()
+    // A local server's file is already on this machine. Use metadata received
+    // from that server, not paths supplied by the renderer or a loopback URL
+    // (which may be a tunnel to a remote server).
+    const localFile = this.localServerIdentities.has(scope.namespace)
+      ? this.cache.file(scope.namespace, sessionId, file.id)
+      : null
+    for (const path of new Set([localFile?.source_path, localFile?.path])) {
+      if (!path || !isAbsolute(path)) continue
+      const info = await stat(path).catch(() => null)
+      this.assertCurrentScope(scope)
+      if (info?.isFile()) {
+        shell.showItemInFolder(path)
+        return
+      }
+    }
+    this.assertCurrentScope(scope)
     shell.showItemInFolder(await this.ensureLocalFile(sessionId, file))
   }
 
@@ -5230,6 +5250,36 @@ export class AppService {
   putPreference<T>(key: string, value: T): void {
     this.cache.putPreference(this.captureScope().namespace, key, value)
     if (key === 'selectedSessionId') this.focusedSessionId = typeof value === 'string' ? value : null
+  }
+  private workspaceLayoutWatch: { key: string; stop: () => void } | null = null
+  async workspaceLayout(expected: WorkspaceProfileScope) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const snapshot = await scope.client.workspaceLayout()
+    this.assertCurrentScope(scope)
+    return snapshot
+  }
+  async saveWorkspaceLayout(expected: WorkspaceProfileScope, revision: number, document: import('../shared/workspace-layout').WorkspaceDocument) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const result = await scope.client.saveWorkspaceLayout(revision, document)
+    this.assertCurrentScope(scope)
+    return result
+  }
+  watchWorkspaceLayout(expected: WorkspaceProfileScope) {
+    const scope = this.requireWorkspaceScope(expected)
+    const key = JSON.stringify(expected)
+    this.workspaceLayoutWatch?.stop()
+    this.workspaceLayoutWatch = { key, stop: scope.client.watchWorkspaceLayout(snapshot => {
+      try { this.assertCurrentScope(scope); this.emit('server:workspace-layout', { ...expected, snapshot }) } catch { /* old profile */ }
+    }) }
+  }
+  unwatchWorkspaceLayout(expected: WorkspaceProfileScope) {
+    if (this.workspaceLayoutWatch?.key === JSON.stringify(expected)) {
+      this.workspaceLayoutWatch.stop(); this.workspaceLayoutWatch = null
+    }
   }
   scopedPreference<T>(expected: WorkspaceProfileScope, key: string, fallback: T): T {
     return this.cache.preference(this.requireWorkspaceScope(expected).namespace, key, fallback)
