@@ -6,6 +6,8 @@
 - Permit that explicit action through the updater and coordinator while installation is waiting. Use the existing scheduled force-restart API without requiring automatic task continuation. Preserve signed target/identity checks and idempotency for ambiguous prior requests; ordinary background reconciliation retains its existing continuation policy.
 - Validation: focused coordinator/updater/renderer tests, TypeScript and production compilation passed. Native Electron exercised the actual installation wait, a rejected continuation attempt, Cancel with no force request, and confirmed force through production IPC and authenticated isolated AgentsServer HTTP. The download and service restart boundaries were simulated; this does not validate a live busy-provider restart. No production server or installed app was changed.
 
+- Accepted local diagnostic build from `2b52e8c922e61377d5eb03ef01f75258f3650e67`, using the existing signed beta.12 server descriptor. Developer ID signing, strict bundle verification and bundle audit passed. The packaged ASAR passed the same native force-update journey under isolated stock Electron; package hashes and signatures stayed unchanged. This is a locally patched beta.12 app, not a new public beta or a notarization/Gatekeeper acceptance claim. [PR #192](https://github.com/ZhengyiLuo/AgentsDock/pull/192) contains the fix.
+
 ## 2026-11-30 — Published beta.12 desktop and server
 
 - [PR #191](https://github.com/ZhengyiLuo/AgentsDock/pull/191) merged the recent desktop/server fixes into main. Frozen artifact source is `b330de5ae3ed89a5763c505d6485270197f7181a`, matched version `1.0.12-beta.12`, native build 1284. Later changes affect test fixtures and release acceptance tooling only.
