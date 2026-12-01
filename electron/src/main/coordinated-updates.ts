@@ -227,19 +227,17 @@ export class CoordinatedUpdateManager {
       await this.reconcile(profileId)
       return
     }
-    Object.assign(record, { paused: false, updateRequested: false, replaceReservation: undefined, operationId: undefined, scheduleId: undefined,
+    Object.assign(record, { paused: false, updateRequested: false, forceUpdateRequested: false, replaceReservation: undefined, operationId: undefined, scheduleId: undefined,
       operationTargetVersion: undefined, operationOwned: false, awaitingActivation: false,
       phase: 'checking', message: 'Retrying the paired server update…' })
     this.save()
     await this.reconcile(profileId)
   }
 
-  /** Finish a paired update after the app itself is already installed. */
+  /** Explicitly finish the current signed update, including while app installation waits. */
   async finish(request: FinishServerUpdateRequest): Promise<void> {
     if (!request || request.confirmed !== true) throw new Error('Confirm the server update before continuing.')
-    if (this.preparingInstall) throw new Error('An app installation is already updating servers.')
     await this.inFlight.get(request.profileId)?.task
-    if (this.preparingInstall) throw new Error('An app installation is already updating servers.')
     const profile = this.options.profiles().find(candidate => candidate.id === request.profileId)
     const record = this.plan?.records.find(candidate => candidate.profileId === request.profileId)
     if (!profile || !record || !request.serverIdentity || profile.serverIdentity !== request.serverIdentity
@@ -248,6 +246,11 @@ export class CoordinatedUpdateManager {
       throw new Error('The server or signed update target changed. Review the update again.')
     }
     if (record.phase === 'current' || record.phase === 'updating') return
+    if (record.awaitingActivation && record.forceRequestId) {
+      // Observe a submitted restart with its original policy and idempotency key.
+      await this.reconcile(request.profileId)
+      return
+    }
     const replacing = record.operationTargetVersion && record.operationTargetVersion !== record.targetVersion
     if (replacing && (record.phase !== 'pending' || !record.scheduleId || !record.serverInstanceId
       || request.scheduleId !== record.scheduleId || request.operationTargetVersion !== record.operationTargetVersion
@@ -259,7 +262,8 @@ export class CoordinatedUpdateManager {
       Object.assign(record, { operationId: undefined, scheduleId: undefined, operationTargetVersion: undefined,
         operationOwned: false, awaitingActivation: false })
     }
-    Object.assign(record, { paused: false, updateRequested: true, replaceReservation: replacement,
+    Object.assign(record, { paused: false, updateRequested: true, forceUpdateRequested: request.force === true, replaceReservation: replacement,
+      ...(request.force === true ? { forceRequestedScheduleId: undefined, forceRequestId: undefined, forceRetryAt: undefined } : {}),
       phase: 'checking', message: 'Preparing the confirmed server update…' })
     this.save()
     // A health callback may have started another read while the prior one settled.
@@ -283,7 +287,7 @@ export class CoordinatedUpdateManager {
       return { ...old, profileId: profile.id, name: profile.name, serverIdentity: profile.serverIdentity,
         ...(!sameTarget ? { operationId: undefined, scheduleId: undefined,
           forceRequestedScheduleId: undefined, forceRequestId: undefined, forceRetryAt: undefined,
-          operationTargetVersion: undefined, operationOwned: false, updateRequested: false, replaceReservation: undefined } : {}),
+          operationTargetVersion: undefined, operationOwned: false, updateRequested: false, forceUpdateRequested: false, replaceReservation: undefined } : {}),
         targetVersion: manifest.version, paused, phase: paused ? old!.phase : 'checking',
         awaitingActivation: Boolean(sameTarget && !paused && old?.awaitingActivation
           && ['checking', 'pending', 'updating', 'offline'].includes(old.phase)),
@@ -352,6 +356,7 @@ export class CoordinatedUpdateManager {
       if (record.paused || ['current', 'failed', 'blocked'].includes(record.phase)) {
         record.awaitingActivation = false
         record.updateRequested = false
+        record.forceUpdateRequested = false
         record.replaceReservation = undefined
       }
       this.save()
@@ -522,7 +527,8 @@ export class CoordinatedUpdateManager {
         && status.schedule_id && target
         && Date.now() >= (previousReceipt?.forceRetryAt ?? 0)
         && this.options.profiles().find(candidate => candidate.serverIdentity === profile.serverIdentity)?.id === profile.id
-        && continuationAvailable) {
+        && (continuationAvailable || (previousReceipt?.forceUpdateRequested && updateVersion >= 11
+          && capabilityAvailable(health.capabilities?.server_restart)))) {
         const sameRequest = previousReceipt?.forceRequestedScheduleId === status.schedule_id
         const requestId = sameRequest && previousReceipt.forceRequestId || randomUUID()
         // Persist before the POST: an ambiguous lost response must never send
@@ -532,7 +538,7 @@ export class CoordinatedUpdateManager {
           awaitingActivation: admittedActivation,
           operationId: status.update_id ?? undefined, scheduleId: status.schedule_id,
           operationTargetVersion: status.target_version,
-          message: 'Saving active chats and restarting the server for this update…' })
+          message: previousReceipt?.forceUpdateRequested ? 'Interrupting work and restarting the server for this update…' : 'Saving active chats and restarting the server for this update…' })
         try {
           const accepted = await connection.client.restartServer({
             request_id: requestId,
@@ -541,7 +547,7 @@ export class CoordinatedUpdateManager {
             force: true,
             force_confirmed: true,
             expected_update_schedule_id: status.schedule_id,
-            resume_interrupted_turns: true
+            resume_interrupted_turns: previousReceipt?.forceUpdateRequested !== true
           })
           connection.assertCurrent()
           if (accepted.request_id !== requestId || accepted.update_schedule_id !== status.schedule_id) {
@@ -550,11 +556,11 @@ export class CoordinatedUpdateManager {
           restartAccepted = true
         } catch (error) {
           if (error instanceof ServerError && error.status === 409) {
-            patch({ phase: 'pending', preparationPhase: status.preparation_phase, blockerCounts: status.blocker_counts, forceRequestedScheduleId: undefined, forceRequestId: undefined,
+            patch({ phase: previousReceipt?.forceUpdateRequested ? 'failed' : 'pending', preparationPhase: status.preparation_phase, blockerCounts: status.blocker_counts, forceRequestedScheduleId: undefined, forceRequestId: undefined,
               forceRetryAt: Date.now() + 30_000,
               scheduleId: status.schedule_id, operationId: status.update_id ?? undefined,
               operationTargetVersion: manifest.version,
-              message: 'Waiting for work that cannot be resumed automatically to finish…' })
+              message: previousReceipt?.forceUpdateRequested ? error.message : 'Waiting for work that cannot be resumed automatically to finish…' })
             return
           } else {
             throw error
@@ -571,7 +577,7 @@ export class CoordinatedUpdateManager {
         operationTargetVersion: status.target_version ?? manifest.version,
         operationOwned: operationOwned || (previousReceipt?.operationOwned === true
           && previousReceipt.operationTargetVersion === (status.target_version ?? manifest.version)),
-        message: restartAccepted ? 'Saving active chats and restarting the server for this update…'
+        message: restartAccepted ? previousReceipt?.forceUpdateRequested ? 'Interrupting work and restarting the server for this update…' : 'Saving active chats and restarting the server for this update…'
           : status.phase === 'pending' && status.target_version === manifest.version && !continuationAvailable
           ? 'Update scheduled. This older server will update after current work finishes; it cannot automatically resume interrupted tasks.'
           : status.message || 'Server update accepted; waiting for verified reconnection.' })

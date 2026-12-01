@@ -1769,7 +1769,7 @@ export interface ServerRestartRequest {
   force_confirmed?: true
   expected_blocker_revision?: string
   expected_update_schedule_id?: string
-  resume_interrupted_turns?: true
+  resume_interrupted_turns?: boolean
 }
 
 export interface ServerRestartStatus {
@@ -2103,6 +2103,8 @@ export type AppUpdateState = 'disabled' | 'idle' | 'checking' | 'available' | 'd
 export type AppUpdateChannel = 'development' | 'direct' | 'app-store'
 export type AppUpdateTrack = 'stable' | 'beta'
 export interface FinishServerUpdateRequest {
+  /** Explicit consent to interrupt work even when it cannot be resumed automatically. */
+  force?: boolean
   profileId: string
   serverIdentity: string
   targetVersion: string
@@ -2132,6 +2134,7 @@ export interface CoordinatedServerUpdate {
   operationOwned?: boolean
   /** Explicit user consent for this server identity and signed target only. */
   updateRequested?: boolean
+  forceUpdateRequested?: boolean
   replaceReservation?: { scheduleId: string; version: string; instanceId: string }
   continuationAvailable?: boolean
   /** Exact pending reservation already sent to the restart endpoint. */

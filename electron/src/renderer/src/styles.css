@@ -3618,7 +3618,11 @@ button.tool-event-toggle:hover { background: #242424; }
 .update-install-progress ul { margin: 6px 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .update-install-progress li { display: grid; gap: 2px; min-width: 0; }
 .update-install-progress small { color: var(--muted); }
+.update-progress-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
 /* Delivery progress belongs to the message, without warning styling. */
 .queue-sending { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .queue-sending .spin { animation: none; } }
+
+.paired-update-confirmation .server-restart-confirmation > p,
+.paired-update-confirmation .server-restart-confirmation > ul { margin: 0 16px; }

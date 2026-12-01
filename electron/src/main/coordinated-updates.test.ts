@@ -88,6 +88,66 @@ describe('explicit installed-app server update (mocked server boundary)', () => 
     await f.manager.finish(request)
     expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
   })
+  it('accepts explicit force during an app install wait with unresumable work', async () => {
+    const f = await ready()
+    Object.assign(f.manager, { preparingInstall: true })
+    Object.assign((f.manager as unknown as {plan: CoordinatedUpdatePlan}).plan.records[0],
+      { awaitingActivation: true, forceRetryAt: Date.now() + 30_000 })
+    await f.manager.finish({ ...request, force: true })
+    expect(f.clients.a.restartServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      force: true, force_confirmed: true, confirmed: true, resume_interrupted_turns: false,
+      expected_update_schedule_id: pending.schedule_id
+    }))
+    await f.manager.finish({ ...request, force: true })
+    expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
+  })
+
+  it('finishes the actual install loop after an explicit force overrides a continuation rejection', async () => {
+    const f = await ready()
+    f.clients.a.restartServer.mockImplementation(async request => {
+      if ((request as {resume_interrupted_turns?: boolean}).resume_interrupted_turns) {
+        throw new ServerError(409, 'Background tasks cannot resume')
+      }
+      f.clients.a.health.mockResolvedValue(health('a', { capabilities, server_version: '1.2.0-beta.2' }))
+      return { phase: 'accepted', request_id: request.request_id, update_schedule_id: request.expected_update_schedule_id, message: 'Accepted' }
+    })
+    const install = f.manager.prepareForInstall(signed(), request.targetVersion)
+    await vi.waitFor(() => expect(f.manager.status()[0].message).toContain('cannot be resumed'))
+    await f.manager.finish({ ...request, force: true })
+    await install
+    expect(f.manager.status()[0].phase).toBe('current')
+    expect(f.clients.a.restartServer.mock.calls.map(([body]) => (body as {resume_interrupted_turns?: boolean}).resume_interrupted_turns)).toEqual([true, false])
+  })
+  it('does not replace an ambiguous resumable restart with a different destructive request', async () => {
+    const f = await ready()
+    f.clients.a.restartServer.mockRejectedValue(new Error('Connection lost'))
+    await f.manager.finish(request)
+    const before = f.manager.status()[0]
+    await f.manager.finish({ ...request, force: true })
+    expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
+    expect(f.manager.status()[0].forceRequestId).toBe(before.forceRequestId)
+    expect(f.manager.status()[0].forceUpdateRequested).toBe(false)
+  })
+
+  it('supports explicit force on version 11 servers without continuation', async () => {
+    const f = await ready()
+    f.clients.a.health.mockResolvedValue(health('a', { capabilities: {
+      ...capabilities, server_updates: { available: true, version: 11 },
+      server_update_continuation_v1: { available: false, version: 2 }
+    } }))
+    await f.manager.finish({ ...request, force: true })
+    expect(f.clients.a.restartServer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({resume_interrupted_turns: false}))
+  })
+  it('reports a rejected force request accurately and does not keep retrying it', async () => {
+    const f = await ready()
+    f.clients.a.restartServer.mockRejectedValue(new ServerError(409, 'Update reservation changed'))
+    await f.manager.finish({ ...request, force: true })
+    expect(f.manager.status()[0]).toMatchObject({phase: 'failed', message: 'Update reservation changed', forceUpdateRequested: false})
+    f.manager.serverReachable('a', health('a', { capabilities }))
+    await Promise.resolve()
+    expect(f.clients.a.restartServer).toHaveBeenCalledOnce()
+  })
+
   it('continues preparation through health callbacks after the confirmed action returns', async () => {
     const f = await ready()
     f.clients.a.ensureServerUpdate.mockResolvedValue({ ...pending, preparation_phase: 'staging' })

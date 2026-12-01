@@ -11,8 +11,8 @@ const failed: CoordinatedServerUpdate = {
   message: 'HTTP 503: the previous server update could not be safely finalized'
 }
 
-function show(update: CoordinatedServerUpdate, retryResult?: Promise<AppUpdateStatus>) {
-  const status: AppUpdateStatus = { state: 'not-available', channel: 'direct', track: 'stable',
+function show(update: CoordinatedServerUpdate, retryResult?: Promise<AppUpdateStatus>, state: AppUpdateStatus['state'] = 'not-available') {
+  const status: AppUpdateStatus = { state, channel: 'direct', track: 'stable',
     currentVersion: '1.0.5', serverUpdates: [update] }
   let current = status
   const retryServers = vi.fn(async () => {
@@ -39,10 +39,17 @@ function show(update: CoordinatedServerUpdate, retryResult?: Promise<AppUpdateSt
 afterEach(() => { cleanup(); setLocale('en'); window.localStorage.clear(); Reflect.deleteProperty(window, 'agentsDock') })
 
 describe('paired server recovery in Settings', () => {
+  it('keeps force update available while installation waits for servers', async () => {
+    const { finishServerUpdate } = show({ ...failed, phase: 'pending', paused: false }, undefined, 'installing')
+    fireEvent.click(await screen.findByRole('button', { name: 'Update servers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Force update now' }))
+    await waitFor(() => expect(finishServerUpdate).toHaveBeenCalledWith(expect.objectContaining({force: true, confirmed: true})))
+  })
+
   it('offers Update servers even when the app is current, and cancel never interrupts work', async () => {
     const { finishServerUpdate, retryServers } = show({ ...failed, phase: 'pending', paused: false })
     fireEvent.click(await screen.findByRole('button', { name: 'Update servers' }))
-    expect(screen.getByText(/Older servers wait until work finishes/)).toBeVisible()
+    expect(screen.getByText(/Some work may need to be restarted manually/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(finishServerUpdate).not.toHaveBeenCalled()
     expect(retryServers).not.toHaveBeenCalled()
@@ -53,10 +60,10 @@ describe('paired server recovery in Settings', () => {
     const { finishServerUpdate, retryServers } = show(update)
     fireEvent.click(await screen.findByRole('button', { name: 'Update servers' }))
     expect(screen.getByText(/Replace the pending 1.0.4 update/)).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Update and continue tasks' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Force update now' }))
     await waitFor(() => expect(finishServerUpdate).toHaveBeenCalledExactlyOnceWith({
       profileId: update.profileId, serverIdentity: update.serverIdentity, targetVersion: update.targetVersion,
-      confirmed: true, scheduleId: update.scheduleId, operationTargetVersion: update.operationTargetVersion, serverInstanceId: update.serverInstanceId
+      confirmed: true, force: true, scheduleId: update.scheduleId, operationTargetVersion: update.operationTargetVersion, serverInstanceId: update.serverInstanceId
     }))
     expect(retryServers).not.toHaveBeenCalled()
     expect(useAppStore.getState().activeProfileId).toBe('another-server')
@@ -66,19 +73,19 @@ describe('paired server recovery in Settings', () => {
     const result = new Promise<AppUpdateStatus>(done => { resolve = done })
     const { finishServerUpdate } = show({ ...failed, phase: 'pending', paused: false }, result)
     fireEvent.click(await screen.findByRole('button', { name: 'Update servers' }))
-    const confirm = screen.getByRole('button', { name: 'Update and continue tasks' })
+    const confirm = screen.getByRole('button', { name: 'Force update now' })
     fireEvent.click(confirm); fireEvent.click(confirm)
     expect(finishServerUpdate).toHaveBeenCalledOnce()
     expect(confirm).toBeDisabled()
     await act(async () => resolve({ state: 'not-available', channel: 'direct', track: 'stable', currentVersion: '1.0.5', serverUpdates: [] }))
-    expect(screen.queryByRole('button', { name: 'Update and continue tasks' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Force update now' })).not.toBeInTheDocument()
   })
   it('localizes the legacy idle explanation and update confirmation', async () => {
     setLocale('zh-CN')
     show({ ...failed, phase: 'pending', paused: false, continuationAvailable: false, operationTargetVersion: failed.targetVersion })
     expect(await screen.findByText('更新已预约。此旧版服务端将在当前任务结束后更新，无法自动恢复被中断的任务。')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '更新服务端' }))
-    expect(screen.getByRole('button', { name: '更新并继续任务' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '立即强制更新' })).toBeEnabled()
   })
   it.each(['failed', 'blocked', 'offline'] as const)('retries an unpaused %s row from the product update action', async phase => {
     const { retryServers } = show({ ...failed, phase, paused: false })
