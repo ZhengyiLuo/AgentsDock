@@ -10,6 +10,13 @@
   Duo continues to show the resizable pane when there’s room.
 - Find, Context, Codex controls, and Chat details keep their Close buttons
   clear of the system status corner.
+- Verified an upgrade from 209 on the iOS 27.2 Duo simulator using build
+  210’s archived JavaScript. The front chat kept all 382 points of its
+  width. All 21 taps on sheet close controls returned to the chat across
+  portrait and both landscape rotations. Main and Side chat drafts survived
+  rotation and folding.
+- App Store Connect confirmed **0.1.4 (210)** from `4352d62a` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Keep Side chat within reach on mobile
 
