@@ -5,6 +5,11 @@
 - A queued message has one text button labeled **Steer** or **Send now**.
   The button shows **Sending…** or **Starting…** in place while the message
   is being delivered.
+- Verified an upgrade from 211 to 212 on the iOS 27.2 Duo simulator.
+  A second tap during delivery sent each queued message only once. The open
+  keyboard kept its draft on both the cover and the unfolded display.
+- App Store Connect confirmed **0.1.4 (212)** from `04c34418` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-12-01 — Send queued messages and recover sync on mobile
 
