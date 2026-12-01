@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AccessibilityInfo,
   ActionSheetIOS,
   ActivityIndicator,
   Alert,
@@ -81,7 +80,7 @@ import {
 } from '../lib/composer-toolbar-layout'
 import { isBackendLocked } from '../lib/runtime-catalog'
 import { chatBackendChoice, chatBackendLabel, chatBackendSelection, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
-import { radius, spacing, typography, usePalette } from '../theme'
+import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import type { AgentCrossChatRoute, AgentFile, Backend, ChatReference, ChatReferenceAction, FailedUpload, QueuedRunStatus, QueuedTurn, Session, TeamReference, UploadRef } from '../types'
 import { appendWelcomeExchange, isWelcomeSession } from '../lib/welcome-session'
 import { Text, TextInput } from './AppText'
@@ -1481,18 +1480,6 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   const locale = useLanguageStore(state => state.locale)
   const [foldPreference, setFolded] = useState<boolean | null>(null)
   const folded = !editing && (foldPreference ?? turns.every(turn => isUserQueuedTurn(turn) && !turn.paused))
-  const [reduceMotion, setReduceMotion] = useState(true)
-  useEffect(() => {
-    let useInitialValue = true
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', enabled => {
-      useInitialValue = false
-      setReduceMotion(enabled)
-    })
-    void AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
-      if (useInitialValue) setReduceMotion(enabled)
-    }).catch(() => {})
-    return () => { useInitialValue = false; subscription.remove() }
-  }, [])
   const [action, setAction] = useState<{ id: string; run?: QueuedTurn } | null>(null)
   const busyTurn = action?.id
   const lastRunTap = useRef<{ turn: QueuedTurn; at: number } | null>(null)
@@ -1774,16 +1761,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         accessibilityHint={barrier ? translate('Wait for the earlier delivery barrier to finish.', locale) : undefined}
         accessibilityState={{ disabled, busy: pending || starting }} disabled={disabled} onPress={press}
         style={({ pressed }) => [styles.runNow, { opacity: disabled && !pending && !starting ? 0.45 : pressed ? 0.65 : 1 }]}>
-        <View style={styles.runIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {pending || starting
-            ? reduceMotion ? <Send size={15} color={colors.blue} /> : <ActivityIndicator size="small" color={colors.blue} />
-            : <CornerDownRight size={16} color={colors.blue} />}
-        </View>
-        <View style={styles.runLabel}>
+        <View style={[styles.runFace, { backgroundColor: colors.controlSurface, borderColor: colors.controlBorder }]}>
           <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.runLabelSizer}>
             {[steeringCodex ? 'Steer' : 'Send now', 'Sending…', 'Starting…'].map(value => <Text key={value} numberOfLines={1} style={styles.runLabelText}>{translate(value, locale)}</Text>)}
           </View>
-          <Text testID={`queued-run-label-${turn.queued_id}`} numberOfLines={1} style={[styles.runLabelText, { color: colors.blue }]}>{label}</Text>
+          <Text testID={`queued-run-label-${turn.queued_id}`} numberOfLines={1} style={[styles.runLabelText, { color: colors.text }]}>{label}</Text>
         </View>
       </Pressable>
     </View>
@@ -2055,15 +2037,15 @@ const styles = StyleSheet.create({
   queueHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingLeft: spacing.sm, borderRadius: radius.md },
   queueDisclosure: { flex: 1, flexDirection: 'row', minWidth: 0, minHeight: 44, alignItems: 'center', gap: spacing.xs },
   queueSummary: { flex: 1, minWidth: 0, gap: 2 },
-  runIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
-  runLabel: { alignItems: 'center', justifyContent: 'center' },
+  runNow: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'stretch' },
+  runFace: { minHeight: 32, paddingVertical: spacing.xs, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center', borderRadius: radius.round, borderWidth: 1 },
   runLabelSizer: { height: 0, overflow: 'hidden' },
-  runLabelText: { ...typography.caption, fontWeight: '700' },
+  runLabelText: { ...typography.label, fontWeight: fontWeight.semibold },
   queueStatus: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingLeft: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, queueStatusText: { ...typography.caption, minWidth: 0, flex: 1, paddingVertical: spacing.sm },
   queueList: { gap: spacing.xs },
   queueLine: { flexDirection: 'row', alignItems: 'center' },
   queueMore: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  queueRow: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.xs, gap: spacing.xs }, queuePrompt: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: spacing.xs, minWidth: 0, minHeight: 44, justifyContent: 'center', paddingVertical: spacing.sm }, queueText: { ...typography.label }, queueInput: { ...typography.label, width: '100%', minHeight: 52, paddingVertical: spacing.sm }, queueActions: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center' }, runNow: { minHeight: 44, paddingVertical: spacing.xs, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm },
+  queueRow: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.xs, gap: spacing.xs }, queuePrompt: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: spacing.xs, minWidth: 0, minHeight: 44, justifyContent: 'center', paddingVertical: spacing.sm }, queueText: { ...typography.label }, queueInput: { ...typography.label, width: '100%', minHeight: 52, paddingVertical: spacing.sm }, queueActions: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center' },
   queueEditActions: { minHeight: 50, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
   queueEditButton: { minWidth: 82, height: 44, borderRadius: radius.md, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, queueEditButtonText: { fontSize: 12, fontWeight: '800' },
 })

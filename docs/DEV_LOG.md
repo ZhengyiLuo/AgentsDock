@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-01 — One action button for queued messages on mobile
+
+- A queued message has one text button labeled **Steer** or **Send now**.
+  The button shows **Sending…** or **Starting…** in place while the message
+  is being delivered.
+
 ## 2026-12-01 — Send queued messages and recover sync on mobile
 
 - A queued message shows its preview above the input. Tap **Steer** in a
