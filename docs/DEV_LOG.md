@@ -17,6 +17,16 @@
 - When sync fails, **Resync** is available in the chat list and in an open
   conversation. It retries the affected data while keeping the draft and
   cached messages on screen.
+- Verified a 210 to 211 upgrade on the iOS 27.2 Duo simulator with a
+  1.7-second delay per server read. Reopening the same live chat took
+  0.30 seconds on 211 and 2.24 seconds on 210. The new build issued zero
+  timeline requests for that action. Switching to a different cached chat
+  took about 2.18 seconds to catch up on both builds.
+- Tested queue delivery in running Codex and Claude chats with the keyboard
+  open. Each tap admitted one message and preserved the draft. Repeated
+  resync taps also recovered one copy of the missed message on both Duo screens.
+- App Store Connect confirmed **0.1.4 (211)** from `34247e6e` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Chat buttons on the iPhone Duo front display
 
