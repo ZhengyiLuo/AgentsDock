@@ -7,6 +7,14 @@
 - The unfolded Duo keeps **Side chat** at the bottom of the right edge.
   When a keyboard covers that edge, the composer takes over. An open
   side conversation keeps its draft while the keyboard moves.
+- Upgraded the iOS 27.2 Duo simulator from 208 using build 209’s archived
+  JavaScript. Using controlled model replies, Codex and Claude follow-ups
+  retained their saved Side chat histories, and both main-chat drafts survived
+  closing and reopening.
+  Checked the button while scrolling a busy toolbar and in folded, book,
+  tabletop, landscape, and fully open layouts.
+- App Store Connect confirmed **0.1.4 (209)** from `61a03c0d` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Purple agent-to-agent messages on mobile
 
