@@ -3,11 +3,21 @@
 ## 2026-11-30 — Purple agent-to-agent messages on mobile
 
 - Both the message text and the card edge now use purple in light and dark
-  mode. The incoming inbox preview uses chat-sized text. Received messages
-  stay on the left, and sent messages and replies stay on the right.
+  mode. The incoming inbox preview uses chat-sized text and identifies the
+  sender. Sent messages show the recipient’s name after “To.”
 - A saved mailbox read receipt can restore its message after the original
   arrival falls outside the local history window. Later legacy status events
   keep the message on its original card.
+- Compared the same real agent exchange on builds 207 and 208. On the iOS
+  27.2 Duo simulator, incoming, outgoing, and external peer message text
+  measured 8.65:1 contrast in light mode and 9.05:1 in dark mode. On the
+  folded screen, the sender stayed visible and the body wrapped inside the card.
+- Upgraded a simulator from 207 with its existing chat cache and build 208’s
+  archived JavaScript. Verified 28 text-color checks across 18 screenshots,
+  including the last line of a live message after expansion, an external
+  agent’s reply, and messages reopened from history.
+- App Store Connect confirmed **0.1.4 (208)** from `c7e60c8e` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-11-30 — Mobile Run now feedback
 
