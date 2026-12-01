@@ -1,6 +1,6 @@
 # Public development log
 
-## 2026-11-30 — Merged beta.12 integration and signed-package UI checks
+## 2026-11-30 — Published beta.12 desktop and server
 
 - [PR #191](https://github.com/ZhengyiLuo/AgentsDock/pull/191) merged the recent desktop/server fixes into main. Frozen artifact source is `b330de5ae3ed89a5763c505d6485270197f7181a`, matched version `1.0.12-beta.12`, native build 1284. Later changes affect test fixtures and release acceptance tooling only.
 - [Source verification](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46587720102) passed all eight server test shards. The full Electron suite passed 6,124 tests with six intentional skips. A TLS fixture now collects unrelated cyclic test garbage before deadline-sensitive startup and waits for its finite single-worker request to close; product behavior is unchanged.
@@ -12,7 +12,9 @@
 - The first native run exposed a harness registration omission: stable 1.0.11 stayed on Stable while the test awaited beta.12, so no download or install started. Added beta.12 to the explicit Beta-selection journey; 52 desktop harness tests passed, including a new stable/beta/legacy subscription regression. The signed payload is unchanged; a corrected native run is required before publication.
 - [Corrected Mac upgrade/recovery run](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46591836274) passed all 11 scoped native jobs; [Linux rollback/retry run](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46589369603) passed both jobs. Verified all 13 original artifact ZIP digests and 31 reports against source, harness and candidate receipt `d663b38be9be303ce2615f1a9fcfef132de733e5a9ff84e1f16a77bd88995341`. Mac harness commit is `942c591102ca4149b1e0860571d66878532455dd`; Linux uses the prior harness `0e173edf8f1fd7a9c6044c556b5b889f1566e8f0`. The corrected Mac run reuses the exact sealed app/server bytes.
 - These are scoped beta receipts, not full production acceptance. Reports retain `publicationEligible:false`, `releaseAcceptance:false`, and 8 blocked checks. Live provider latency, populated native-history migration, actual busy/queued provider upgrades, pairing/optional-dependency interaction, logout/reboot, Mac post-takeover rollback and Windows native updating remain unverified. No production server or installed app was changed by validation.
-- Accepted for the explicitly requested beta publication; public release verification follows.
+- Published the accepted bytes through the [matched npm publisher](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46594271724) and [desktop publisher](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46595522554). The signed legacy server bridge is public at `ZhengyiLuo/AgentsServer` tag `v1.0.12-beta.12`. npm acknowledged the upload before its registry exposed the runtime; read-only verification waited for the exact bytes, with no repeated upload.
+- [Public beta](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.12-beta.12) and its [legacy mirror](https://github.com/ZhengyiLuo/AgentsDock-Releases/releases/tag/v1.0.12-beta.12) each expose the same 16 verified assets. Anonymous release pages and actual Mac ZIP download URLs work. Both npm tarballs match the accepted files; `agentsdock` pins exactly `@agentsdock/server@1.0.12-beta.12`. npm beta tags advance to beta.12, while npm latest and both desktop stable latest remain 1.0.11.
+- No installed app, production server, live provider credential or running agent was changed by publication. The goal-history and workspace fixes require the matching server update.
 
 ## 2026-11-30 — Retain Send now through provider startup
 
