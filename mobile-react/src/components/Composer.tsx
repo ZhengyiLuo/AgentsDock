@@ -889,7 +889,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
-        {queued.length || queuedRunStatus ? <QueueShelf sessionId={sessionId} profileId={activeProfileId} profileGeneration={profileGeneration} networkDisabled={networkDisabled} /> : null}
+        {queued.length || queuedRunStatus ? <QueueShelf sessionId={sessionId} profileId={activeProfileId} profileGeneration={profileGeneration} networkDisabled={networkDisabled} shortViewport={viewportLimits.auxiliaryMaxHeight <= 100} /> : null}
         {hasCodexGoal ? <CodexGoalBar keyboardVisible={keyboardVisible} onInspect={onInspectGoal} /> : null}
         {mailCommandSuggested ? <Pressable
           testID="chat-mail-command-suggestion"
@@ -1435,7 +1435,7 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
   </ScrollView>
 }
 
-export function QueueShelf({ sessionId, profileId, profileGeneration, networkDisabled }: { sessionId: string; profileId: string | null; profileGeneration: number; networkDisabled: boolean }) {
+export function QueueShelf({ sessionId, profileId, profileGeneration, networkDisabled, shortViewport = false }: { sessionId: string; profileId: string | null; profileGeneration: number; networkDisabled: boolean; shortViewport?: boolean }) {
   const colors = usePalette()
   const { width, height } = useWindowDimensions()
   const allTurns = useAppStore(state => state.snapshots[sessionId]?.queuedTurns) ?? EMPTY_QUEUE
@@ -1821,8 +1821,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       }
     }}>{trigger}</MenuView>
   }
+  // In a short keyboard viewport the header and first action must share a line.
+  // Otherwise the button can scroll below the visible part of the composer.
+  const inlineDisclosure = shortViewport && first && !folded && !editing && isUserQueuedTurn(first)
   return <View style={styles.queue}>
-    {first ? <View style={[styles.queueHeader, folded && { backgroundColor: isAsyncQueuedChatMessage(first) ? colors.crossChat : colors.surface, borderColor: isAsyncQueuedChatMessage(first) ? colors.crossChatBorder : colors.border, borderWidth: StyleSheet.hairlineWidth }]}>
+    {first && !inlineDisclosure ? <View style={[styles.queueHeader, folded && { backgroundColor: isAsyncQueuedChatMessage(first) ? colors.crossChat : colors.surface, borderColor: isAsyncQueuedChatMessage(first) ? colors.crossChatBorder : colors.border, borderWidth: StyleSheet.hairlineWidth }]}>
       <Pressable testID="queued-shelf-toggle" accessibilityRole="button" accessibilityState={{ expanded: !folded, disabled: Boolean(editing) }}
         accessibilityValue={{ text: folded ? preview(first) : String(turns.length) }}
         accessibilityLabel={translate(folded ? 'Expand queue' : 'Collapse queue', locale)} disabled={Boolean(editing)}
@@ -1870,6 +1873,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         const promptDisabled = crossChatDelivery || starting || networkDisabled || queueBusy
         return <View key={turn.queued_id} testID={`queued-row-${turn.queued_id}`} style={[styles.queueRow, queueRowStyle]}>
           <View style={editing !== turn.queued_id && !crossChatDelivery ? styles.queueLine : undefined}>
+          {index === 0 && inlineDisclosure ? <Pressable testID="queued-shelf-toggle" accessibilityRole="button"
+            accessibilityLabel={translate('Collapse queue', locale)} accessibilityState={{ expanded: true }}
+            accessibilityValue={{ text: String(turns.length) }} onPress={() => setFolded(true)} style={styles.queueMore}>
+            <ChevronDown size={15} color={colors.muted} />
+          </Pressable> : null}
           {editing === turn.queued_id && !crossChatDelivery ? <>
             <MentionTextInput
               ref={editorRef}
@@ -1917,7 +1925,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
             accessibilityState={{ disabled: promptDisabled }} disabled={promptDisabled} style={styles.queuePrompt}
             onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>
             {agentMessage ? <Text style={{ ...typography.label, color: colors.crossChatLink, fontWeight: '700' }}>{sender}</Text> : null}
-            <MentionText value={preview(turn)} sourceSessionId={sessionId} numberOfLines={3}
+            <MentionText value={preview(turn)} sourceSessionId={sessionId} numberOfLines={shortViewport && !crossChatDelivery ? 1 : 3}
               chatReferences={crossChatDelivery ? EMPTY_CHAT_REFERENCES : storedReferences}
               teamReferences={crossChatDelivery ? EMPTY_TEAM_REFERENCES : turn.team_references ?? EMPTY_TEAM_REFERENCES}
               style={[styles.queueText, agentMessage ? { ...typography.body, color: colors.crossChatText } : { color: colors.text }]} />
