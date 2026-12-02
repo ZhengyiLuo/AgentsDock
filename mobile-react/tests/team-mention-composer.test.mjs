@@ -1131,7 +1131,10 @@ test('a folded delivery-uncertain user message keeps its warning and visible tar
   const { renderer } = await renderQueue()
   try {
     assert.equal(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityState.expanded, true)
+    const prompt = byID(renderer, 'queued-row-uncertain')[0].findAll(node => node.type === 'Pressable' && node.props.accessibilityLabel === 'Edit queued message')[0]
+    assert.match(prompt.props.accessibilityValue.text, /May have sent already.*Delivery unconfirmed/)
     await click(renderer, 'queued-shelf-toggle')
+    assert.match(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityValue.text, /May have sent already.*Delivery unconfirmed/)
     assert.equal(byID(renderer, 'queued-row-uncertain').length, 0)
     assert.equal(byID(renderer, 'queued-folded-preview')[0].children.join(''), 'May have sent already')
     assert.match(texts(renderer), /Delivery unconfirmed/)

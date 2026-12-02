@@ -1706,8 +1706,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   const queueBusy = Boolean(busyTurn) || Boolean(editing) || turns.some(value => pendingQueuedRunIds.has(value.queued_id) || skippingDeliveryIds.has(`${sessionId}:${value.queued_id}`))
   const first = turns[0]
   const preview = (turn: QueuedTurn) => turn.display_prompt || turn.prompt || (turn.file_ids?.length ? translate('Attachments ({count})', locale, { count: turn.file_ids.length }) : '')
-  const promotionPending = allTurns.some(isQueuedTurnStarting)
   const confirming = (turn: QueuedTurn) => action?.run?.queued_id === turn.queued_id || pendingQueuedRunIds.has(turn.queued_id)
+  const deliveryWarning = (turn: QueuedTurn) => turn.paused && turn.pause_reason === 'delivery_uncertain' && !confirming(turn)
+    ? translate('Delivery unconfirmed. Check the chat.', locale) : ''
+  const accessiblePreview = (turn: QueuedTurn) => [preview(turn), deliveryWarning(turn)].filter(Boolean).join('. ')
+  const promotionPending = allTurns.some(isQueuedTurnStarting)
   const retrying = retryNotice && turns.some(turn => turn.queued_id === retryNotice.status.queued_id && (confirming(turn) || isQueuedTurnStarting(turn)))
   const feedback = runStatus ?? (retrying ? retryNotice?.status : undefined)
   const owner = feedback && turns.find(turn => turn.queued_id === feedback.queued_id)
@@ -1815,7 +1818,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   return <View style={styles.queue}>
     {first && !inlineDisclosure ? <View style={[styles.queueHeader, folded && { backgroundColor: isAsyncQueuedChatMessage(first) ? colors.crossChat : colors.surface, borderColor: isAsyncQueuedChatMessage(first) ? colors.crossChatBorder : colors.border, borderWidth: StyleSheet.hairlineWidth }]}>
       <Pressable testID="queued-shelf-toggle" accessibilityRole="button" accessibilityState={{ expanded: !folded, disabled: Boolean(editing) }}
-        accessibilityValue={{ text: folded ? preview(first) : String(turns.length) }}
+        accessibilityValue={{ text: folded ? accessiblePreview(first) : String(turns.length) }}
         accessibilityLabel={translate(folded ? 'Expand queue' : 'Collapse queue', locale)} disabled={Boolean(editing)}
         onPress={() => setFolded(!folded)} style={({ pressed }) => [styles.queueDisclosure, { opacity: pressed ? 0.68 : 1 }]}>
         <ChevronDown size={15} color={colors.muted} style={{ transform: [{ rotate: folded ? '-90deg' : '0deg' }] }} />
@@ -1910,6 +1913,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
             /> : null}
           </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'}
             accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'}
+            accessibilityValue={deliveryWarning(turn) ? { text: accessiblePreview(turn) } : undefined}
             accessibilityState={{ disabled: promptDisabled }} disabled={promptDisabled} style={styles.queuePrompt}
             onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>
             {agentMessage ? <Text style={{ ...typography.label, color: colors.crossChatLink, fontWeight: '700' }}>{sender}</Text> : null}
