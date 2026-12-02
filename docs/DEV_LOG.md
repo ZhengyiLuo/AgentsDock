@@ -5,6 +5,11 @@
 - Drag the chat list divider in portrait or landscape. Opening Side chat in a
   two-column window temporarily hides the list so the main chat and Side chat
   each have room to resize. Closing Side chat restores the prior list width.
+- On the iOS 27.2 simulator, the portrait list moved from 220 to 290 points
+  and the Side chat panel moved from 301 to 252 points with the keyboard open.
+  Both chat drafts survived rotation and folding.
+- App Store Connect confirmed **0.1.4 (213)** from `37f4e7a5` is available
+  to the Zenith Tester group in TestFlight.
 
 ## 2026-12-01 — One action button for queued messages on mobile
 
