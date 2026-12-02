@@ -1,5 +1,21 @@
 # Public development log
 
+## 2026-12-02 — Quieter Send now and accurate compaction status on iOS
+
+- When AgentsServer schedules a message to send automatically, the queue shows
+  **Will send**. The status survives reopening the chat and clears when the
+  server admits that message. Tapping it again cannot send a duplicate.
+- A busy send shows a short update in the queue. If delivery is uncertain,
+  the message asks you to check the chat. VoiceOver reads that status with
+  the message, and a held item still has its queue actions.
+- Interrupted or canceled Codex compactions have neutral timeline entries.
+  A genuine failure has one expandable entry with the provider’s explanation.
+- Verified on an iPhone 17 Pro simulator running iOS 27.0 with the release bundle. Two taps
+  sent one request. Reopening the chat preserved the scheduled message until
+  its matching admission arrived. An unrelated chat error remained visible.
+- App Store Connect confirmed **0.1.4 (214)** from `693bece3` is available
+  to the Zenith Tester group in TestFlight.
+
 ## 2026-12-02 — Resize panels on the unfolded Duo in portrait
 
 - Drag the chat list divider in portrait or landscape. Opening Side chat in a
