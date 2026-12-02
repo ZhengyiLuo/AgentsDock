@@ -646,6 +646,20 @@ assert(
   'a sparse native replay should update its own compaction while retaining a distinct later attempt in the same turn',
 )
 
+// Legacy agents could emit child compaction receipts in a parent transcript.
+const historicalReceipts = projectTimeline([
+  event(1, 'turn_started', { run_id: 'parent-run', prompt: 'Keep going' }),
+  event(2, 'provider_session', { run_id: 'parent-run', provider_session_id: 'parent-thread' }),
+  event(3, 'codex_compaction_completed', { thread_id: 'child-thread', item_id: 'child', status: 'failed' }),
+  event(4, 'codex_compaction_completed', { thread_id: 'parent-thread', item_id: 'parent', status: 'failed',
+    token_usage_before: { thread_id: 'older-sample' } }),
+  event(5, 'codex_compaction_completed', { run_id: 'other-run', thread_id: 'child-thread', item_id: 'legacy-child',
+    token_usage_before: { thread_id: 'parent-thread' } }),
+  event(6, 'codex_compaction_completed', { run_id: 'other-run', thread_id: 'unattributed', item_id: 'unknown-owner' }),
+], []).filter(row => row.kind === 'system' && row.event.type === 'codex_compaction_completed')
+assert(historicalReceipts.map(row => row.key).join('|') === 'codex:compaction:parent|codex:compaction:unknown-owner',
+  'exclude only compactions positively attributed to a different provider thread; keep root and unattributed outcomes')
+
 const nativeSteer = projectTimeline([
   event(1, 'turn_started', { run_id: 'run-before-steer', prompt: 'Original request' }),
   event(2, 'reasoning_summary', { run_id: 'run-before-steer', text: 'Working on the original request.' }),

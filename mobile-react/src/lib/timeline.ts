@@ -236,6 +236,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   const jobTitles = new Map<string, string>()
   const digestRows = new Map<string, SystemRow>()
   const codexLifecycleRows = new Map<string, SystemRow>()
+  const providerThreadByRun = new Map<string, string>()
   const crossChatRows = new Map<string, SystemRow>()
   const crossChatRowsByExchange = new Map<string, Set<SystemRow>>()
   const crossChatTerminalStatusByExchange = new Map<string, NonNullable<Event['exchange_status']>>()
@@ -244,8 +245,12 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   const providerInteractionRows = new Map<string, SystemRow>()
   let active: Turn | null = null
 
-  // Provider output from scheduled work does not always repeat job_title.
+  // Load run ownership and job titles even when the history page reports them later.
   for (const event of events) {
+    if (event.type === 'provider_session' && event.run_id) {
+      const thread = event.provider_session_id?.trim() || event.thread_id?.trim()
+      if (thread) providerThreadByRun.set(event.run_id, thread)
+    }
     const jobId = String(event.job_id || event.job?.id || '').trim()
     if (!jobId) continue
     const title = String(event.job_title || event.job?.title || '').trim()
@@ -389,6 +394,17 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   }
 
   for (const event of events) {
+    // Older servers could store a child agent's compaction in the parent chat.
+    if (event.type === 'codex_compaction_completed' && event.thread_id?.trim()) {
+      const thread = event.thread_id.trim()
+      const root = providerThreadByRun.get(event.run_id || active?.runId || '')
+      const differentThread = root ? thread !== root : [event.token_usage_before, event.token_usage_after]
+        .some(usage => {
+          const sampledThread = typeof usage?.thread_id === 'string' ? usage.thread_id.trim() : ''
+          return Boolean(sampledThread && sampledThread !== thread)
+        })
+      if (differentThread) continue
+    }
     const deliveredDigest = digestBody(event)
     if (deliveredDigest) {
       appendDigestEvent({
