@@ -8,9 +8,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AlertCircle, Settings, X } from 'lucide-react-native'
 import { trackEvent } from '../lib/analytics'
 import { dismissAppKeyboard, useAppKeyboardLifecycle } from '../lib/app-keyboard'
-import { chatWorkspaceLayout } from '../lib/chat-layout'
+import { CHAT_MIN_CONTENT_WIDTH, chatWorkspaceLayout } from '../lib/chat-layout'
+import { MIN_INLINE_SIDE_CHAT_WORKSPACE, MIN_MAIN_CHAT_PANE_WIDTH } from '../lib/side-chat-layout'
 import { clampPaneWidth, sidebarWidthLimits } from '../lib/workspace-side-rail'
-import { useSetWorkspaceRailSurface, useWorkspaceRailSpace } from './WorkspaceSideChatRail'
+import { useSetWorkspaceRailSurface, useWorkspacePaneLayout } from './WorkspaceSideChatRail'
 import { WorkspaceDivider } from './WorkspaceDivider'
 import { WorkspaceSyncRecovery, workspaceSyncError } from './WorkspaceSyncRecovery'
 import { workspaceRegionFrames } from '../lib/workspace-regions'
@@ -93,7 +94,7 @@ function AppShellContent() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [sidebarVisible, setSidebarVisible] = useState(true)
   const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number | null>(null)
-  const hasRailSpace = useWorkspaceRailSpace()
+  const paneLayout = useWorkspacePaneLayout()
   const [nativeGeometry, setNativeGeometry] = useState<LayoutGeometrySnapshot | null>(null)
   const [workspaceViewport, setWorkspaceViewport] = useState<{ width: number; height: number; y: number } | null>(null)
   const [inspectorVisible, setInspectorVisible] = useState(true)
@@ -128,8 +129,8 @@ function AppShellContent() {
   const workspaceWidth = workspaceViewport?.width ?? availableWidth
   const workspaceHeight = workspaceViewport?.height ?? Math.max(0, height - insets.top)
   const workspaceTop = workspaceViewport?.y ?? 0
-  const showSidebar = sidebarVisible || !selected
-  const regionFrames = workspaceRegionFrames(workspaceWidth, workspaceHeight, nativeGeometry, showSidebar)
+  const wantsSidebar = sidebarVisible || !selected
+  const regionFrames = workspaceRegionFrames(workspaceWidth, workspaceHeight, nativeGeometry, wantsSidebar)
   const chatLayout = chatWorkspaceLayout(workspaceWidth, workspaceHeight)
   const compact = regionFrames?.compact ?? chatLayout.compact
   const compactChatOpen = modalScopeCurrent && mobileChatOpen && Boolean(selected)
@@ -141,8 +142,20 @@ function AppShellContent() {
   const inlineInspectorAvailable = !regionFrames && chatLayout.inlineInspectorAvailable
   const showInspector = inlineInspectorAvailable && inspectorVisible
   const occupiedInspectorWidth = showInspector && selected && !isWelcomeSession(selected.id) ? chatLayout.inspectorWidth : 0
-  const sidebarLimits = !compact && !regionFrames && (hasRailSpace || (Platform.OS === 'ios' && Platform.isPad))
-    ? sidebarWidthLimits(workspaceWidth, occupiedInspectorWidth, hasRailSpace) : null
+  const minimumChatWidth = paneLayout.sideChatOpen ? MIN_INLINE_SIDE_CHAT_WORKSPACE
+    : paneLayout.resizable ? MIN_MAIN_CHAT_PANE_WIDTH : CHAT_MIN_CONTENT_WIDTH
+  const sidebarLimits = !compact && !regionFrames && (paneLayout.resizable || (Platform.OS === 'ios' && Platform.isPad))
+    ? sidebarWidthLimits(workspaceWidth, occupiedInspectorWidth, minimumChatWidth) : null
+  const sideChatReplacesSidebar = !compact && !regionFrames && paneLayout.sideChatOpen && !sidebarLimits
+  const showSidebar = wantsSidebar && !sideChatReplacesSidebar
+  const toggleSidebar = () => {
+    if (sideChatReplacesSidebar) {
+      paneLayout.closeSideChat()
+      setSidebarVisible(true)
+    } else {
+      setSidebarVisible(value => !value)
+    }
+  }
   const sidebarWidth = regionFrames?.sidebar.width ?? (sidebarLimits
     ? clampPaneWidth(preferredSidebarWidth ?? chatLayout.sidebarWidth, sidebarLimits.min, sidebarLimits.max)
     : chatLayout.sidebarWidth)
@@ -478,7 +491,7 @@ function AppShellContent() {
       onWidthChange={setPreferredSidebarWidth} /> : null}
   </>
   const chat = selected
-    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={() => setSidebarVisible(value => !value)} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
+    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={toggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
     : <NoChat connecting={connecting} onSettings={() => openServers('manage')} />
 
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>

@@ -11,12 +11,16 @@ type SideChatRail = {
 }
 
 export const WorkspaceSideChatRailContext = createContext<SideChatRail | null>(null)
-export const WorkspaceRailSpaceContext = createContext(false)
+export const WorkspacePaneLayoutContext = createContext({
+  resizable: false,
+  sideChatOpen: false,
+  closeSideChat: () => {},
+})
 export type WorkspaceRailSurface = 'chat' | 'list' | 'covered'
 export const WorkspaceRailSurfaceContext = createContext((_surface: WorkspaceRailSurface) => {})
 export const useSideChatRail = () => useContext(WorkspaceSideChatRailContext)
 export const useSetWorkspaceRailSurface = () => useContext(WorkspaceRailSurfaceContext)
-export const useWorkspaceRailSpace = () => useContext(WorkspaceRailSpaceContext)
+export const useWorkspacePaneLayout = () => useContext(WorkspacePaneLayoutContext)
 
 export const workspaceRailSlots = ['list', 'tools', 'codex-context', 'claude-context', 'runtime', 'sync'] as const
 type Slot = typeof workspaceRailSlots[number]

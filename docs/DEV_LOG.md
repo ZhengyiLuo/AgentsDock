@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-02 — Resize panels on the unfolded Duo in portrait
+
+- Drag the chat list divider in portrait or landscape. Opening Side chat in a
+  two-column window temporarily hides the list so the main chat and Side chat
+  each have room to resize. Closing Side chat restores the prior list width.
+
 ## 2026-12-01 — One action button for queued messages on mobile
 
 - A queued message has one text button labeled **Steer** or **Send now**.

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { clampPaneWidth, sidebarWidthLimits, workspaceSideRailFrame, workspaceSideRailLayout } from './workspace-side-rail'
+import { CHAT_MIN_CONTENT_WIDTH } from './chat-layout'
+import { MIN_INLINE_SIDE_CHAT_WORKSPACE, MIN_MAIN_CHAT_PANE_WIDTH, sideChatPaneSize } from './side-chat-layout'
 import type { LayoutRect } from './layout-geometry'
 
 const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height })
@@ -33,10 +35,17 @@ assert.equal(workspaceSideRailFrame(1024, 768, { ...safe, right: 0 }, geometry(1
 const movedCorner = rect(894, 545, 66, 124)
 const moved = workspaceSideRailFrame(960, 669, { ...safe, right: 66 }, geometry(960, 669, [movedCorner]))!
 assert.ok(moved.x >= 894 && moved.y + moved.height === 545 - 10)
-assert.deepEqual(sidebarWidthLimits(867, 0, true), { min: 220, max: 307 })
-assert.deepEqual(sidebarWidthLimits(1024, 0, false), { min: 220, max: 584 })
-assert.deepEqual(sidebarWidthLimits(1366, 350, false), { min: 220, max: 576 })
-assert.equal(sidebarWidthLimits(720, 0, true), null)
+assert.deepEqual(sidebarWidthLimits(867, 0, MIN_INLINE_SIDE_CHAT_WORKSPACE), { min: 220, max: 307 })
+assert.deepEqual(sidebarWidthLimits(1024, 0, CHAT_MIN_CONTENT_WIDTH), { min: 220, max: 584 })
+assert.deepEqual(sidebarWidthLimits(1366, 350, CHAT_MIN_CONTENT_WIDTH), { min: 220, max: 576 })
+assert.equal(sidebarWidthLimits(720, 0, MIN_INLINE_SIDE_CHAT_WORKSPACE), null)
+assert.deepEqual(sidebarWidthLimits(669, 0, MIN_MAIN_CHAT_PANE_WIDTH), { min: 220, max: 361 },
+  'the upright Duo chat list has a usable drag range when Side chat is closed')
+assert.equal(sidebarWidthLimits(669, 0, MIN_INLINE_SIDE_CHAT_WORKSPACE), null,
+  'the upright Duo must make room for the two chats before showing Side chat inline')
+assert.deepEqual(sideChatPaneSize(669, 220), { width: 252, minWidth: 252, maxWidth: 361 })
+assert.deepEqual(sideChatPaneSize(669, 400), { width: 361, minWidth: 252, maxWidth: 361 })
+assert.equal(sideChatPaneSize(382, 284), null, 'the cover cannot fit both composers')
 assert.equal(clampPaneWidth(380, 220, 307), 307)
 assert.equal(clampPaneWidth(140, 220, 307), 220)
 console.log('Workspace rail exclusions and sidebar limits passed')

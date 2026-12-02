@@ -8,12 +8,12 @@ import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { CHAT_COMPACT_WIDTH } from '../lib/chat-layout'
 import { sideChatSupported } from '../lib/side-chat'
 import { isWelcomeSession } from '../lib/welcome-session'
-import type { LayoutRect } from '../lib/layout-geometry'
+import { layoutGeometryForViewport, type LayoutRect } from '../lib/layout-geometry'
 import { workspaceSideRailLayout } from '../lib/workspace-side-rail'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { Text } from './AppText'
-import { createWorkspaceRailRegistry, WorkspaceChatActionsContext, workspaceRailSlots, WorkspaceListActionsContext, type WorkspaceRailSurface, WorkspaceRailSurfaceContext, WorkspaceRailSpaceContext, WorkspaceSideChatRailContext } from './WorkspaceSideChatRail'
+import { createWorkspaceRailRegistry, WorkspaceChatActionsContext, workspaceRailSlots, WorkspaceListActionsContext, type WorkspaceRailSurface, WorkspaceRailSurfaceContext, WorkspacePaneLayoutContext, WorkspaceSideChatRailContext } from './WorkspaceSideChatRail'
 
 export function WorkspaceSideChatRailHost({ children }: { children: ReactNode }) {
   const colors = usePalette()
@@ -52,10 +52,16 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
   const registry = useMemo(createWorkspaceRailRegistry, [scope])
   const open = Boolean(scope && openScope === scope)
   const showSideChat = visibleChat && (supported || open)
-  const inlinePaneAvailable = hasRail && showSideChat && width - insets.left - insets.right >= CHAT_COMPACT_WIDTH
+  // The flat inner display has regular size classes in either orientation.
+  // Its top sensor in portrait leaves no lateral safe area for a button rail.
+  const snapshot = layoutGeometryForViewport(geometry, width, height)
+  const regularPhone = Platform.OS === 'ios' && !Platform.isPad && snapshot?.available === true
+    && snapshot.divisions.length === 0 && snapshot.horizontalSizeClass === 'regular' && snapshot.verticalSizeClass === 'regular'
+  const resizable = (regularPhone || hasRail) && width - insets.left - insets.right >= CHAT_COMPACT_WIDTH
+  const inlinePaneAvailable = resizable && showSideChat
   const button = showSideChat && !covered ? usable?.button : undefined
   const showComposerButton = visibleChat && supported && !covered && !open && !button
-  const dismissOnOpen = !inlinePaneAvailable || !button
+  const dismissOnOpen = !inlinePaneAvailable || (hasRail && !button)
   const eligibility = useRef({ scope, supported, visibleChat, covered, open, dismissOnOpen })
   eligibility.current = { scope, supported, visibleChat, covered, open, dismissOnOpen }
   useEffect(() => { setOpenScope(current => current === scope ? current : null) }, [scope])
@@ -69,11 +75,13 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
     if (current.supported && !current.open && current.dismissOnOpen) requestAnimationFrame(dismissAppKeyboard)
   }, [scope])
   const close = useCallback(() => { setOpenScope(current => current === scope ? null : current) }, [scope])
+  const paneLayout = useMemo(() => ({ resizable, sideChatOpen: inlinePaneAvailable && open, closeSideChat: close }),
+    [resizable, inlinePaneAvailable, open, close])
   const value = useMemo(() => ({ inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth, setPreferredWidth }),
     [inlinePaneAvailable, showComposerButton, open, toggle, close, preferredWidth])
 
   return <WorkspaceRailSurfaceContext.Provider value={setSurface}>
-    <WorkspaceRailSpaceContext.Provider value={Boolean(frame)}>
+    <WorkspacePaneLayoutContext.Provider value={paneLayout}>
       <WorkspaceSideChatRailContext.Provider value={value}>
         <View style={styles.root}>
           <WorkspaceListActionsContext.Provider value={actions && surface === 'list' ? registry : null}>
@@ -92,7 +100,7 @@ export function WorkspaceSideChatRailHost({ children }: { children: ReactNode })
           </Pressable> : null}
         </View>
       </WorkspaceSideChatRailContext.Provider>
-    </WorkspaceRailSpaceContext.Provider>
+    </WorkspacePaneLayoutContext.Provider>
   </WorkspaceRailSurfaceContext.Provider>
 }
 

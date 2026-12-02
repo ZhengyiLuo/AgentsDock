@@ -1,12 +1,9 @@
-import { CHAT_MIN_CONTENT_WIDTH } from './chat-layout'
-import { MIN_INLINE_SIDE_CHAT_WORKSPACE } from './side-chat-layout'
 import { layoutGeometryForViewport, partitionLayoutBounds, type LayoutRect } from './layout-geometry'
 
 export const MIN_CHAT_LIST_WIDTH = 220
 
-export function sidebarWidthLimits(workspaceWidth: number, inspectorWidth: number, hasSideRail: boolean) {
-  const chatMinimum = hasSideRail ? MIN_INLINE_SIDE_CHAT_WORKSPACE : CHAT_MIN_CONTENT_WIDTH
-  const max = Math.floor(workspaceWidth - inspectorWidth - chatMinimum)
+export function sidebarWidthLimits(workspaceWidth: number, inspectorWidth: number, minimumChatWidth: number) {
+  const max = Math.floor(workspaceWidth - inspectorWidth - minimumChatWidth)
   return max > MIN_CHAT_LIST_WIDTH ? { min: MIN_CHAT_LIST_WIDTH, max } : null
 }
 

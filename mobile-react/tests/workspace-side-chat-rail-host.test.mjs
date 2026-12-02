@@ -55,8 +55,8 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
       context.onLoad({ filter: /.*/, namespace: 'device' }, args => ({ contents: mocks[args.path], resolveDir: process.cwd() }))
     } }],
   })
-  const { ChatHeader, Sidebar, WorkspaceChatActionSlot, WorkspaceSideChatRailHost, useSideChatRail, useSetWorkspaceRailSurface } = await import(pathToFileURL(outfile).href)
-  function Status() { return React.createElement('Status', { ...useSideChatRail(), surface: useSetWorkspaceRailSurface() }) }
+  const { ChatHeader, Sidebar, WorkspaceChatActionSlot, WorkspaceSideChatRailHost, useSideChatRail, useSetWorkspaceRailSurface, useWorkspacePaneLayout } = await import(pathToFileURL(outfile).href)
+  function Status() { return React.createElement('Status', { ...useSideChatRail(), workspace: useWorkspacePaneLayout(), surface: useSetWorkspaceRailSurface() }) }
   function Workspace() {
     const [details, setDetails] = React.useState(false)
     const setSurface = useSetWorkspaceRailSurface()
@@ -177,7 +177,31 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     checkLocation(tree.root, rail())
 
     await changeState({ health: { capabilities: capability } })
+    globalThis.railViewport = { width: 669, height: 951 }
+    globalThis.railInsets = { top: 82, bottom: 34, left: 0, right: 0 }
+    const upright = { ...geometry, bounds: { x: 0, y: 0, ...globalThis.railViewport },
+      horizontalSizeClass: 'regular', verticalSizeClass: 'regular', occlusions: [{ x: 525, y: 0, width: 144, height: 82 }] }
+    await report(upright)
+    assert.equal(byId(tree.root, 'workspace-side-chat-rail-button').length, 0)
+    assert.equal(status().showComposerButton, true, 'the upright composer offers Side chat without a lateral rail')
+    assert.equal(status().workspace.resizable, true, 'the chat list divider is available before opening a side chat')
+    const uprightDismissals = globalThis.railKeyboard.dismissals
+    await act(async () => status().toggle())
+    assert.equal(status().open && status().inlinePaneAvailable, true, 'upright opens the resizable pane')
+    assert.equal(status().workspace.sideChatOpen, true, 'the workspace can make room for the inline panel')
+    assert.equal(globalThis.railKeyboard.dismissals, uprightDismissals, 'the main composer keeps its keyboard on inline open')
+    await act(async () => status().setPreferredWidth(320))
+    await report({ ...upright, divisions: [{ x: 0, y: 455.5, width: 669, height: 40 }] })
+    assert.equal(status().inlinePaneAvailable, false, 'a real tabletop division still uses the sheet')
+    assert.equal(status().open, true)
+    await report(upright)
+    assert.equal(status().inlinePaneAvailable, true)
+    assert.equal(status().preferredWidth, 320, 'flattening restores the last chosen pane width')
+    await act(async () => status().workspace.closeSideChat())
+    assert.equal(status().workspace.sideChatOpen, false)
+    assert.equal(status().open, false, 'returning to the list also closes the pane presenter')
     globalThis.railViewport = { width: 466, height: 678 }
+    globalThis.railInsets = { top: 0, bottom: 34, left: 0, right: 84 }
     await report({ ...geometry, bounds: { x: 0, y: 0, ...globalThis.railViewport }, occlusions: [{ x: 382, y: 0, width: 84, height: 174 }] })
     checkLocation(tree.root, rail())
     assert.equal(status().inlinePaneAvailable, false, 'the cover uses a sheet, even with a visible rail')
