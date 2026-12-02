@@ -4,7 +4,7 @@
 
 When a Codex turn stops during compaction, the desktop timeline now marks the interruption with a pause icon. An actual failure shows a warning that expands to the provider’s reason when available. A manual compaction’s diagnostic and completion share a single timeline entry. The composer continues to show errors from the chat turn itself.
 
-Replayed an interrupted turn followed by successful compaction and a separate failed manual operation in isolated desktop Electron. The app showed the interrupt and success separately. Expanding the failure displayed the matching diagnostic from AgentsServer.
+Replayed an interrupted turn followed by successful compaction and a separate failed manual operation in isolated desktop Electron. The app showed the interrupt and success separately. Expanding the failure displayed the matching diagnostic from AgentsServer. The same replay passed against the signed Apple silicon preview from `00eae921`, which also includes the provider-history deletion changes. The local bundle passed strict signature verification.
 
 ## 2026-11-30 — Published beta.12 desktop and server
 
