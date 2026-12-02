@@ -598,6 +598,10 @@ assert(
 assert(codexLifecycleDetail(mergedFailure) === providerReason, 'the collapsed failure must retain the diagnostic reason on expansion')
 const structuredFailure = { ...manualCompactionTerminal, error: { message: providerReason } }
 assert(
+  codexCompactionStatus({ ...structuredFailure, status: 'completed' }) === 'completed',
+  'an explicit successful compaction must override leftover provider error metadata',
+)
+assert(
   codexLifecycleDetail({ ...mergedFailure, event: structuredFailure, events: [structuredFailure] }) === providerReason,
   'a structured provider error must show its explanation ahead of the generic terminal message',
 )
