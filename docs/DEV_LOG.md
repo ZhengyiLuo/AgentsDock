@@ -6,6 +6,8 @@ Side-chat Delete now removes the selected conversation’s saved Codex forks and
 
 An isolated authenticated HTTP test deleted a tab across a server restart using the installed Codex app-server. Both recorded fork generations disappeared from disk and from active and archived listings. The parent and sibling could still resume. Separate native Electron tests exercised a failed deletion and retry, an older server, and a running Claude side chat using simulated provider responses.
 
+The signed local Mac build from `077c9396` passed the bundle audit and strict signature verification. Its packaged UI passed the rejection-and-retry test against the updated server in isolated Electron.
+
 ## 2026-12-01 — Delete an open side chat or clear its messages
 
 The selected side-chat tab has a Delete button. It removes that conversation and opens a neighboring tab. Deleting the last tab opens a fresh, empty one. Clear now sits beside Send or Stop and empties the selected conversation while keeping its tab. Older servers continue to support Clear and the app explains which server update Delete needs.
