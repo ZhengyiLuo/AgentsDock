@@ -20,6 +20,8 @@ const fixture = {
 globalThis.__asyncChatMessageFixture = fixture
 const mocks = {
   './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: 'system' });`,
+  '../store/useLanguageStore': `export const useLanguageStore = selector => selector({ locale: 'en' });`,
+  '../i18n': `export const translate = value => value; export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
   'react-native': `import { createElement } from 'react';
     export const View='View', Text='Text', ActivityIndicator='ActivityIndicator', ScrollView='ScrollView', Image='Image', TouchableWithoutFeedback='TouchableWithoutFeedback';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({ pressed: false }) : props.children);
@@ -30,7 +32,7 @@ const mocks = {
     export const useColorScheme = () => globalThis.__asyncChatMessageFixture.theme;
     export const AccessibilityInfo = { announceForAccessibility() {} };`,
   '@shopify/flash-list': `import { useEffect, useState } from 'react'; export function useRecyclingState(initial, deps) { const [value, setValue] = useState(initial); useEffect(() => setValue(initial), deps); return [value, setValue]; }`,
-  'lucide-react-native': `export const AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
+  'lucide-react-native': `export const AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pause='Pause', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
   'react-native-svg': `export default 'Svg'; export const SvgXml='SvgXml', Defs='Defs', LinearGradient='LinearGradient', Rect='Rect', Stop='Stop';`,
   '@bsky.app/react-native-uitextview': `export const UITextView='SelectableText';`,
   'react-native-fit-image': `export default 'FitImage';`,
