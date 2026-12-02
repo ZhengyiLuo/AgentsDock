@@ -56,9 +56,16 @@ class SideQuestionError(Exception):
         self.status_code = status_code
 
 
+class DeletedSideChat(SideQuestionError):
+    def __init__(self, scope):
+        super().__init__(410, "Side chat was deleted")
+        self.scope = scope
+
+
 def capability():
     return {"available": True, "version": 2, "native_context": True, "backends": ["codex", "claude"],
-            "max_question_chars": MAX_QUESTION_CHARS, "sync": True, "runtime_settings": True, "multiple": True}
+            "max_question_chars": MAX_QUESTION_CHARS, "sync": True, "runtime_settings": True, "multiple": True,
+            "delete_conversation": True, "delete_codex_thread": True, "delete_scope": True}
 
 
 def validate_runtime_settings(value):
@@ -371,14 +378,14 @@ class _NativeConversation:
     timer: object = None
     close_task: asyncio.Task | None = None
 class SideQuestions:
-    def __init__(self, answer=None, *, native_factory=None, storage_path=None, notify=None, admission_check=None, runtime_settings_for_session=None):
+    def __init__(self, answer=None, *, native_factory=None, delete_native_forks=None, storage_path=None, notify=None, admission_check=None, runtime_settings_for_session=None):
         self.answer = answer
         self.native_factory = native_factory
         self.admission_check = admission_check
         self.receipts: dict[tuple[str, str, str], _Receipt] = {}
         self.conversations: dict[tuple[str, str, str], _NativeConversation] = {}
         self.cleanup_tasks: set[asyncio.Task] = set()
-        self.synced = (SyncedSideChats(storage_path, native_factory=native_factory, notify=notify, admission_check=admission_check,
+        self.synced = (SyncedSideChats(storage_path, native_factory=native_factory, delete_native_forks=delete_native_forks, notify=notify, admission_check=admission_check,
                                        runtime_settings_for_session=runtime_settings_for_session)
                        if storage_path is not None else None)
 
@@ -585,6 +592,9 @@ class SideQuestions:
         if self.synced is not None:
             await self.synced.close_session(session_id)
 
+    def session_codex_forks(self, session_id):
+        return self.synced.session_codex_forks(session_id) if self.synced is not None else {}
+
     def delete_history(self, session_id):
         if self.synced is not None:
             self.synced.delete_history(session_id)
@@ -632,6 +642,7 @@ class SideChatStore:
             database.execute("CREATE TABLE IF NOT EXISTS side_chat_conversations (owner TEXT, session TEXT, chat_key TEXT, side_chat TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY(owner, session, chat_key), UNIQUE(owner, session, side_chat))")
             database.execute("CREATE TABLE IF NOT EXISTS side_chat_aliases (owner TEXT, session TEXT, side_chat TEXT, chat_key TEXT NOT NULL, PRIMARY KEY(owner, session, side_chat))")
             database.execute("CREATE TABLE IF NOT EXISTS receipts (owner TEXT, session TEXT, request TEXT, side_chat TEXT NOT NULL, question TEXT NOT NULL, PRIMARY KEY(owner, session, request))")
+            database.execute("CREATE TABLE IF NOT EXISTS retained_side_forks (session TEXT NOT NULL, thread TEXT NOT NULL, parent TEXT, PRIMARY KEY(session, thread))")
             database.execute("CREATE TABLE IF NOT EXISTS provider_threads (thread TEXT PRIMARY KEY)")
             with database:
                 if database.execute("PRAGMA user_version").fetchone()[0] == 0:
@@ -648,9 +659,7 @@ class SideChatStore:
                     document = json.loads(raw)
                     database.execute("INSERT OR IGNORE INTO side_chat_aliases VALUES(?,?,?,?)",
                                      (owner, session, document["side_chat_id"], chat_key))
-                    thread = ((document.get("_provider_state") or {}).get("codex") or {}).get("thread_id")
-                    if isinstance(thread, str) and thread:
-                        database.execute("INSERT OR IGNORE INTO provider_threads VALUES(?)", (thread,))
+                    self._register_forks(database, document)
                     changed = False
                     for exchange in document["exchanges"]:
                         if exchange["status"] == "running":
@@ -678,13 +687,17 @@ class SideChatStore:
             row = self._db().execute("SELECT document FROM chats WHERE owner=? AND session=?", (owner, session)).fetchone()
         if row:
             document = json.loads(row[0])
-            document["conversation_id"] = "side_" + chat_key if chat_key is not None else "default"
+            document.setdefault("conversation_id", "side_" + chat_key if chat_key is not None else "default")
             return document
-        document = {"session_id": session, "side_chat_id": uuid.uuid4().hex, "revision": 0,
-                    "exchanges": [], "last_request_id": None, "_provider_state": None,
-                    "created_at": side_chat_timestamp(), "conversation_id": "default"}
+        document = self._empty_default(session)
         self.save(owner, session, document)
         return document
+
+    @staticmethod
+    def _empty_default(session, revision=0):
+        return {"session_id": session, "side_chat_id": uuid.uuid4().hex, "revision": revision,
+                "exchanges": [], "last_request_id": None, "_provider_state": None,
+                "created_at": side_chat_timestamp(), "conversation_id": "default"}
 
     def save(self, owner, session, document, *, receipt=None, chat_key=None):
         database = self._db()
@@ -693,10 +706,7 @@ class SideChatStore:
                 database.execute("INSERT INTO receipts VALUES(?,?,?,?,?)",
                                  (owner, session, receipt["request_id"], document["side_chat_id"],
                                   request_digest(receipt["question"], receipt.get("runtime_settings"))))
-            provider_state = document.get("_provider_state") or {}
-            thread_id = (provider_state.get("codex") or {}).get("thread_id")
-            if isinstance(thread_id, str) and thread_id:
-                database.execute("INSERT OR IGNORE INTO provider_threads VALUES(?)", (thread_id,))
+            self._register_forks(database, document)
             if chat_key is not None:
                 database.execute("INSERT INTO side_chat_conversations VALUES(?,?,?,?,?) ON CONFLICT(owner, session, chat_key) DO UPDATE SET side_chat=excluded.side_chat, document=excluded.document",
                                  (owner, session, chat_key, document["side_chat_id"], json.dumps(document, ensure_ascii=False)))
@@ -708,22 +718,62 @@ class SideChatStore:
             database.execute("INSERT OR IGNORE INTO side_chat_aliases VALUES(?,?,?,?)",
                              (owner, session, document["side_chat_id"], chat_key or ""))
 
+    @staticmethod
+    def _register_forks(database, document):
+        forks = SyncedSideChats._codex_forks(document)
+        database.executemany("INSERT OR IGNORE INTO provider_threads VALUES(?)",
+                             ((thread,) for thread in forks if isinstance(thread, str) and thread))
+
     def key_for_id(self, owner, session, side_chat_id):
         row = self._db().execute("SELECT chat_key FROM side_chat_aliases WHERE owner=? AND session=? AND side_chat=?",
                                  (owner, session, side_chat_id)).fetchone()
         if row is None:
             raise SideQuestionError(404, "Side chat not found")
+        if row[0].startswith("!deleted"):
+            raise DeletedSideChat(row[0].partition(":")[2])
         return (owner, session, row[0]) if row[0] else (owner, session)
 
+    def delete_conversation(self, key, revision, *, scope, retained_forks):
+        owner, session = key[:2]
+        chat_key = key[2] if len(key) == 3 else ""
+        database = self._db()
+        with database:
+            # Retain opaque generation IDs so delayed creates, clears or sends
+            # cannot recreate the deleted conversation or affect a successor.
+            database.execute("UPDATE side_chat_aliases SET chat_key=? WHERE owner=? AND session=? AND chat_key=?",
+                             ("!deleted:" + scope, owner, session, chat_key))
+            database.executemany("INSERT OR IGNORE INTO retained_side_forks VALUES(?,?,?)",
+                                 ((session, thread, parent) for thread, parent in retained_forks.items()))
+            if chat_key:
+                database.execute("DELETE FROM side_chat_conversations WHERE owner=? AND session=? AND chat_key=?",
+                                 (owner, session, chat_key))
+            else:
+                # Legacy callers require a default when the collection is empty.
+                # Keep this fresh slot hidden while any surviving siblings exist.
+                blank = self._empty_default(session, revision + 1)
+                blank["conversation_id"] = "default_" + blank["side_chat_id"]
+                blank["_hidden"] = True
+                database.execute("UPDATE chats SET document=? WHERE owner=? AND session=?",
+                                 (json.dumps(blank), owner, session))
+                database.execute("INSERT INTO side_chat_aliases VALUES(?,?,?,?)",
+                                 (owner, session, blank["side_chat_id"], ""))
+
     def keys(self, owner, session):
-        self.load(owner, session)
-        return [(owner, session), *((owner, session, row[0]) for row in self._db().execute(
-            "SELECT chat_key FROM side_chat_conversations WHERE owner=? AND session=? ORDER BY rowid", (owner, session)))]
+        default = self.load(owner, session)
+        extras = [(owner, session, row[0]) for row in self._db().execute(
+            "SELECT chat_key FROM side_chat_conversations WHERE owner=? AND session=? ORDER BY rowid", (owner, session))]
+        if default.pop("_hidden", False):
+            if extras:
+                return extras
+            self.save(owner, session, default)
+        return [(owner, session), *extras]
 
     def create(self, owner, session, side_chat_id):
         try:
             key = self.key_for_id(owner, session, side_chat_id)
-        except SideQuestionError:
+        except SideQuestionError as exc:
+            if exc.status_code != 404:
+                raise
             key = (owner, session, side_chat_id)
         else:
             document = self.load(*key)
@@ -754,6 +804,24 @@ class SideChatStore:
             database.execute("DELETE FROM side_chat_conversations WHERE session=?", (session,))
             database.execute("DELETE FROM side_chat_aliases WHERE session=?", (session,))
             database.execute("DELETE FROM receipts WHERE session=?", (session,))
+            database.execute("DELETE FROM retained_side_forks WHERE session=?", (session,))
+
+    def retain_late_fork(self, session, thread, parent):
+        database = self._db()
+        with database:
+            database.execute("INSERT OR IGNORE INTO retained_side_forks VALUES(?,?,?)", (session, thread, parent))
+            database.execute("INSERT OR IGNORE INTO provider_threads VALUES(?)", (thread,))
+
+    def session_codex_forks(self, session):
+        if self.database is None and not self.path.exists():
+            return {}
+        db = self._db()
+        forks = dict(db.execute("SELECT thread, parent FROM retained_side_forks WHERE session=?", (session,)))
+        documents = db.execute("SELECT document FROM chats WHERE session=? UNION ALL "
+                               "SELECT document FROM side_chat_conversations WHERE session=?", (session, session))
+        for (raw,) in documents:
+            forks.update(SyncedSideChats._codex_forks(json.loads(raw)))
+        return forks
 
     def provider_thread_ids(self):
         # Local history discovery runs in a worker thread. Use a separate
@@ -785,7 +853,9 @@ class SyncedSideChats:
     after an app disconnect or an unexpected process exit.
     """
 
-    def __init__(self, path, *, native_factory, notify=None, admission_check=None, runtime_settings_for_session=None):
+    def __init__(self, path, *, native_factory, delete_native_forks=None, notify=None, admission_check=None, runtime_settings_for_session=None):
+        self.delete_native_forks = delete_native_forks
+        self.deletions = {}
         self.runtime_settings_for_session = runtime_settings_for_session
         self.store = SideChatStore(path)
         self.native_factory = native_factory
@@ -816,9 +886,12 @@ class SyncedSideChats:
             self.pending_writes.pop(key, None)
         return self.store.load(*key)
 
-    @staticmethod
-    def public(document):
-        return deepcopy({key: value for key, value in document.items() if not key.startswith("_")})
+    @classmethod
+    def public(cls, document):
+        snapshot = deepcopy({key: value for key, value in document.items() if not key.startswith("_")})
+        if cls._codex_forks(document):
+            snapshot["has_codex_forks"] = True
+        return snapshot
 
     async def _changed(self, document):
         if self.notify is not None:
@@ -832,7 +905,7 @@ class SyncedSideChats:
                 })
 
     async def snapshot(self, owner, session, side_chat_id=None):
-        key = self.store.key_for_id(owner, session, side_chat_id) if side_chat_id is not None else (owner, session)
+        key = self.store.key_for_id(owner, session, side_chat_id) if side_chat_id is not None else self.store.keys(owner, session)[0]
         return await self._snapshot_key(key, side_chat_id)
 
     async def _snapshot_key(self, key, side_chat_id=None):
@@ -853,11 +926,10 @@ class SyncedSideChats:
             return self.public(document)
 
     async def list_chats(self, owner, session):
-        chats = []
-        for key in self.store.keys(owner, session):
-            async with self._lock(key):
-                chats.append(self.public(self._load(key)))
-        return {"session_id": session, "side_chats": chats}
+        # Key discovery and reads run without yielding on the database-owning
+        # event loop, so a concurrent deletion cannot split this snapshot.
+        return {"session_id": session,
+                "side_chats": [self.public(self._load(key)) for key in self.store.keys(owner, session)]}
 
     async def create(self, owner, session, side_chat_id=None):
         if self.stopping:
@@ -883,6 +955,8 @@ class SyncedSideChats:
             if self.admission_check is not None:
                 self.admission_check()
             document = self._load(key)
+            if document.get("_deleting_native"):
+                raise SideQuestionError(409, "Retry deleting this side chat, or clear it to start fresh")
             previous = self.store.receipt(owner, session, request_id)
             if previous is not None:
                 if previous != (side_chat_id, request_digest(question, runtime_settings)) or document["side_chat_id"] != side_chat_id:
@@ -920,23 +994,56 @@ class SyncedSideChats:
 
     async def _provider_state(self, key, side_chat_id, value):
         async with self._lock(key):
+            # A local-only removal may commit before a cancelled opener returns its fork ID.
+            try:
+                resolved_key = self.store.key_for_id(*key[:2], side_chat_id)
+            except DeletedSideChat as exc:
+                thread = (value.get("codex") or {}).get("thread_id")
+                if thread and exc.scope == "local":
+                    self.store.retain_late_fork(key[1], thread, value.get("parent_id"))
+                raise
             document = self._load(key)
-            if document["side_chat_id"] != side_chat_id:
-                raise SideQuestionError(409, "Side chat was cleared")
-            document["_provider_state"] = value
-            settings = value.get("runtime_settings") or {}
-            changed = any(document.get(name) != setting for name, setting in settings.items())
+            old_forks = self._codex_forks(document)
+            thread_id = (value.get("codex") or {}).get("thread_id")
+            cleared = document["side_chat_id"] != side_chat_id
+            if cleared:
+                # A cancelled opener can return after Clear rotated the generation.
+                if not thread_id or resolved_key != key:
+                    raise SideQuestionError(409, "Side chat was cleared")
+                document.setdefault("_cleared_codex_forks", {})[thread_id] = value.get("parent_id")
+                settings = {}
+            else:
+                previous = document.get("_provider_state") or {}
+                previous_id = (previous.get("codex") or {}).get("thread_id")
+                if previous_id and previous_id != thread_id:
+                    # A new binding replaces resumable state, but this tab still owns its old fork.
+                    document.setdefault("_cleared_codex_forks", {})[previous_id] = previous.get("parent_id")
+                document["_provider_state"] = value
+                settings = value.get("runtime_settings") or {}
+            changed = (bool(old_forks) != bool(self._codex_forks(document))
+                       or any(document.get(name) != setting for name, setting in settings.items()))
             document.update(settings)
             if changed:
                 document["revision"] += 1
             self._save(key, document)
         if changed:
             await self._changed(document)
+        if cleared:
+            raise SideQuestionError(409, "Side chat was cleared")
+
+    def _request_document(self, key, side_chat_id):
+        try:
+            document = self.pending_writes.get(key) or self._load(key)
+        except SideQuestionError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        return document if document["side_chat_id"] == side_chat_id else None
 
     async def _progress(self, key, side_chat_id, request_id, activity):
         async with self._lock(key):
-            document = self.pending_writes.get(key) or self._load(key)
-            if document["side_chat_id"] != side_chat_id:
+            document = self._request_document(key, side_chat_id)
+            if document is None:
                 return
             exchange = next((item for item in document["exchanges"] if item["request_id"] == request_id), None)
             if exchange is None or exchange["status"] != "running":
@@ -964,6 +1071,13 @@ class SyncedSideChats:
                     **({"initial_runtime_settings": {name: document[name] for name in ("model", "effort") if name in document}}
                        if "model" in document else {}))
                 self.handles[key] = handle
+                # A native opener may finish allocating even after cancellation.
+                # Own its cleanup before checking whether this turn still exists.
+                current = self._request_document(key, side_chat_id)
+                if current is None or current.get("_deleting_native") or not any(item["request_id"] == request_id and item["status"] == "running"
+                                              for item in current["exchanges"]):
+                    failed = True
+                    return
             history = [{"question": item["question"], "response": item["answer"]}
                        for item in document["exchanges"] if item["status"] == "completed"][-20:]
             result = await handle.ask(question, history=history,
@@ -981,9 +1095,8 @@ class SyncedSideChats:
             await self._finish(key, side_chat_id, request_id, "failed",
                                error=f"side_question_http_{exc.status_code}" if isinstance(exc, SideQuestionError) else "side_question_failed")
         finally:
-            if failed and handle is not None:
-                if self.handles.get(key) is handle:
-                    self.handles.pop(key, None)
+            if failed and handle is not None and self.handles.get(key) is handle:
+                self.handles.pop(key, None)
                 cleanup = asyncio.create_task(handle.close(), name="synced-side-chat-close")
                 self.cleanup_tasks.add(cleanup)
                 try:
@@ -1002,8 +1115,8 @@ class SyncedSideChats:
 
     async def _finish(self, key, side_chat_id, request_id, status, **result):
         async with self._lock(key):
-            document = self.pending_writes.get(key) or self._load(key)
-            if document["side_chat_id"] != side_chat_id:
+            document = self._request_document(key, side_chat_id)
+            if document is None:
                 return
             exchange = next((item for item in document["exchanges"] if item["request_id"] == request_id), None)
             if exchange is None or exchange["status"] != "running":
@@ -1034,7 +1147,7 @@ class SyncedSideChats:
         if side_chat_id is not None and receipt is not None and receipt[0] != side_chat_id:
             raise SideQuestionError(409, "Request belongs to a different side chat")
         target_id = side_chat_id or (receipt[0] if receipt is not None else None)
-        key = self.store.key_for_id(owner, session, target_id) if target_id is not None else (owner, session)
+        key = self.store.key_for_id(owner, session, target_id) if target_id is not None else self.store.keys(owner, session)[0]
         async with self._lock(key):
             # Pending progress may be unsaved while provider work is active.
             # Storage recovery must not gate the operator's Stop intent.
@@ -1072,6 +1185,111 @@ class SyncedSideChats:
         await self._changed(document)
         return await self._snapshot_key(key)
 
+    def _retire_conversation(self, key):
+        task = self.tasks.get(key)
+        if task is not None:
+            task.cancel()
+        handle = self.handles.pop(key, None)
+
+        async def settle():
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+            if handle is not None:
+                await handle.close()
+
+        # The HTTP caller may disconnect after the database commit.
+        cleanup = asyncio.create_task(settle(), name="retired-side-chat-close")
+        self.cleanup_tasks.add(cleanup)
+        cleanup.add_done_callback(self.cleanup_tasks.discard)
+        return cleanup
+
+    @staticmethod
+    def _codex_forks(document):
+        # Clear and provider switches can rotate the native fork. Keep the old
+        # IDs associated with this exact conversation for a later explicit Delete. The global import
+        # exclusion list also contains other chats and is never a deletion list.
+        forks = dict(document.get("_cleared_codex_forks") or {})
+        state = document.get("_provider_state") or {}
+        thread_id = (state.get("codex") or {}).get("thread_id")
+        if thread_id:
+            forks[thread_id] = state.get("parent_id")
+        return forks
+
+    async def _finish_deletion(self, key, side_chat_id, settled, *, scope, staged, revision):
+        owner, session = key[:2]
+        await settled
+        if staged:
+            # A cancelled opener may still deliver the native fork ID as it closes.
+            async with self._lock(key):
+                document = self._load(key)
+                if document["side_chat_id"] != side_chat_id:
+                    raise SideQuestionError(409, "Side chat changed during deletion")
+                forks = self._codex_forks(document)
+                if forks:
+                    try:
+                        await self.delete_native_forks(session, forks)
+                    except Exception:
+                        raise SideQuestionError(502, "Codex could not confirm deletion. Retry deleting this side chat.") from None
+                revision = document["revision"]
+                self.store.delete_conversation(key, revision, scope=scope, retained_forks={})
+                self.pending_writes.pop(key, None)
+        if self.notify is not None:
+            with suppress(Exception):
+                await self.notify(session, {"type": "side_chat_updated", "session_id": session, "revision": revision + 1})
+        return await self.list_chats(owner, session)
+
+    async def delete_conversation(self, owner, session, side_chat_id, *, scope=None):
+        if scope == "provider" and self.delete_native_forks is None:
+            raise SideQuestionError(501, "This server cannot delete provider history")
+        # Preserve the behavior advertised to clients using the original route.
+        chosen = scope or ("provider" if self.delete_native_forks is not None else "local")
+        key_with_id = (owner, session, side_chat_id)
+        try:
+            key = self.store.key_for_id(owner, session, side_chat_id)
+            async with self._lock(key):
+                job = self.deletions.get(key_with_id)
+                if job is None:
+                    document = self._request_document(key, side_chat_id)
+                    if document is None:
+                        self.store.key_for_id(owner, session, side_chat_id)
+                        raise SideQuestionError(409, "Side chat was cleared; refresh the side chat list")
+                    forks = self._codex_forks(document)
+                    staged = chosen == "provider" and bool(key in self.tasks or forks or document.get("_deleting_native"))
+                    if staged:
+                        document["_deleting_native"] = True
+                        self._save(key, document)
+                    else:
+                        self.store.delete_conversation(key, document["revision"], scope=chosen,
+                                                       retained_forks=forks if chosen == "local" else {})
+                    self.pending_writes.pop(key, None)
+                    timer = self.timers.pop(key, None)
+                    if timer is not None:
+                        timer.cancel()
+                    settled = self._retire_conversation(key)
+                    job = asyncio.create_task(self._finish_deletion(key, side_chat_id, settled,
+                        scope=chosen, staged=staged, revision=document["revision"]), name="delete-side-chat")
+                    self.deletions[key_with_id] = job
+                    def done(completed):
+                        self.deletions.pop(key_with_id, None)
+                        if not completed.cancelled():
+                            completed.exception()
+                    job.add_done_callback(done)
+        except DeletedSideChat as exc:
+            if scope is not None and scope != exc.scope:
+                raise SideQuestionError(409, "This chat was already removed under a different deletion scope") from None
+            return await self.list_chats(owner, session)
+        result = await asyncio.shield(job)
+        # Another client may have won with the opposite choice while this one waited.
+        if scope:
+            try:
+                self.store.key_for_id(owner, session, side_chat_id)
+            except DeletedSideChat as exc:
+                if scope != exc.scope:
+                    raise SideQuestionError(409, "Another client chose a different deletion scope") from None
+            else:
+                raise SideQuestionError(409, "Side chat deletion could not be confirmed")
+        return result
+
     async def clear(self, owner, session, side_chat_id):
         try:
             key = self.store.key_for_id(owner, session, side_chat_id)
@@ -1086,6 +1304,15 @@ class SyncedSideChats:
                 # A repeated Clear is harmless. A stale device cannot clear a
                 # new conversation it has not seen.
                 return self.public(self._load(key))
+            job = self.deletions.get((owner, session, side_chat_id))
+            if job is not None and not job.done():
+                raise SideQuestionError(409, "Side chat deletion is still in progress")
+            # Clear can recover a tab after an unconfirmed delete. Start a fresh
+            # native generation and retain prior fork IDs for a later Delete.
+            document.pop("_deleting_native", None)
+            forks = self._codex_forks(document)
+            if forks:
+                document["_cleared_codex_forks"] = forks
             document.update(side_chat_id=uuid.uuid4().hex, exchanges=[], last_request_id=None, _provider_state=None)
             document.pop("model", None)
             document.pop("effort", None)
@@ -1095,14 +1322,8 @@ class SyncedSideChats:
                 self.pending_writes.pop(key, None)
             except (OSError, sqlite3.Error):
                 self.pending_writes[key] = document
-            task = self.tasks.get(key)
-            if task is not None:
-                task.cancel()
-            handle = self.handles.pop(key, None)
-        if task is not None:
-            await asyncio.shield(asyncio.gather(task, return_exceptions=True))
-        if handle is not None:
-            await handle.close()
+            settled = self._retire_conversation(key)
+        await asyncio.shield(settled)
         await self._changed(document)
         return await self._snapshot_key(key)
 
@@ -1121,6 +1342,7 @@ class SyncedSideChats:
         for key in tuple(self.pending_writes):
             with suppress(OSError, sqlite3.Error):
                 self._load(key)
+        await asyncio.gather(*tuple(self.deletions.values()), return_exceptions=True)
         self.store.close()
         # Managed-update retirement can be cancelled before process restart.
         self.stopping = False
@@ -1136,6 +1358,14 @@ class SyncedSideChats:
                 self.timers.pop(key, None)
         handles = [self.handles.pop(key) for key in tuple(self.handles) if key[1] == session]
         await asyncio.gather(*(handle.close() for handle in handles))
+        await asyncio.gather(*(job for (_, parent, _), job in tuple(self.deletions.items()) if parent == session),
+                             return_exceptions=True)
+
+    def session_codex_forks(self, session):
+        for key in tuple(self.pending_writes):
+            if key[1] == session:
+                self._load(key)
+        return self.store.session_codex_forks(session)
 
     def delete_history(self, session):
         self.store.delete_session(session)
@@ -1284,6 +1514,18 @@ def create_side_question_router(*, authorize, session_exists, runtime: SideQuest
         if "side_chat_id" in value and (not isinstance(side_chat_id, str) or not IDENTIFIER.fullmatch(side_chat_id)):
             raise HTTPException(400, "Invalid side conversation ID")
         return await synced_response(synced_runtime().create(owner, session_id, side_chat_id), status_code=201)
+
+    @router.delete("/api/sessions/{session_id}/side-chats/{side_chat_id}/conversation")
+    async def delete_synced_conversation(session_id: str, side_chat_id: str, request: Request):
+        owner = guard(request, session_id, side_chat_id)
+        return await synced_response(synced_runtime().delete_conversation(owner, session_id, side_chat_id))
+
+    @router.delete("/api/sessions/{session_id}/side-chats/{side_chat_id}/conversation/{scope}")
+    async def delete_scoped_conversation(session_id: str, side_chat_id: str, scope: str, request: Request):
+        owner = guard(request, session_id, side_chat_id)
+        if scope not in {"local", "provider"}:
+            raise HTTPException(400, "Unknown deletion scope")
+        return await synced_response(synced_runtime().delete_conversation(owner, session_id, side_chat_id, scope=scope))
 
     @router.get("/api/sessions/{session_id}/side-chats/{side_chat_id}")
     async def get_selected_synced(session_id: str, side_chat_id: str, request: Request):

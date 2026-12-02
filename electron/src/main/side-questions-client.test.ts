@@ -70,6 +70,27 @@ describe('side-question native HTTP contract', () => {
     expect(JSON.parse(requests[1].body)).toEqual({ side_chat_id: 'second' })
   })
 
+  it('deletes only the named side conversation via authenticated native HTTP and returns the surviving list', async () => {
+    const urls: string[] = []
+    const surviving = { session_id: 'chat-a', side_chats: [{ session_id: 'chat-a', side_chat_id: 'other', conversation_id: 'stable',
+      revision: 3, last_request_id: null, exchanges: [] }] }
+    await localTransport((request, response) => {
+      expect(browserHeaders(request)).toEqual([])
+      expect(request.headers['x-agentsdock-token']).toBe(token)
+      expect(request.method).toBe('DELETE')
+      urls.push(request.url!)
+      json(response, surviving)
+    }, async client => {
+      await expect(client.removeSyncedSideChat('chat-a', '..')).rejects.toThrow('side_question_invalid_request')
+      await expect(client.removeSyncedSideChat('chat-a', 'second')).resolves.toEqual(surviving)
+      for (const mode of ['local', 'provider'] as const) {
+        await expect(client.removeSyncedSideChat('chat-a', 'second', mode)).resolves.toEqual(surviving)
+      }
+    })
+    const route = '/api/sessions/chat-a/side-chats/second/conversation'
+    expect(urls).toEqual([route, route + '/local', route + '/provider'])
+  })
+
   it.each(['synced', 'legacy'] as const)('carries independent model and effort changes through %s native HTTP', async mode => {
     const requests: Array<{ method?: string; url?: string; payload: unknown }> = []
     const choices = [

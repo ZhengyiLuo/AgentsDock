@@ -1,5 +1,29 @@
 # Public development log
 
+## 2026-12-02 — Choose whether to delete provider history
+
+Deleting a main chat now offers to remove its recorded Codex and Claude sessions from the server. Leaving the option unchecked keeps the native history. Codex side chats offer the same choice for their own saved forks. Claude side chats share the parent session and can be removed individually from AgentsDock. Clear stays beside Send and keeps the selected side-chat tab open.
+
+The server confirms native removal before the app dismisses the chat. A lost acknowledgement can be retried. A separate Codex fork that still references the chat produces an actionable error and keeps the chat available.
+
+The local Apple silicon preview from `7dcd2822` passed the desktop bundle audit and strict Developer ID verification. Isolated Electron loaded the signed app archive with the matching packaged server. Tests exercised local removal, rejection and retry, and explicit deletion for Claude and a chat with histories in both providers. Further authenticated HTTP tests verified the native Codex and Claude stores after restart, including retained Codex side forks and surviving sibling chats. The desktop retains the public beta.12 update descriptor. This preview requires the matching server for provider deletion.
+
+## 2026-12-02 — Delete the native Codex thread for a side chat
+
+Side-chat Delete now removes the selected conversation’s saved Codex forks and waits for provider confirmation. A failed request leaves the tab available for retry. The confirmation explains when an older server retains the Codex history. Claude side chats use the parent’s native `/btw` connection.
+
+An isolated authenticated HTTP test deleted a tab across a server restart using the installed Codex app-server. Both recorded fork generations disappeared from disk and from active and archived listings. The parent and sibling could still resume. Separate native Electron tests exercised a failed deletion and retry, an older server, and a running Claude side chat using simulated provider responses.
+
+The signed local Mac build from `077c9396` passed the bundle audit and strict signature verification. Its packaged UI passed the rejection-and-retry test against the updated server in isolated Electron.
+
+## 2026-12-01 — Delete an open side chat or clear its messages
+
+The selected side-chat tab has a Delete button. It removes that conversation and opens a neighboring tab. Deleting the last tab opens a fresh, empty one. Clear now sits beside Send or Stop and empties the selected conversation while keeping its tab. Older servers continue to support Clear and the app explains which server update Delete needs.
+
+Native desktop tests used three disposable conversations and exercised deletion of the middle tab with both a completed and an in-flight reply. The surviving histories persisted after reopening the panel and restarting the isolated server. Clear left the tab count unchanged. Tests used the Electron UI, authenticated HTTP and persistent storage with a simulated provider. A separate run exercised the updated UI against the previous server.
+
+The signed local Mac build from `548cd40d` passed the bundle audit and strict signature verification. The same UI journeys passed with its packaged code loaded in isolated Electron. The build retains the published beta.12 update descriptor. Persistent deletion requires the matching server change in [PR #193](https://github.com/ZhengyiLuo/AgentsDock/pull/193).
+
 ## 2026-12-01 — Show each saved server once in Updates
 
 Combine the saved address and observed version with update progress in one row per profile. All rows share the same alignment, including profiles with no pending update.

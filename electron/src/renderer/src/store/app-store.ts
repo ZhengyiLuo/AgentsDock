@@ -308,7 +308,7 @@ interface AppState {
   ): Promise<void>
   deleteFolder(folder: string): Promise<void>
   forkSession(sessionId: string): Promise<void>
-  deleteSession(sessionId: string): Promise<boolean>
+  deleteSession(sessionId: string, providerScope?: WorkspaceProfileScope): Promise<boolean>
   markRead(sessionId: string, force?: boolean): Promise<void>
   markUnread(sessionId: string): Promise<void>
   acknowledgeEmergency(sessionId: string, alertId: string): Promise<boolean>
@@ -2610,11 +2610,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().selectSession(session.id)
     } catch (error) { if (profileScopeMatches(scope, get())) set({ error: forkErrorMessage(error) }) }
   },
-  async deleteSession(sessionId) {
-    if (get().switchingProfileId) return false
+  async deleteSession(sessionId, providerScope) {
+    if (get().switchingProfileId || (providerScope && !workspaceScopeMatches(providerScope, get()))) return false
     const scope = captureProfileScope(get())
     try {
-      await window.agentsDock.sessions.remove(sessionId)
+      if (providerScope) {
+        const confirmed = await window.agentsDock.sessions.removeWithProvider(providerScope, sessionId)
+        if (!confirmed) {
+          if (profileScopeMatches(scope, get())) set({ error: t('deleteChat.unconfirmed') })
+          return false
+        }
+      } else {
+        await window.agentsDock.sessions.remove(sessionId)
+      }
       if (!profileScopeMatches(scope, get())) return false
       const sessions = get().sessions.filter(session => session.id !== sessionId)
       snapshotAccess.delete(sessionId)

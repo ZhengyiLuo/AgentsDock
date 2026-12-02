@@ -86,6 +86,31 @@ async function incomingBody(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+describe('main-chat provider deletion', () => {
+  it('accepts only a provider acknowledgement from the dedicated authenticated native route', async () => {
+    const paths: string[] = []
+    let status = 404
+    let reply: object = { detail: 'Not Found' }
+    await withLocalHTTPServer((request, response) => {
+      paths.push(`${request.method} ${request.url}`)
+      expect(request.headers['x-agentsdock-token']).toBe('qa-token')
+      expect(request.headers['sec-fetch-mode']).toBeUndefined()
+      response.writeHead(status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(reply))
+    }, async baseURL => {
+      const client = new AgentServerClient(baseURL, 'qa-token')
+      await expect(client.deleteSessionWithProvider('chat')).rejects.toThrow(/not found/i)
+      status = 200
+      reply = { ok: true, deleted: true }
+      await expect(client.deleteSessionWithProvider('chat')).rejects.toThrow(/did not confirm/)
+      reply = { ok: true, deleted: false, provider_history_deleted: true }
+      await expect(client.deleteSessionWithProvider('chat')).resolves.toBe(true)
+      await expect(client.deleteSessionWithProvider('a/../other')).rejects.toThrow(/Invalid chat ID/)
+    })
+    expect(paths).toEqual(Array(3).fill('POST /api/sessions/chat/delete-with-provider'))
+  })
+})
+
 class FakeWebSocket {
   static instances: FakeWebSocket[] = []
   readonly listeners = new Map<string, Array<(event: { data?: unknown; code?: number; reason?: string }) => void>>()

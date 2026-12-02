@@ -2448,6 +2448,10 @@ button.tool-event-toggle:hover { background: #242424; }
 .command-results p { padding: 25px; color: var(--faint); text-align: center; }
 .command-hint { padding: 8px 13px; color: var(--faint); border-top: 1px solid #303030; font-size: var(--text-size-meta); }
 .confirm-dialog { width: 430px; }
+.delete-chat-scope { padding: 4px 16px 0; }
+.delete-chat-scope label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.delete-chat-scope input { margin: 0; accent-color: var(--accent); }
+.delete-chat-error { margin: 8px 16px 0; color: var(--danger); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 16px; }
 
 /* Review */

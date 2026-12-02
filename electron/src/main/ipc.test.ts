@@ -91,10 +91,10 @@ describe('Team Hub IPC registration', () => {
   })
 
   it('routes only trusted native clients to multiple side-chat methods', async () => {
-    const methods = { listSyncedSideChats: vi.fn(), createSyncedSideChat: vi.fn(), readSyncedSideChat: vi.fn(), stopSyncedSideChat: vi.fn() }
+    const methods = { removeSyncedSideChat: vi.fn(), listSyncedSideChats: vi.fn(), createSyncedSideChat: vi.fn(), readSyncedSideChat: vi.fn(), stopSyncedSideChat: vi.fn() }
     registerIpc(methods as unknown as AppService, {} as AppUpdateManager)
     const scope = { profileId: 'server-a', profileGeneration: 7, serverIdentity: 'verified-a' }
-    const cases = [['list', 'listSyncedSideChats', []], ['create', 'createSyncedSideChat', ['second']],
+    const cases = [['remove', 'removeSyncedSideChat', ['second']], ['list', 'listSyncedSideChats', []], ['create', 'createSyncedSideChat', ['second']],
       ['read', 'readSyncedSideChat', ['second']], ['stop', 'stopSyncedSideChat', ['request-a', 'second']]] as const
     for (const [operation, name, args] of cases) {
       await harness.handlers.get(`side-chat:${operation}`)?.(trustedEvent, scope, 'chat-a', ...args)
