@@ -94,6 +94,45 @@ describe('multiple side-chat tabs', () => {
     expect(screen.getByText('Answer for Keep this')).toBeVisible()
   })
 
+  it.each([
+    ['codex', true, 'Delete Chat 1 from AgentsDock and Codex, including its Codex subagents?'],
+    ['codex', false, 'Remove Chat 1 from AgentsDock? This server keeps its Codex history.'],
+    ['claude', true, 'Delete Chat 1 and its history?']
+  ] as const)('shows the deletion scope for %s with native deletion %s', async (backend, native, prompt) => {
+    const health = useAppStore.getState().health!
+    useAppStore.setState({ health: { ...health, capabilities: { ...health.capabilities, side_questions: {
+      ...health.capabilities!.side_questions!, delete_codex_thread: native } } } })
+    const api = { list: vi.fn().mockResolvedValue({ session_id: session.id, side_chats: [chat('first', 'Scope test')] }) }
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sideQuestions: api, events: { on: () => () => undefined } } })
+    render(<SideChatPopover session={{ ...session, backend }} scope={scope} controller={new SideChatController()} open focusVersion={0} onOpenChange={() => undefined} />)
+    await screen.findByText('Answer for Scope test')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 1' }))
+    expect(screen.getByText(prompt)).toBeVisible()
+  })
+
+  it('keeps the selected tab after an unconfirmed provider delete and retries the same tab', async () => {
+    const health = useAppStore.getState().health!
+    useAppStore.setState({ health: { ...health, capabilities: { ...health.capabilities, side_questions: {
+      ...health.capabilities!.side_questions!, delete_codex_thread: true } } } })
+    const survivor = chat('sibling', 'Keep sibling')
+    const api = {
+      list: vi.fn().mockResolvedValue({ session_id: session.id, side_chats: [chat('first', 'Keep until deleted'), survivor] }),
+      remove: vi.fn().mockRejectedValueOnce(new Error('side_question_http_502: Could not confirm native deletion'))
+        .mockResolvedValueOnce({ session_id: session.id, side_chats: [survivor] }),
+    }
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sideQuestions: api, events: { on: () => () => undefined } } })
+    render(<SideChatPopover session={session} scope={scope} controller={new SideChatController()} open focusVersion={0} onOpenChange={() => undefined} />)
+    await screen.findByText('Answer for Keep until deleted')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Codex didn’t confirm deletion')
+    expect(screen.getByText('Answer for Keep until deleted')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Answer for Keep sibling')
+    expect(api.remove.mock.calls).toEqual([[scope, session.id, 'first'], [scope, session.id, 'first']])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('explains deletion on older servers and leaves Clear available', async () => {
     const api = { list: vi.fn().mockResolvedValue({ session_id: session.id, side_chats: [chat('first', 'Keep this')] }), clear: vi.fn(), remove: vi.fn() }
     const health = useAppStore.getState().health!

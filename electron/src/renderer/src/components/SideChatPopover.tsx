@@ -57,11 +57,20 @@ function SideChatTabs({ session, scope, controller }: { session: Session; scope:
   const deleteNoticeId = useId()
   const online = useAppStore(state => state.connected && !state.switchingProfileId)
   const canDelete = useAppStore(state => sideChatDeleteAvailable(state.health))
+  const deletesCodexThread = useAppStore(state => state.health?.capabilities?.side_questions?.delete_codex_thread === true)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const selectedIndex = tabs.chats.findIndex(chat => chat.sideChatId === tabs.selectedId)
   const selectedName = t('sideChat.numbered', { number: selectedIndex + 1 })
   const selectingDelete = deleteTarget !== null && deleteTarget === tabs.selectedId
+  const running = Boolean(tabs.chats[selectedIndex]?.pending)
+  let confirmation = t(running ? 'sideChat.confirmDeleteRunning' : 'sideChat.confirmDelete', { name: selectedName })
+  if (session.backend === 'codex') {
+    const label = deletesCodexThread
+      ? (running ? 'sideChat.deleteCodexRunning' : 'sideChat.deleteCodex')
+      : (running ? 'sideChat.deleteDockOnlyRunning' : 'sideChat.deleteDockOnly')
+    confirmation = t(label, { name: selectedName })
+  }
 
   useLayoutEffect(() => { setDeleteTarget(null) }, [tabs.selectedId, scope.profileGeneration, session.id])
   async function deleteSelected() {
@@ -118,12 +127,15 @@ function SideChatTabs({ session, scope, controller }: { session: Session; scope:
     </div>
     {selectingDelete && <div id={deleteNoticeId} className="side-chat-delete-confirm">
       {canDelete ? <>
-        <span>{t(tabs.chats[selectedIndex]?.pending ? 'sideChat.confirmDeleteRunning' : 'sideChat.confirmDelete', { name: selectedName })}</span>
+        <span>{confirmation}</span>
         <button type="button" className="quiet-button" disabled={deleting === deleteTarget}
           onClick={() => { setDeleteTarget(null); deleteButton.current?.focus() }}>{t('editor.cancel')}</button>
         <button type="button" className="quiet-button side-chat-delete-action" disabled={!online || deleting === deleteTarget}
           onClick={() => { void deleteSelected() }}>{t(deleting === deleteTarget ? 'editor.deleting' : 'editor.delete')}</button>
       </> : <span role="status">{t('sideChat.deleteUnavailable')}</span>}
+    </div>}
+    {selectingDelete && deleting !== deleteTarget && tabs.providerDeleteErrorId === deleteTarget && <div className="side-chat-tabs-error" role="alert">
+      {t('sideChat.providerDeleteFailed')}
     </div>}
     {tabs.error && <div className="side-chat-tabs-error" role="alert"><span>{t('sideChat.syncFailed')}</span>
       <button type="button" className="quiet-button" onClick={() => { void controller.refresh(scope, session.id) }}>{t('timeline.ui.retry')}</button></div>}

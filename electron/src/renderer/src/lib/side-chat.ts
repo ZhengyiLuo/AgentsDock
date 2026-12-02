@@ -385,6 +385,7 @@ export interface SideChatTabsSnapshot {
   chats: SideChatSnapshot[]
   selectedId: string
   creating: boolean
+  providerDeleteErrorId?: string
   error: string | null
 }
 interface SideChatEntry {
@@ -564,14 +565,16 @@ export class SideChatController {
     if (!collection.loaded || !target) return false
     const current = () => this.current(scope) && this.collections.get(this.key(scope, sessionId)) === collection
     const mutation = ++collection.mutation
+    let providerFailed = false
     try {
       const list = await remove(scope, sessionId, sideChatId)
       if (!current()) return false
       // An older DELETE response may predate another tab being created, reset or removed.
       if (collection.mutation === mutation) this.applyList(collection, list)
       else await this.refresh(scope, sessionId)
-    } catch {
+    } catch (error) {
       if (!current()) return false
+      providerFailed = /\bside_question_http_502\b/.test(String(error))
       // A lost acknowledgement can follow a committed delete. Read back before offering a retry.
       await this.refresh(scope, sessionId)
     }
@@ -579,7 +582,11 @@ export class SideChatController {
     const stillPresent = collection.entries.some(entry => entry.id === sideChatId
       || target.conversationId && entry.conversationId === target.conversationId)
     if (!collection.snapshot.error && !stillPresent) return true
-    collection.snapshot = { ...collection.snapshot, error: 'side_chat_sync_failed' }
+    if (stillPresent && providerFailed && !collection.snapshot.error) {
+      collection.snapshot = { ...collection.snapshot, providerDeleteErrorId: sideChatId }
+    } else {
+      collection.snapshot = { ...collection.snapshot, error: 'side_chat_sync_failed' }
+    }
     this.notify(collection)
     return false
   }
