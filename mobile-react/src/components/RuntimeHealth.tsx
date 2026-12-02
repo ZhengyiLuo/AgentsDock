@@ -62,6 +62,9 @@ function latestChatRunError(events: Event[] | undefined, backend: Backend): stri
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]
     if (event.backend && event.backend !== backend) continue
+    // Usage can arrive after another turn ends. Imported history can be appended
+    // after a live reply. Neither packet selects a foreground run or its error.
+    if (event.type === 'codex_token_usage' || (event.imported === true && event.run_id?.startsWith('import_'))) continue
     // A compaction has its own timeline result and can have a separate operation run ID.
     if (event.type.startsWith('codex_compaction_') || event.purpose === 'codex_compaction') continue
     if (!latestRunId && event.run_id) latestRunId = event.run_id
