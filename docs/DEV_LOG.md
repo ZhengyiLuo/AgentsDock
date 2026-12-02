@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-02 — Codex compaction history
+
+- Reopening a chat keeps the parent thread’s compaction result and diagnostic when a usage sample came from a child thread. Semantic history uses the provider thread recorded for that run and filters child-only compactions from the parent timeline.
+
 ## 2026-11-30 — Published beta.12 desktop and server
 
 - [PR #191](https://github.com/ZhengyiLuo/AgentsDock/pull/191) merged the recent desktop/server fixes into main. Frozen artifact source is `b330de5ae3ed89a5763c505d6485270197f7181a`, matched version `1.0.12-beta.12`, native build 1284. Later changes affect test fixtures and release acceptance tooling only.
