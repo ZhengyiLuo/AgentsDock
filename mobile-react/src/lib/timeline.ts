@@ -308,7 +308,19 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
     if (!key) return false
     const existing = codexLifecycleRows.get(key)
     if (existing) {
-      if (event.seq >= existing.event.seq) {
+      // Both the diagnostic and the terminal packet may arrive for one operation.
+      // The terminal owns the status even when the diagnostic is delivered later.
+      const previous = existing.event
+      const packets = existing.events ?? [previous]
+      if (event.type !== 'codex_goal_budget_limited' && !packets.some(packet => packet.id === event.id)) {
+        existing.events = [...packets, event]
+        existing.representedEventIds = existing.events.map(packet => packet.id)
+        existing.representedEventSeqs = existing.events.map(packet => packet.seq)
+      }
+      const replace = event.type === previous.type
+        ? event.seq >= previous.seq
+        : event.type === 'codex_compaction_completed'
+      if (replace) {
         existing.seq = event.seq
         existing.event = event
       }
@@ -1344,24 +1356,47 @@ export function isNativeSteerSupersession(event: Pick<Event, 'type' | 'native_st
     && (event.native_steer === true || Boolean(event.superseded_by_run_id))
 }
 
-/**
- * Match the server/Mac semantic identity for durable Codex lifecycle markers.
- * Automatic compaction can happen more than once inside one provider turn;
- * the transcript needs one latest marker for that logical turn, not one card
- * for every underlying compaction item.
- */
+/** Use the durable native identity when available, and the older turn key on legacy servers. */
 export function codexLifecycleSemanticKey(
-  event: Pick<Event, 'type' | 'operation_id' | 'turn_id' | 'item_id' | 'id' | 'seq'>,
+  event: Pick<Event, 'type' | 'compaction_id' | 'operation_id' | 'run_id' | 'purpose' | 'turn_id' | 'item_id' | 'id' | 'seq'>,
 ): string | null {
   if (event.type === 'codex_goal_budget_limited') return 'codex:goal-budget'
+  if (event.type === 'error' && event.purpose === 'codex_compaction') {
+    const operationId = event.run_id?.trim()
+    return operationId ? `codex:compaction:${operationId}` : null
+  }
   if (event.type !== 'codex_compaction_completed') return null
-  const operationId = event.operation_id?.trim()
-  if (operationId) return `codex:compaction:${operationId}`
-  const nativeId = event.turn_id?.trim()
+  const identity = event.operation_id?.trim()
+    || event.compaction_id?.trim()
+    || event.turn_id?.trim()
     || event.item_id?.trim()
     || event.id?.trim()
     || String(event.seq)
-  return `codex:compaction:${nativeId}`
+  return `codex:compaction:${identity}`
+}
+
+export function codexCompactionStatus(event: Event): 'interrupted' | 'canceled' | 'failed' | 'completed' | 'unknown' {
+  const status = typeof event.status === 'string' ? event.status.trim().toLowerCase() : event.status
+  if (status === 'interrupted') return 'interrupted'
+  if (status === 'canceled' || status === 'cancelled') return 'canceled'
+  if (status === 'failed' || status === 'error' || isTimelineError(event)) return 'failed'
+  // Older completion receipts predate the status field.
+  return status == null || status === '' || status === 'completed' ? 'completed' : 'unknown'
+}
+
+export function codexLifecycleDetail(row: SystemRow): string {
+  const event = row.event
+  if (event.type !== 'codex_goal_budget_limited' && codexCompactionStatus(event) === 'failed') {
+    const error = event.error
+    if (typeof error === 'string' && error.trim()) return error.trim()
+    if (error && typeof error === 'object') {
+      if ('message' in error && typeof error.message === 'string' && error.message.trim()) return error.message.trim()
+      return JSON.stringify(error, null, 2)
+    }
+    const diagnostic = row.events?.find(packet => packet.type === 'error' && packet.purpose === 'codex_compaction')
+    if (diagnostic && messageText(diagnostic).trim()) return messageText(diagnostic).trim()
+  }
+  return messageText(event).trim()
 }
 
 function traceHasContent(events: Event[]): boolean {

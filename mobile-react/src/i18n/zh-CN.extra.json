@@ -1,4 +1,7 @@
 {
+  "Context compaction": "上下文压缩",
+  "Context compaction canceled": "上下文压缩已取消",
+  "Context compaction interrupted": "上下文压缩已中断",
   "Chat list actions": "对话列表操作",
   "Send now": "立即发送",
   "Send queued message now": "立即发送排队中的消息",

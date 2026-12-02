@@ -1036,6 +1036,7 @@ export interface Event {
   interaction_id?: string | null
   request_method?: string | null
   resolution?: string | null
+  compaction_id?: string | null
   operation_id?: string | null
   turn_id?: string | null
   item_id?: string | null

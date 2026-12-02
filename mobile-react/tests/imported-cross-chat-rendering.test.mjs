@@ -18,7 +18,8 @@ fixture.client = new Proxy({}, { get: (_, method) => (...args) => {
   calls.push([method, args]); throw new Error(`Unexpected imported-delivery API: ${String(method)}`)
 } })
 const mocks = {
-  '../i18n': `export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
+  '../store/useLanguageStore': `export const useLanguageStore = selector => selector({ locale: 'en' });`,
+  '../i18n': `export const translate = value => value; export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
   './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: 'system' });`,
   'react-native': `import { createElement } from 'react';
     export const View = 'View', ActivityIndicator = 'ActivityIndicator';
@@ -27,7 +28,7 @@ const mocks = {
     export const useColorScheme = () => globalThis.__importedDeliveryFixture.theme;
     export const AccessibilityInfo = { announceForAccessibility() {} };`,
   '@shopify/flash-list': `import { useEffect, useState } from 'react'; export function useRecyclingState(initial, deps) { const [value, setValue] = useState(initial); useEffect(() => setValue(initial), deps); return [value, setValue]; }`,
-  'lucide-react-native': `export const Inbox='Inbox', Trash2='Trash2', AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
+  'lucide-react-native': `export const Inbox='Inbox', Trash2='Trash2', AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pause='Pause', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
   'react-native-svg': `export default 'Svg'; export const Defs='Defs', LinearGradient='LinearGradient', Rect='Rect', Stop='Stop';`,
   'expo-clipboard': `export async function setStringAsync(value) { globalThis.__importedDeliveryFixture.copied = value; }`,
   'expo-haptics': `export const NotificationFeedbackType = { Success: 'success', Error: 'error' }; export async function notificationAsync() {}`,
@@ -71,6 +72,36 @@ const press = async (renderer, id) => act(async () => byID(renderer, id)[0].prop
 const visible = renderer => renderer.root.findAll(node => node.type === 'Text' || node.type === 'MarkdownContent')
   .map(node => node.type === 'MarkdownContent' ? node.props.value : node.children.filter(child => typeof child === 'string').join('')).join('\n')
 const flatten = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean))
+
+for (const [status, title, icon] of [
+  ['interrupted', 'Context compaction interrupted', 'Pause'],
+  ['cancelled', 'Context compaction canceled', 'Pause'],
+  ['completed', 'Context compacted', 'Sparkles'],
+  ['failed', 'Context compaction failed', 'AlertTriangle'],
+]) test(`the mobile timeline renders ${status} compaction with an accessible title and the correct indicator`, async () => {
+  const reason = 'The model rejected the compaction request.'
+  const receipt = {
+    id: 'compact-receipt', seq: 1, ts: '2026-12-02T18:00:00Z', session_id: 'chat',
+    type: 'codex_compaction_completed', operation_id: 'compact', status,
+    message: `Context compaction ${status}.`, error: status === 'failed' ? reason : null,
+  }
+  const renderer = await render(rows([receipt])[0])
+  try {
+    const summary = renderer.root.findByType('Pressable')
+    assert.equal(summary.props.accessibilityRole, 'button')
+    assert.equal(summary.props.accessibilityLabel, title)
+    assert.ok(renderer.root.findAllByType('Text').some(text => text.children.includes(title)))
+    assert.equal(renderer.root.findAllByType(icon).length, 1)
+    if (status === 'failed') {
+      assert.equal(summary.props.accessibilityState.expanded, false)
+      await act(async () => summary.props.onPress())
+      assert.equal(summary.props.accessibilityState.expanded, true)
+      assert.equal(renderer.root.findByType('MarkdownContent').props.value, reason)
+    } else {
+      assert.equal(renderer.root.findAllByType('AlertTriangle').length, 0)
+    }
+  } finally { await act(async () => renderer.unmount()) }
+})
 
 for (const backend of ['codex', 'claude']) for (const theme of ['dark', 'light']) test(`${backend} screenshot-shaped delivery uses ${theme} purple card with no user bubble or wire text`, async () => {
   fixture.theme = theme; calls.length = 0

@@ -3,11 +3,13 @@ import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, View } fro
 import { useRecyclingState } from '@shopify/flash-list'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock3, Code2, Copy, History, Pin, Siren, Sparkles, Wrench } from 'lucide-react-native'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock3, Code2, Copy, History, Pause, Pin, Siren, Sparkles, Wrench } from 'lucide-react-native'
 import type { ChatReference, Event } from '../types'
 import type { TimelineRow } from '../lib/timeline'
 import {
   activeTraceProgressPreview,
+  codexCompactionStatus,
+  codexLifecycleDetail,
   codexLifecycleSemanticKey,
   isHandoffDigestEvent,
   isTimelineError,
@@ -39,6 +41,8 @@ import {
   selectTraceDetailRenderEvents,
   toolTraceHeadline,
 } from '../lib/trace-detail'
+import { translate } from '../i18n'
+import { useLanguageStore } from '../store/useLanguageStore'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
 import { Text } from './AppText'
@@ -836,20 +840,26 @@ function CodexLifecycleRowView({ row, fontScale }: { row: Extract<TimelineRow, {
   const colors = usePalette()
   const [open, setOpen] = useRecyclingState(false, [row.key])
   const event = row.event
-  const failed = codexLifecycleFailed(event)
-  const detail = messageText(event).trim()
-  const accent = failed ? colors.red : colors.blue
+  const locale = useLanguageStore(state => state.locale)
+  const goalBudget = event.type === 'codex_goal_budget_limited'
+  const status = codexCompactionStatus(event)
+  const title = translate(goalBudget ? 'Goal budget reached' : compactionTitles[status], locale)
+  const failed = goalBudget ? isTimelineError(event) : status === 'failed'
+  const neutral = !goalBudget && (status === 'interrupted' || status === 'canceled' || status === 'unknown')
+  const detail = codexLifecycleDetail(row)
+  const accent = failed ? colors.red : neutral ? colors.muted : colors.blue
+  const Icon = failed ? AlertTriangle : neutral ? Pause : Sparkles
   return <View style={[styles.lifecycle, { borderColor: accent, backgroundColor: failed ? `${colors.red}18` : colors.surface }]}>
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={codexLifecycleTitle(event)}
+      accessibilityLabel={title}
       accessibilityState={{ expanded: open }}
       disabled={!detail}
       onPress={() => setOpen(value => !value)}
       style={styles.lifecycleSummary}
     >
-      {failed ? <AlertTriangle size={14} color={accent} /> : <Sparkles size={14} color={accent} />}
-      <Text style={[styles.lifecycleTitle, { color: failed ? colors.red : colors.text }]}>{codexLifecycleTitle(event)}</Text>
+      <Icon size={14} color={accent} />
+      <Text style={[styles.lifecycleTitle, { color: failed ? colors.red : colors.text }]}>{title}</Text>
       <Text style={[styles.lifecycleTime, { color: colors.muted }]}>{formatDateTime(event.ts)}</Text>
       {detail ? open ? <ChevronDown size={14} color={colors.muted} /> : <ChevronRight size={14} color={colors.muted} /> : null}
     </Pressable>
@@ -857,17 +867,12 @@ function CodexLifecycleRowView({ row, fontScale }: { row: Extract<TimelineRow, {
   </View>
 }
 
-function codexLifecycleTitle(event: Extract<TimelineRow, { kind: 'system' }>['event']): string {
-  if (event.type === 'codex_goal_budget_limited') return 'Goal budget reached'
-  if (event.type === 'codex_compaction_completed') return codexLifecycleFailed(event) ? 'Context compaction failed' : 'Context compacted'
-  return event.type.replaceAll('_', ' ')
-}
-
-function codexLifecycleFailed(event: Extract<TimelineRow, { kind: 'system' }>['event']): boolean {
-  if (isTimelineError(event)) return true
-  return event.type === 'codex_compaction_completed'
-    && typeof event.status === 'string'
-    && event.status !== 'completed'
+const compactionTitles = {
+  completed: 'Context compacted',
+  interrupted: 'Context compaction interrupted',
+  canceled: 'Context compaction canceled',
+  failed: 'Context compaction failed',
+  unknown: 'Context compaction',
 }
 
 function digestStatusTitle(event: Extract<TimelineRow, { kind: 'system' }>['event']): string {
