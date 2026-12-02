@@ -83,8 +83,12 @@ describe('side-question native HTTP contract', () => {
     }, async client => {
       await expect(client.removeSyncedSideChat('chat-a', '..')).rejects.toThrow('side_question_invalid_request')
       await expect(client.removeSyncedSideChat('chat-a', 'second')).resolves.toEqual(surviving)
+      for (const mode of ['local', 'provider'] as const) {
+        await expect(client.removeSyncedSideChat('chat-a', 'second', mode)).resolves.toEqual(surviving)
+      }
     })
-    expect(urls).toEqual(['/api/sessions/chat-a/side-chats/second/conversation'])
+    const route = '/api/sessions/chat-a/side-chats/second/conversation'
+    expect(urls).toEqual([route, route + '/local', route + '/provider'])
   })
 
   it.each(['synced', 'legacy'] as const)('carries independent model and effort changes through %s native HTTP', async mode => {

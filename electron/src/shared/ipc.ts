@@ -235,7 +235,7 @@ export interface AgentsDockAPI {
     read?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId?: string): Promise<import('./side-questions').SyncedSideChat>
     submit?(scope: import('./side-questions').SideQuestionScope, sessionId: string, input: import('./side-questions').SideQuestionInput): Promise<import('./side-questions').SyncedSideChat>
     stop?(scope: import('./side-questions').SideQuestionScope, sessionId: string, requestId: string, sideChatId?: string): Promise<import('./side-questions').SyncedSideChat>
-    remove?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId: string): Promise<import('./side-questions').SyncedSideChatList>
+    remove?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId: string, deleteScope?: import('./side-questions').SideChatDeleteScope): Promise<import('./side-questions').SyncedSideChatList>
     clear?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId: string): Promise<import('./side-questions').SyncedSideChat>
     ask(scope: import('./side-questions').SideQuestionScope, sessionId: string, input: import('./side-questions').SideQuestionInput): Promise<import('./side-questions').SideQuestionAnswer>
     cancel(scope: import('./side-questions').SideQuestionScope, sessionId: string, requestId: string): Promise<import('./side-questions').SideQuestionCancellation>
@@ -392,6 +392,7 @@ export interface AgentsDockAPI {
     update(sessionId: string, patch: UpdateSessionInput, expectedScope?: WorkspaceProfileScope): Promise<Session>
     reloadProvider(sessionId: string): Promise<ProviderReloadResult>
     remove(sessionId: string): Promise<boolean>
+    removeWithProvider(scope: WorkspaceProfileScope, sessionId: string): Promise<boolean>
     discardEmpty(scope: WorkspaceProfileScope, sessionId: string, updatedAt: string): Promise<boolean>
     fork(sessionId: string): Promise<Session>
     reorder(sessionId: string, relativeTo: string, placement: 'before' | 'after', targetFolder?: string): Promise<Session[]>

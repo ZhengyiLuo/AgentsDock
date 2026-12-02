@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-02 — Choose whether to delete provider history
+
+Deleting a main chat now offers to remove its recorded Codex and Claude sessions from the server. Leaving the option unchecked keeps the native history. Codex side chats offer the same choice for their own saved forks. Claude side chats share the parent session and can be removed individually from AgentsDock. Clear stays beside Send and keeps the selected side-chat tab open.
+
+The server confirms native removal before the app dismisses the chat. A lost acknowledgement can be retried. A separate Codex fork that still references the chat produces an actionable error and keeps the chat available.
+
 ## 2026-12-02 — Delete the native Codex thread for a side chat
 
 Side-chat Delete now removes the selected conversation’s saved Codex forks and waits for provider confirmation. A failed request leaves the tab available for retry. The confirmation explains when an older server retains the Codex history. Claude side chats use the parent’s native `/btw` connection.

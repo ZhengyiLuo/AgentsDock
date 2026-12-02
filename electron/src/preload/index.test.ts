@@ -27,6 +27,13 @@ import './index'
 describe('preload session IPC bridge', () => {
   beforeEach(() => electronHarness.invoke.mockReset())
 
+  it('keeps local removal and scoped provider removal on separate channels', async () => {
+    const scope = { profileId: 'server-a', profileGeneration: 7 }
+    await electronHarness.exposed!.sessions.remove('chat')
+    await electronHarness.exposed!.sessions.removeWithProvider(scope, 'chat')
+    expect(electronHarness.invoke.mock.calls).toEqual([['sessions:remove', 'chat'], ['sessions:remove-with-provider', scope, 'chat']])
+  })
+
   it('reads only a masked server token preview through the profile-scoped bridge', async () => {
     electronHarness.invoke.mockResolvedValue('abcd••••••••')
     expect(await electronHarness.exposed?.servers.tokenPreview('server-b')).toBe('abcd••••••••')

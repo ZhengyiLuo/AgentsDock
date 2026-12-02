@@ -1227,20 +1227,75 @@ function FolderDialog() {
 
 export function ConfirmDeleteDialog() {
   useLocale()
-  const [session, setSession] = useState<Session | null>(null)
+  const [target, setTarget] = useState<{ session: Session; scope: WorkspaceProfileScope | null; supportsProvider: boolean; showUpdateHint: boolean } | null>(null)
+  const [withProvider, setWithProvider] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState('')
+  const profileId = useAppStore(state => state.activeProfileId)
+  const generation = useAppStore(state => state.profileGeneration)
+  const running = useAppStore(state => target !== null && state.activeSessionIds.has(target.session.id))
+  const pending = useRef<typeof target>(null)
   useEffect(() => {
-    const open = (event: Event) => setSession((event as CustomEvent<Session>).detail)
+    const open = (event: Event) => {
+      pending.current = null
+      setDeleting(false)
+      const state = useAppStore.getState()
+      const session = (event as CustomEvent<Session>).detail
+      const scope = captureWorkspaceScope(state)
+      const capability = state.health?.capabilities?.provider_history_delete
+      setWithProvider(false)
+      setError('')
+      setTarget({ session, scope, supportsProvider: Boolean(scope && capability?.backends?.includes(session.backend)),
+        showUpdateHint: Boolean(scope && state.health?.ok && !capability && ['codex', 'claude'].includes(session.backend)) })
+    }
     window.addEventListener('agentsdock:confirm-delete', open)
     return () => window.removeEventListener('agentsdock:confirm-delete', open)
   }, [])
+  useEffect(() => { setTarget(null) }, [profileId, generation])
   const remove = async () => {
-    if (!session) return; setDeleting(true)
-    const removed = await useAppStore.getState().deleteSession(session.id)
-    setDeleting(false)
-    if (removed) setSession(null)
+    if (!target || pending.current) return
+    const state = useAppStore.getState()
+    if (state.switchingProfileId || (target.scope && (target.scope.profileId !== state.activeProfileId || target.scope.profileGeneration !== state.profileGeneration))) return
+    pending.current = target
+    setDeleting(true)
+    setError('')
+    try {
+      const removed = withProvider && target.scope
+        ? await state.deleteSession(target.session.id, target.scope)
+        : await state.deleteSession(target.session.id)
+      if (pending.current !== target) return
+      if (removed) setTarget(null)
+      else {
+        const detail = useAppStore.getState().error?.replace(/^Error invoking remote method '[^']+':\s*/i, '').replace(/^Error:\s*/i, '')
+        setError(detail || t('deleteChat.unconfirmed'))
+      }
+    } finally {
+      if (pending.current === target) { pending.current = null; setDeleting(false) }
+    }
   }
-  return <Shell open={Boolean(session)} onOpenChange={open => { if (!open) setSession(null) }} title={t("ui.Dialogs.ConfirmDeleteDialog.delete_chat_80aaa1b")} description={session ? t("ui.Dialogs.ConfirmDeleteDialog.and_its_agentsdock_history_will_be_removed_19e5a63", { "chat": String(session.title) }) : ''} className="confirm-dialog"><div className="confirm-actions"><button type="button" className="quiet-button" onClick={() => setSession(null)}>{t("ui.Dialogs.ConfirmDeleteDialog.cancel_19766ed")}</button><button type="button" className="danger-button" disabled={deleting} onClick={() => void remove()}>{deleting && <LoaderCircle className="spin" size={13} />}{" "}{t("ui.Dialogs.ConfirmDeleteDialog.delete_chat_93291d9")}</button></div></Shell>
+  const session = target?.session
+  const multipleProviders = Boolean(session && (session.backend === 'codex' && session.claude_session_id || session.backend === 'claude' && session.codex_thread_id))
+  const provider = multipleProviders ? t('deleteChat.codexAndClaude') : session ? backendLabel(session.backend) : ''
+  const description = target && (withProvider
+    ? t('deleteChat.bothDescription', { chat: target.session.title })
+    : t('ui.Dialogs.ConfirmDeleteDialog.and_its_agentsdock_history_will_be_removed_19e5a63', { chat: target.session.title }))
+  let action = t('ui.Dialogs.ConfirmDeleteDialog.delete_chat_93291d9')
+  if (withProvider) action = multipleProviders ? t('deleteChat.allAction') : t('deleteChat.bothAction', { provider })
+  return <Shell open={Boolean(target)} onOpenChange={open => { if (!open) setTarget(null) }}
+    title={t(target?.supportsProvider ? 'deleteChat.title' : 'ui.Dialogs.ConfirmDeleteDialog.delete_chat_80aaa1b')}
+    description={running ? `${description} ${t('deleteChat.stopsWork')}` : description || undefined} className="confirm-dialog">
+    {target?.supportsProvider && <div className="delete-chat-scope">
+      <label><input type="checkbox" checked={withProvider} disabled={deleting}
+        onChange={event => { setWithProvider(event.target.checked); setError('') }} />
+        {t('deleteChat.includeProvider', { provider })}</label>
+    </div>}
+    {target?.showUpdateHint && <p className="muted">{t('deleteChat.updateServer', { provider })}</p>}
+    {error && <p role="alert" className="delete-chat-error">{error}</p>}
+    <div className="confirm-actions"><button type="button" className="quiet-button" onClick={() => setTarget(null)}>{t(deleting ? 'native.close' : 'ui.Dialogs.ConfirmDeleteDialog.cancel_19766ed')}</button>
+      <button type="button" className="danger-button" disabled={deleting} onClick={() => void remove()}>{deleting && <LoaderCircle className="spin" size={13} />}
+        {deleting ? t('editor.deleting') : action}</button>
+    </div>
+  </Shell>
 }
 
 export function RenameChatDialog() {

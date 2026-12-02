@@ -1,5 +1,5 @@
 import { trackOperation } from './analytics'
-import { sideChatDeleteAvailable, sideChatMultipleAvailable, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, type SyncedSideChatList, type SideChatActivityItem, sideQuestionLimit, sideQuestionsAvailable, sideQuestionOwnerKey,
+import { type SideChatDeleteScope, sideChatDeleteAvailable, sideChatMultipleAvailable, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, type SyncedSideChatList, type SideChatActivityItem, sideQuestionLimit, sideQuestionsAvailable, sideQuestionOwnerKey,
   SIDE_QUESTION_MAX_HISTORY_CHARS, SIDE_QUESTION_MAX_HISTORY_ITEMS,
   type SideQuestionHistoryItem, type SideQuestionScope } from '@shared/side-questions'
 import type { PublicServerProfile, Session } from '@shared/types'
@@ -16,6 +16,7 @@ export interface SideChatExchange {
 export interface SideChatSnapshot {
   sideChatId: string
   synced?: boolean
+  hasCodexForks?: boolean
   connectionGeneration?: number
   revision?: number
   loading?: boolean
@@ -189,7 +190,7 @@ class SideChatConversationController {
     if (replaced) this.historyPositions.delete(key)
     this.update(scope, sessionId, state => ({ ...state, synced: true, loading: false, revision: chat.revision,
       connectionGeneration: scope.profileGeneration, sideChatId: chat.side_chat_id, lastRequestId: chat.last_request_id ?? undefined, exchanges,
-      model: chat.model, effort: chat.effort,
+      model: chat.model, effort: chat.effort, hasCodexForks: chat.has_codex_forks === true,
       // POST acknowledges admission before the provider applies its settings.
       // Keep that choice visible until completion; a newer next-send choice wins.
       runtimeSettings: replaced && before.revision !== undefined && !this.clearing.has(key)
@@ -557,7 +558,7 @@ export class SideChatController {
     this.notify(collection)
   }
 
-  async remove(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<boolean> {
+  async remove(scope: SideQuestionScope, sessionId: string, sideChatId: string, deleteScope?: SideChatDeleteScope): Promise<boolean> {
     const remove = window.agentsDock.sideQuestions?.remove
     if (!remove || !this.current(scope) || !sideChatDeleteAvailable(useAppStore.getState().health)) return false
     const collection = this.collection(scope, sessionId)
@@ -565,9 +566,12 @@ export class SideChatController {
     if (!collection.loaded || !target) return false
     const current = () => this.current(scope) && this.collections.get(this.key(scope, sessionId)) === collection
     const mutation = ++collection.mutation
+    const request = () => deleteScope ? remove(scope, sessionId, sideChatId, deleteScope) : remove(scope, sessionId, sideChatId)
     let providerFailed = false
+    let acknowledged = false
     try {
-      const list = await remove(scope, sessionId, sideChatId)
+      const list = await request()
+      acknowledged = true
       if (!current()) return false
       // An older DELETE response may predate another tab being created, reset or removed.
       if (collection.mutation === mutation) this.applyList(collection, list)
@@ -581,7 +585,17 @@ export class SideChatController {
     if (!current()) return false
     const stillPresent = collection.entries.some(entry => entry.id === sideChatId
       || target.conversationId && entry.conversationId === target.conversationId)
-    if (!collection.snapshot.error && !stillPresent) return true
+    if (!collection.snapshot.error && !stillPresent) {
+      if (!deleteScope || acknowledged) return true
+      // A missing tab alone cannot tell which scope won on another client.
+      // An idempotent retry checks the scope recorded when the server removed it.
+      try { await request(); return current() } catch {
+        if (!current()) return false
+        collection.snapshot = { ...collection.snapshot, error: 'side_chat_delete_unconfirmed' }
+        this.notify(collection)
+        return false
+      }
+    }
     if (stillPresent && providerFailed && !collection.snapshot.error) {
       collection.snapshot = { ...collection.snapshot, providerDeleteErrorId: sideChatId }
     } else {

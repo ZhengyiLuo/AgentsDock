@@ -261,6 +261,16 @@ describe('multiple server-owned side chats', () => {
     expect(api.remove).toHaveBeenCalledTimes(1)
   })
 
+  it('requires a matching deletion receipt when a tab disappears during a scoped request', async () => {
+    const { api, controller } = fixture()
+    api.list.mockResolvedValueOnce(list(chat())).mockResolvedValue(list(chat('replacement', 0, undefined, 'new')))
+    api.remove.mockRejectedValueOnce(new Error('lost acknowledgement')).mockRejectedValueOnce(new Error('side_question_http_409'))
+    await controller.refresh(scope, session.id)
+    expect(await controller.remove(scope, session.id, 'original', 'provider')).toBe(false)
+    expect(api.remove.mock.calls).toEqual([[scope, session.id, 'original', 'provider'], [scope, session.id, 'original', 'provider']])
+    expect(controller.tabs(scope, session.id).error).toBe('side_chat_delete_unconfirmed')
+  })
+
   it('retains the tab, draft and list error when a delete fails and the read confirms it still exists', async () => {
     const { api, controller } = fixture()
     api.remove.mockRejectedValue(new Error('offline'))

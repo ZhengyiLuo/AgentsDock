@@ -58,14 +58,23 @@ function SideChatTabs({ session, scope, controller }: { session: Session; scope:
   const online = useAppStore(state => state.connected && !state.switchingProfileId)
   const canDelete = useAppStore(state => sideChatDeleteAvailable(state.health))
   const deletesCodexThread = useAppStore(state => state.health?.capabilities?.side_questions?.delete_codex_thread === true)
+  const supportsDeleteScope = useAppStore(state => state.health?.capabilities?.side_questions?.delete_scope === true)
+  const [includeProvider, setIncludeProvider] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const selectedIndex = tabs.chats.findIndex(chat => chat.sideChatId === tabs.selectedId)
   const selectedName = t('sideChat.numbered', { number: selectedIndex + 1 })
   const selectingDelete = deleteTarget !== null && deleteTarget === tabs.selectedId
-  const running = Boolean(tabs.chats[selectedIndex]?.pending)
+  const selected = tabs.chats[selectedIndex]
+  const running = Boolean(selected?.pending)
+  const offersProvider = supportsDeleteScope && deletesCodexThread && (selected?.hasCodexForks === true || (running && session.backend === 'codex'))
   let confirmation = t(running ? 'sideChat.confirmDeleteRunning' : 'sideChat.confirmDelete', { name: selectedName })
-  if (session.backend === 'codex') {
+  if (supportsDeleteScope) {
+    const label = offersProvider && includeProvider
+      ? (running ? 'sideChat.deleteCodexRunning' : 'sideChat.deleteCodex')
+      : (running ? 'sideChat.removeLocalRunning' : 'sideChat.removeLocal')
+    confirmation = t(label, { name: selectedName })
+  } else if (session.backend === 'codex') {
     const label = deletesCodexThread
       ? (running ? 'sideChat.deleteCodexRunning' : 'sideChat.deleteCodex')
       : (running ? 'sideChat.deleteDockOnlyRunning' : 'sideChat.deleteDockOnly')
@@ -76,9 +85,10 @@ function SideChatTabs({ session, scope, controller }: { session: Session; scope:
   async function deleteSelected() {
     if (!deleteTarget || deleting === deleteTarget) return
     const target = deleteTarget
+    const mode = supportsDeleteScope ? (offersProvider && includeProvider ? 'provider' : 'local') : undefined
     setDeleting(target)
     try {
-      if (await controller.remove(scope, session.id, target)) {
+      if (await controller.remove(scope, session.id, target, mode)) {
         setDeleteTarget(current => current === target ? null : current)
         if (document.activeElement === document.body) tabList.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
       }
@@ -118,7 +128,7 @@ function SideChatTabs({ session, scope, controller }: { session: Session; scope:
           {chat.sideChatId === tabs.selectedId && <button ref={deleteButton} type="button" className="side-chat-tab-delete"
             aria-label={t('sideChat.deleteNamed', { name: selectedName })} title={t('sideChat.deleteNamed', { name: selectedName })}
             aria-expanded={selectingDelete} aria-controls={selectingDelete ? deleteNoticeId : undefined} disabled={chat.revision === undefined}
-            onClick={() => setDeleteTarget(selectingDelete ? null : chat.sideChatId)}><Trash2 size={13} /></button>}
+            onClick={() => { setIncludeProvider(false); setDeleteTarget(selectingDelete ? null : chat.sideChatId) }}><Trash2 size={13} /></button>}
         </div>)}
       </div>
       <button type="button" className="icon-button side-chat-new" aria-label={t('sideChat.new')} title={t('sideChat.new')}
@@ -127,17 +137,20 @@ function SideChatTabs({ session, scope, controller }: { session: Session; scope:
     </div>
     {selectingDelete && <div id={deleteNoticeId} className="side-chat-delete-confirm">
       {canDelete ? <>
-        <span>{confirmation}</span>
+        <div className="side-chat-delete-details"><span>{confirmation}</span>
+          {offersProvider && <label><input type="checkbox" checked={includeProvider} disabled={deleting === deleteTarget}
+            onChange={event => setIncludeProvider(event.target.checked)} />{t('deleteChat.includeProvider', { provider: 'Codex' })}</label>}
+        </div>
         <button type="button" className="quiet-button" disabled={deleting === deleteTarget}
           onClick={() => { setDeleteTarget(null); deleteButton.current?.focus() }}>{t('editor.cancel')}</button>
         <button type="button" className="quiet-button side-chat-delete-action" disabled={!online || deleting === deleteTarget}
           onClick={() => { void deleteSelected() }}>{t(deleting === deleteTarget ? 'editor.deleting' : 'editor.delete')}</button>
       </> : <span role="status">{t('sideChat.deleteUnavailable')}</span>}
     </div>}
-    {selectingDelete && deleting !== deleteTarget && tabs.providerDeleteErrorId === deleteTarget && <div className="side-chat-tabs-error" role="alert">
+    {selectingDelete && (!offersProvider || includeProvider) && deleting !== deleteTarget && tabs.providerDeleteErrorId === deleteTarget && <div className="side-chat-tabs-error" role="alert">
       {t('sideChat.providerDeleteFailed')}
     </div>}
-    {tabs.error && <div className="side-chat-tabs-error" role="alert"><span>{t('sideChat.syncFailed')}</span>
+    {tabs.error && <div className="side-chat-tabs-error" role="alert"><span>{t(tabs.error === 'side_chat_delete_unconfirmed' ? 'sideChat.deleteScopeUnconfirmed' : 'sideChat.syncFailed')}</span>
       <button type="button" className="quiet-button" onClick={() => { void controller.refresh(scope, session.id) }}>{t('timeline.ui.retry')}</button></div>}
   </>
 }

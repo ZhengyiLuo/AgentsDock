@@ -24,7 +24,7 @@ import { TeamMailHintController } from './team-mail-hint-controller'
 import { ActivityHealthProjection, type ActivityHealthRequest } from './activity-health'
 import type { CoordinatedConnection, CoordinatedProfile } from './coordinated-updates'
 import { SideQuestionRequests } from './side-question-requests'
-import { sideChatDeleteAvailable, sideChatMultipleAvailable, type SyncedSideChatList, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, sideQuestionLimit, sideQuestionsAvailable, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput, type SideQuestionScope } from '../shared/side-questions'
+import { type SideChatDeleteScope, sideChatDeleteAvailable, sideChatMultipleAvailable, type SyncedSideChatList, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, sideQuestionLimit, sideQuestionsAvailable, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput, type SideQuestionScope } from '../shared/side-questions'
 import { parseBulletinHintRefresh } from '../shared/team-bulletin-hints'
 import {
   cursorLocalSessionImportSupported,
@@ -2821,10 +2821,13 @@ export class AppService {
     return result
   }
 
-  async removeSession(sessionId: string): Promise<boolean> {
-    const scope = this.captureScope()
+  async removeSession(sessionId: string, options?: { providerScope: WorkspaceProfileScope }): Promise<boolean> {
+    const scope = options ? this.requireWorkspaceScope(options.providerScope) : this.captureScope()
     await this.ensureValidatedScope(scope)
-    const removed = await scope.client.deleteSession(sessionId)
+    this.assertCurrentScope(scope)
+    const removed = options
+      ? await scope.client.deleteSessionWithProvider(sessionId)
+      : await scope.client.deleteSession(sessionId)
     this.assertCurrentScope(scope)
     if (removed) {
       this.portTunnels.disposeSession(sessionId)
@@ -3806,9 +3809,13 @@ export class AppService {
   stopSyncedSideChat(scope: SideQuestionScope, sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat> {
     return this.syncedSideChatOperation(scope, sessionId, client => sideChatId ? client.stopSyncedSideChat(sessionId, requestId, sideChatId) : client.stopSyncedSideChat(sessionId, requestId))
   }
-  removeSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<SyncedSideChatList> {
+  removeSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string, deleteScope?: SideChatDeleteScope): Promise<SyncedSideChatList> {
     return this.syncedSideChatOperation(scope, sessionId, client => {
       if (!sideChatDeleteAvailable(this.health)) throw new Error('side_question_unsupported')
+      if (deleteScope !== undefined) {
+        if (!this.health?.capabilities?.side_questions?.delete_scope) throw new Error('side_question_unsupported')
+        return client.removeSyncedSideChat(sessionId, sideChatId, deleteScope)
+      }
       return client.removeSyncedSideChat(sessionId, sideChatId)
     })
   }

@@ -5,6 +5,8 @@ export const SIDE_QUESTION_MAX_CHARS = 512 * 1024
 export const SIDE_QUESTION_MAX_HISTORY_ITEMS = 32
 export const SIDE_QUESTION_MAX_HISTORY_CHARS = 60000
 
+export type SideChatDeleteScope = 'local' | 'provider'
+
 export interface SideQuestionsCapability {
   available: boolean
   version: number
@@ -17,6 +19,7 @@ export interface SideQuestionsCapability {
   multiple?: boolean
   delete_conversation?: boolean
   delete_codex_thread?: boolean
+  delete_scope?: boolean
   native_context?: boolean
   runtime_settings?: boolean
 }
@@ -171,6 +174,7 @@ export interface SyncedSideChat {
   last_request_id: string | null
   created_at?: string
   conversation_id?: string
+  has_codex_forks?: boolean
   model?: string
   effort?: string
   exchanges: Array<{
@@ -198,6 +202,7 @@ export function parseSyncedSideChat(value: unknown, sessionId: string): SyncedSi
     || !Number.isSafeInteger(chat.revision) || chat.revision! < 0
     || (chat.last_request_id !== null && !id(chat.last_request_id)) || !Array.isArray(chat.exchanges)
     || [chat.model, chat.effort, chat.created_at].some(value => value !== undefined && typeof value !== 'string')
+    || (chat.has_codex_forks !== undefined && typeof chat.has_codex_forks !== 'boolean')
     || (chat.conversation_id !== undefined && (typeof chat.conversation_id !== 'string' || !/^[a-zA-Z0-9_-]{1,133}$/.test(chat.conversation_id)))) {
     throw new Error('side_question_invalid_response')
   }
