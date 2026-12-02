@@ -33,6 +33,24 @@ describe('AgentServerClient network diagnostics', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    { contentType: 'text/plain; charset=utf-8', body: 'Execution service unavailable', message: '503 Execution service unavailable', executionUnavailable: true },
+    { contentType: 'text/plain', body: 'private proxy diagnostics', message: '503 Service Unavailable', executionUnavailable: false },
+    { contentType: 'application/json', body: JSON.stringify({ detail: { message: 'Custom endpoint failed', action: 'Check provider status' } }), message: 'Custom endpoint failed Check provider status', executionUnavailable: false }
+  ])('records a turn 503 without logging the draft or retrying ($message)', async ({ contentType, body, message, executionUnavailable }) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(body, {
+      status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': contentType }
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new AgentServerClient('http://example.test:7850', 'private token')
+    await expect(client.sendTurn('chat', 'private draft', [])).rejects.toMatchObject({ status: 503, message })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(appLog).toHaveBeenCalledWith('transport', 'turn submission received HTTP 503', {
+      origin: 'http://example.test:7850', path: '/api/sessions/chat/turns', durationMs: expect.any(Number), executionUnavailable
+    })
+    expect(JSON.stringify(vi.mocked(appLog).mock.calls)).not.toMatch(/private|Check provider status/)
+  })
+
   it('records nested socket codes without secrets and preserves the original failure without retrying', async () => {
     const socket = Object.assign(new Error('secret token and request body'), { code: 'ECONNRESET', syscall: 'read' })
     const cause = Object.assign(new AggregateError([socket], 'private query'), { code: 'UND_ERR_SOCKET' })

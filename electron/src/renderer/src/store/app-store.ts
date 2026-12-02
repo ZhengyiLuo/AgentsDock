@@ -12,7 +12,7 @@ import { applyOpenCodeSessionEvent, openCodeProviderCommandsAvailable } from '@s
 import { t } from '@shared/i18n'
 import { chatBackendSelection, runtimeSendAdmissionError, sessionRuntimeForNextTurn, selectableChatBackendChoices } from '@shared/runtime-catalog'
 import { isAsyncCrossChatMessage, isNativeGoalSteerEvent, isNativeSteerTransitionStop, timelineSemanticUnits } from '@shared/semantic-timeline'
-import { turnSendErrorMessage } from '@shared/server-errors'
+import { TURN_SEND_UNAVAILABLE, turnSendErrorMessage } from '@shared/server-errors'
 import { completedPrefixForkAvailable, RUNNING_FORK_UNAVAILABLE } from '@shared/session-fork'
 import { agentFileBelongsToSession, isolateSessionEvent, isolateSessionSnapshot } from '@shared/session-files'
 import { isImportedClaudeControlCompanion, isImportedCodexRuntimeContext, isImportedHistoryRecord, isImportedProviderControlMetadata, isImportedProviderInterruption, mergeProviderInterruptionEvent } from '@shared/provider-origin'
@@ -94,6 +94,8 @@ interface ModalState {
 }
 
 interface SendPromptOptions {
+  /** Return true when the submitting composer displays the error inline. */
+  onError?: (message: string) => boolean
   consumeComposer?: boolean
   admissionToken?: string
   chatReferences?: ChatReference[]
@@ -1984,6 +1986,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const target = get().sessions.find(session => session.id === sessionId)
     if (!target || target.archived || !visibleChatSessionIds(currentChatPaneLayout(get()).panes).includes(sessionId)) return false
     const scope = captureProfileScope(get())
+    const reportFailure = (message: string): false => {
+      if (!options?.onError?.(message)) {
+        set({ error: message === TURN_SEND_UNAVAILABLE
+          ? t('connections.sendUnavailableInChat', { chat: target.title })
+          : message })
+      }
+      return false
+    }
     const steeringScope = captureSteeringScope(sessionId, get())
     const preflightSubmission = options?.admissionToken
       && get().pendingTurnSubmissions[sessionId]?.token === options.admissionToken
@@ -2012,8 +2022,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         source_text_end: reference.source_text_end - leadingWhitespace
       }))
     if (requestedReferences.length > MAX_CHAT_REFERENCES) {
-      set({ error: `A message can reference at most ${MAX_CHAT_REFERENCES} chats. Remove a chat reference and try again.` })
-      return false
+      return reportFailure(`A message can reference at most ${MAX_CHAT_REFERENCES} chats. Remove a chat reference and try again.`)
     }
     const validatedReferences = validComposerReferences(
       prompt,
@@ -2025,19 +2034,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const teamReferences = validatedReferences.teamReferences
     if (chatReferences.length && get().sessions.find(session => session.id === sessionId)?.backend === 'opencode'
       && !supportedCrossChatTargetBackends(get().health).includes('opencode')) {
-      set({ error: t('opencode.crossChatUnavailable') }); return false
+      return reportFailure(t('opencode.crossChatUnavailable'))
     }
     if (requestedReferences.length !== chatReferences.length) {
-      set({ error: 'A chat reference was edited or is no longer valid. Remove it and select the chat again.' })
-      return false
+      return reportFailure('A chat reference was edited or is no longer valid. Remove it and select the chat again.')
     }
     if (requestedTeamReferences.length !== teamReferences.length) {
-      set({ error: 'A Team Network reference was edited or is no longer valid. Remove it and select the recipient again.' })
-      return false
+      return reportFailure('A Team Network reference was edited or is no longer valid. Remove it and select the recipient again.')
     }
     if (chatReferences.some(reference => reference.target_kind === 'secure_peer')) {
-      set({ error: 'Remote agent routes cannot be used from @Chat. Remove this reference and use @@ Team Network Inbox for cross-server messages.' })
-      return false
+      return reportFailure('Remote agent routes cannot be used from @Chat. Remove this reference and use @@ Team Network Inbox for cross-server messages.')
     }
     const routeSnapshot = get().agentRoutesBySession[sessionId]
     if (routeSnapshot) {
@@ -2051,21 +2057,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           : []
       )))
       if (routeSnapshot.max_routes !== null && routeSnapshot.routes.length + pendingTargetIds.size > routeSnapshot.max_routes) {
-        set({ error: `This chat has reached its route access limit (${routeSnapshot.max_routes} ${routeSnapshot.max_routes === 1 ? 'route' : 'routes'} maximum). Revoke a granted route before adding another chat.` })
-        return false
+        return reportFailure(`This chat has reached its route access limit (${routeSnapshot.max_routes} ${routeSnapshot.max_routes === 1 ? 'route' : 'routes'} maximum). Revoke a granted route before adding another chat.`)
       }
     }
     if (chatReferences.length && !crossChatHandoffsAvailable(get().health)) {
-      set({ error: 'Cross-chat handoffs require a newer AgentsServer. Update the active server and try again.' })
-      return false
+      return reportFailure('Cross-chat handoffs require a newer AgentsServer. Update the active server and try again.')
     }
     if (chatReferences.some(reference => reference.grant_intent === true) && !routeHintMentionsAvailable(get().health)) {
-      set({ error: 'Durable @Chat grants require AgentsServer v7 in default-deny mode. Update the active server and try again.' })
-      return false
+      return reportFailure('Durable @Chat grants require AgentsServer v7 in default-deny mode. Update the active server and try again.')
     }
     if (teamReferences.length && !teamMessagesAvailable(get().health)) {
-      set({ error: 'Team Network recipient hints require a newer AgentsServer. Update the active server and try again.' })
-      return false
+      return reportFailure('Team Network recipient hints require a newer AgentsServer. Update the active server and try again.')
     }
     if (chatReferences.length) {
       const state = get()
@@ -2086,8 +2088,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           || (reference.action === 'request_reply' && (!source || !targetBackends.includes(source.backend)))
       })
       if (unsupported) {
-        set({ error: 'This cross-chat action is not supported by the active server or one of the selected chats. Change or remove it and try again.' })
-        return false
+        return reportFailure('This cross-chat action is not supported by the active server or one of the selected chats. Change or remove it and try again.')
       }
     }
     const uploads = preflightSubmission?.files ?? (consumeComposer ? get().uploadsBySession[sessionId] ?? [] : [])
@@ -2095,17 +2096,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if ((!prompt && uploads.length === 0) || uploadPaths.length > 0) return false
     const currentTarget = get().sessions.find(session => session.id === sessionId)
     if (!currentTarget) {
-      set({ error: 'The selected chat is no longer available.' })
-      return false
+      return reportFailure('The selected chat is no longer available.')
     }
     const selectedRuntime = sessionRuntimeForNextTurn(currentTarget)
     const runtimeError = runtimeSendAdmissionError(get().health, selectedRuntime.backend, selectedRuntime.provider_connection === 'custom' ? 'custom' : selectedRuntime.codex_provider)
     if (runtimeError) {
-      set({ error: runtimeError })
-      return false
+      return reportFailure(runtimeError)
     }
     if (steer && currentTarget.backend === 'opencode' && get().activeSessionIds.has(sessionId)) {
-      set({ error: t('opencode.steerUnavailable') }); return false
+      return reportFailure(t('opencode.steerUnavailable'))
     }
     const admissionToken = options?.admissionToken ?? get().beginTurnAdmission(sessionId)
     if (!admissionToken || get().turnAdmissionTokens[sessionId] !== admissionToken) return false
@@ -2252,8 +2251,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       observation.failed(error)
       if (!profileScopeMatches(scope, get())) return false
       get().rollbackPendingTurnSubmission(sessionId, admissionToken)
-      set({ error: turnSendErrorMessage(error) })
-      return false
+      return reportFailure(turnSendErrorMessage(error))
     } finally {
       get().endTurnAdmission(sessionId, admissionToken)
     }

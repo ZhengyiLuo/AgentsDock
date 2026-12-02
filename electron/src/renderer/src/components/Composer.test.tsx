@@ -1,3 +1,4 @@
+import { TURN_SEND_UNAVAILABLE } from '@shared/server-errors'
 import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -5299,6 +5300,61 @@ describe('Composer', () => {
 
     await act(async () => accept())
     await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
+  })
+
+  it('keeps an unconfirmed send beside its draft without flashing a duplicate toast or resending', async () => {
+    let failSend!: (error: Error) => void
+    const session = useAppStore.getState().sessions[0]
+    const send = vi.fn().mockImplementationOnce(() => new Promise((_resolve, reject) => { failSend = reject }))
+      .mockResolvedValueOnce({ session, queued: false })
+    window.agentsDock.turns = { ...window.agentsDock.turns, send }
+    const user = userEvent.setup()
+    render(<Composer />)
+    const input = screen.getByRole('textbox')
+    await user.type(input, 'Keep my draft')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    act(() => useAppStore.getState().setError('Unrelated notification'))
+    const errors = new Set<string | null>()
+    const unsubscribe = useAppStore.subscribe(state => errors.add(state.error))
+    try {
+      await act(async () => failSend(new Error(`Error invoking remote method 'turns:send': Error: ${TURN_SEND_UNAVAILABLE}`)))
+      expect(screen.getByText('Temporarily unavailable (503)').closest('[role="status"]')).toHaveTextContent('AgentsServer')
+      expect(screen.getByText(/Delivery could not be confirmed/)).toBeInTheDocument()
+      expect(screen.queryByText(/Check failed|Error invoking remote method/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /recheck|configure api|reconnect/i })).not.toBeInTheDocument()
+      expect(input).toHaveValue('Keep my draft')
+      expect(errors).toEqual(new Set(['Unrelated notification']))
+      expect(send).toHaveBeenCalledOnce()
+    } finally { unsubscribe() }
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(input).toHaveValue('')
+    expect(send.mock.calls[1][0]).toEqual(send.mock.calls[0][0])
+    expect(screen.queryByText('Temporarily unavailable (503)')).not.toBeInTheDocument()
+  })
+
+  it.each(['chat', 'profile'] as const)('reports a late 503 only in the submitting server after changing %s', async change => {
+    let failSend!: (error: Error) => void
+    const send = vi.fn(() => new Promise<never>((_resolve, reject) => { failSend = reject }))
+    window.agentsDock.turns = { ...window.agentsDock.turns, send }
+    const user = userEvent.setup()
+    render(<Composer />)
+    await user.type(screen.getByRole('textbox'), 'First chat message')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    act(() => useAppStore.setState({
+      ...(change === 'profile' ? { activeProfileId: 'other-profile', profileGeneration: 1, error: 'Other server notice' } : {}),
+      selectedSessionId: 'chat-2', chatPanes: { primary: 'chat-2', secondary: null },
+      sessions: [...useAppStore.getState().sessions, { id: 'chat-2', title: 'Second chat', backend: 'claude' }],
+    }))
+    await act(async () => failSend(new Error(`Error invoking remote method 'turns:send': Error: ${TURN_SEND_UNAVAILABLE}`)))
+    expect(screen.queryByText('Temporarily unavailable (503)')).not.toBeInTheDocument()
+    expect(useAppStore.getState().error).toBe(change === 'profile' ? 'Other server notice'
+      : 'AgentsServer is temporarily unavailable (503). Check “Chat” for your message before sending it again.')
+    if (change === 'chat') expect(useAppStore.getState().drafts['chat-1']).toBe('First chat message')
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it('keeps a handoff wait beside the draft without a global toast and retries once', async () => {

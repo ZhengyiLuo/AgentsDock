@@ -1,5 +1,10 @@
 # Public development log
 
+## 2026-12-02 — Desktop message delivery during server outages
+
+- When Send receives an HTTP 503 without a more specific error, the desktop app shows one delivery notice beside the draft. Retrying an unchanged message uses the original request ID. Structured provider errors retain their own messages.
+- An offscreen Electron check reproduced the previous duplicate warnings, then exercised the fix with an authenticated disposable server returning the gateway's plain-text 503. The draft remained editable, no automatic resend occurred, and one manual retry sent the original request ID. This exercised failed delivery and retry through HTTP without invoking a live provider.
+
 ## 2026-11-30 — Published beta.12 desktop and server
 
 - [PR #191](https://github.com/ZhengyiLuo/AgentsDock/pull/191) merged the recent desktop/server fixes into main. Frozen artifact source is `b330de5ae3ed89a5763c505d6485270197f7181a`, matched version `1.0.12-beta.12`, native build 1284. Later changes affect test fixtures and release acceptance tooling only.

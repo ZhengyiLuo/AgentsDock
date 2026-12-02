@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { AppService } from './service'
+import { ServerError } from './server-client'
+import { TURN_SEND_UNAVAILABLE } from '../shared/server-errors'
 import { appLog } from './logger'
 import type { AppUpdateManager } from './updater'
 import { ServerSetupManager } from './server-setup'
@@ -319,7 +321,18 @@ export function registerIpc(
   handle('timeline:view-state:save', (scope, state) => service.saveViewState(scope, state))
   handle('diffs:get', (sessionId, runId) => service.codeDiff(sessionId, runId))
 
-  handle('turns:send', input => service.sendTurn(input))
+  handle('turns:send', async input => {
+    try {
+      return await service.sendTurn(input)
+    } catch (error) {
+      // Electron drops HTTP status and structured details when rejecting an invoke.
+      if (error instanceof ServerError && error.status === 503 && error.detail == null
+        && /^503(?: Service Unavailable| Execution service unavailable)?$/i.test(error.message.trim())) {
+        throw new Error(TURN_SEND_UNAVAILABLE)
+      }
+      throw error
+    }
+  })
   handle('turns:stop', sessionId => service.stopTurn(sessionId))
 
   handle('codex:server-goals:get', () => service.codexServerGoals())
