@@ -1392,9 +1392,10 @@ export function codexCompactionStatus(event: Event): 'interrupted' | 'canceled' 
   const status = typeof event.status === 'string' ? event.status.trim().toLowerCase() : event.status
   if (status === 'interrupted') return 'interrupted'
   if (status === 'canceled' || status === 'cancelled') return 'canceled'
+  if (status === 'completed') return 'completed'
   if (status === 'failed' || status === 'error' || isTimelineError(event)) return 'failed'
   // Older completion receipts predate the status field.
-  return status == null || status === '' || status === 'completed' ? 'completed' : 'unknown'
+  return status == null || status === '' ? 'completed' : 'unknown'
 }
 
 export function codexLifecycleDetail(row: SystemRow): string {

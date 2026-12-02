@@ -110,12 +110,21 @@ for (const includeStart of [true, false]) {
   const diagnostic = { type: 'error', purpose: 'codex_compaction', run_id: 'compact-1', message: 'Compaction request failed.' }
   const failed = { type: 'codex_compaction_completed', run_id: 'compact-1', operation_id: 'compact-1', status: 'failed', error: diagnostic.message }
   const chatError = { type: 'error', run_id: 'current-turn', message: 'The chat response failed.' }
+  const oldFailure = { type: 'error', run_id: 'previous-turn', message: 'An older turn failed.' }
+  const success = { type: 'turn_finished', run_id: 'current-turn', exit_code: 0 }
+  const usage = { type: 'codex_token_usage', run_id: oldFailure.run_id }
+  const imported = { type: 'error', run_id: 'import_history', imported: true, message: 'An imported turn failed.' }
   for (const [scenario, events, expectedBanner] of [
     ['interrupted automatic compaction', [interrupted], null],
     ['only the compaction diagnostic', [diagnostic], null],
     ['failed manual compaction', [diagnostic, failed], null],
     ['manual compaction after a chat error', [chatError, diagnostic, failed], chatError.message],
     ['automatic compaction after a chat error in the same run', [chatError, interrupted], chatError.message],
+    ['late usage from an older failure after a successful turn', [oldFailure, success, usage], null],
+    ['a usage diagnostic after a successful turn', [success, { ...usage, run_id: success.run_id, error: 'Usage unavailable.' }], null],
+    ['an imported error after a successful turn', [success, imported], null],
+    ['late usage after a genuine foreground failure', [oldFailure, chatError, usage], chatError.message],
+    ['an imported completion after a genuine foreground failure', [chatError, { ...success, run_id: 'import_history', imported: true }], chatError.message],
   ]) test(`runtime banner handles ${scenario} ${context}`, async () => {
     const previous = fixture.state.snapshots
     const packets = [...start, ...events].map((packet, i) => ({
