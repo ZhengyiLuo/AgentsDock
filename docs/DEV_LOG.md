@@ -6,6 +6,8 @@ Deleting a main chat now offers to remove its recorded Codex and Claude sessions
 
 The server confirms native removal before the app dismisses the chat. A lost acknowledgement can be retried. A separate Codex fork that still references the chat produces an actionable error and keeps the chat available.
 
+The local Apple silicon preview from `7dcd2822` passed the desktop bundle audit and strict Developer ID verification. Isolated Electron loaded the signed app archive with the matching packaged server. Tests exercised local removal, rejection and retry, and explicit deletion for Claude and a chat with histories in both providers. Further authenticated HTTP tests verified the native Codex and Claude stores after restart, including retained Codex side forks and surviving sibling chats. The desktop retains the public beta.12 update descriptor. This preview requires the matching server for provider deletion.
+
 ## 2026-12-02 — Delete the native Codex thread for a side chat
 
 Side-chat Delete now removes the selected conversation’s saved Codex forks and waits for provider confirmation. A failed request leaves the tab available for retry. The confirmation explains when an older server retains the Codex history. Claude side chats use the parent’s native `/btw` connection.
