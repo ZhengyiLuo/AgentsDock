@@ -1,5 +1,5 @@
 import type { AgentFile, Event } from '@shared/types'
-import { crossChatSemanticKey } from '@shared/semantic-timeline'
+import { crossChatSemanticKey, isCodexCompactionDiagnostic } from '@shared/semantic-timeline'
 import { isChatMailboxEvent } from '@shared/chat-inbox'
 import {
   TimelineProjector,
@@ -224,7 +224,7 @@ function systemRowOwnerKeys(row: Extract<RenderTimelineItem, { kind: 'system' }>
 }
 
 function isCompactionEvent(event: Event): boolean {
-  return event.type === 'codex_compaction_started' || event.type === 'codex_compaction_completed'
+  return event.type === 'codex_compaction_started' || event.type === 'codex_compaction_completed' || isCodexCompactionDiagnostic(event)
 }
 
 export function clearTimelineProjectionCache(): void {

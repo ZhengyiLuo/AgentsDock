@@ -295,7 +295,12 @@ export function isNativeSteerTransitionStop(event: Event): boolean {
  * markers. Compaction start/completion events share one stable identity so a
  * live "Compacting" row can become "Compacted" without changing position.
  */
+export function isCodexCompactionDiagnostic(event: Event): event is Event & { run_id: string } {
+  return event.type === 'error' && event.purpose === 'codex_compaction' && Boolean(event.run_id?.trim())
+}
+
 export function codexLifecycleSemanticKey(event: Event): string | null {
+  if (isCodexCompactionDiagnostic(event)) return `codex:compaction:${event.run_id.trim()}`
   if (event.type === 'codex_goal_budget_limited') return 'codex:goal-budget'
   if (event.type === 'codex_compaction_started' || event.type === 'codex_compaction_completed') {
     const compactionId = event.compaction_id?.trim()

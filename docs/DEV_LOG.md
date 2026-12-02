@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-02 — Show interrupted context compaction accurately on desktop
+
+When a Codex turn stops during compaction, the desktop timeline now marks the interruption with a pause icon. An actual failure shows a warning that expands to the provider’s reason when available. A manual compaction’s diagnostic and completion share a single timeline entry. The composer continues to show errors from the chat turn itself.
+
+Replayed an interrupted turn followed by successful compaction and a separate failed manual operation in isolated desktop Electron. The app showed the interrupt and success separately. Expanding the failure displayed the matching diagnostic from AgentsServer.
+
 ## 2026-11-30 — Published beta.12 desktop and server
 
 - [PR #191](https://github.com/ZhengyiLuo/AgentsDock/pull/191) merged the recent desktop/server fixes into main. Frozen artifact source is `b330de5ae3ed89a5763c505d6485270197f7181a`, matched version `1.0.12-beta.12`, native build 1284. Later changes affect test fixtures and release acceptance tooling only.

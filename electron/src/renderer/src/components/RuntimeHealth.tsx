@@ -262,7 +262,6 @@ function RuntimeStatus({
 
 const chatRunEventTypes = new Set([
   'turn_started', 'turn_finished', 'turn_stopped', 'error',
-  'codex_compaction_started', 'codex_compaction_completed',
   'codex_review_started', 'codex_review_finished', 'codex_shell_started', 'codex_shell_finished',
 ])
 const backgroundEventTypes = new Set<string>(SEMANTIC_HIDDEN_EVENT_TYPES)
@@ -273,6 +272,9 @@ function isChatRunEvent(event: Event, backend: Backend): boolean {
   // independent of the live turn lifecycle.
   return (!event.backend || event.backend === backend)
     && !event.subagent_id && !event.subagent_tool_id
+    // Compaction publishes a separate timeline result. A failed chat turn
+    // also publishes its own ordinary error, including automatic compaction failures.
+    && event.purpose !== 'codex_compaction' && !event.type.startsWith('codex_compaction_')
     && !isImportedHistoryRecord(event) && !isImportedProviderControlMetadata(event)
     && !backgroundEventTypes.has(event.type)
 }
