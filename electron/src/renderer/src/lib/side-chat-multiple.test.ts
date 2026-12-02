@@ -16,7 +16,7 @@ function chat(id = 'original', revision = 0, request?: { id: string; status: 'ru
 const list = (...chats: SyncedSideChat[]): SyncedSideChatList => ({ session_id: session.id, side_chats: chats })
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 function fixture() {
-  const api = { list: vi.fn().mockResolvedValue(list(chat())), create: vi.fn(), read: vi.fn(), submit: vi.fn(), stop: vi.fn(), clear: vi.fn(), ask: vi.fn(), cancel: vi.fn(), close: vi.fn() }
+  const api = { list: vi.fn().mockResolvedValue(list(chat())), create: vi.fn(), remove: vi.fn(), read: vi.fn(), submit: vi.fn(), stop: vi.fn(), clear: vi.fn(), ask: vi.fn(), cancel: vi.fn(), close: vi.fn() }
   const listeners = new Map<string, Set<(event: any) => void>>()
   Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sideQuestions: api, events: {
     on: (name: string, listener: (event: any) => void) => {
@@ -31,7 +31,7 @@ beforeEach(() => useAppStore.setState({ activeProfileId: 'a', profileGeneration:
   syncBySession: {}, syncSessionId: null, syncStatus: 'idle',
   profiles: [{ id: 'a', name: 'A', serverUrl: 'http://server-a', serverIdentity: 'server-a', hasAccessToken: true,
     connectionState: 'online', serverSetupComplete: true, cachedUnreadCount: 0 }],
-  health: { ok: true, capabilities: { side_questions: { available: true, version: 2, native_context: true, sync: true, multiple: true, max_question_chars: 8000, backends: ['codex', 'claude'] } } } }))
+  health: { ok: true, capabilities: { side_questions: { available: true, version: 2, native_context: true, sync: true, multiple: true, delete_conversation: true, max_question_chars: 8000, backends: ['codex', 'claude'] } } } }))
 
 describe('multiple server-owned side chats', () => {
   it('does not clear or close a placeholder before the initial list is authorized', async () => {
@@ -188,6 +188,146 @@ describe('multiple server-owned side chats', () => {
     await creating
     expect(controller.tabs(scope, session.id).chats).toHaveLength(2)
     expect(controller.snapshot(scope, session.id).sideChatId).toBe('created-cleared')
+  })
+
+  it('removes the selected running tab and selects its nearest neighbor, preserving sibling history, drafts, scroll and work', async () => {
+    const { api, controller } = fixture()
+    const left = chat('left', 1, { id: 'first', status: 'completed' })
+    const right = chat('right', 1, { id: 'third', status: 'running' })
+    api.list.mockResolvedValue(list(left, chat('middle', 2, { id: 'second', status: 'running' }), right))
+    await controller.refresh(scope, session.id)
+    controller.setDraft(scope, session.id, 'Left draft')
+    controller.select(scope, session.id, 'right')
+    controller.setDraft(scope, session.id, 'Right draft')
+    controller.saveHistoryScroll(scope, session.id, 'right', { scrollTop: 42, atBottom: false })
+    controller.select(scope, session.id, 'middle')
+    api.remove.mockResolvedValue(list(left, right))
+    expect(await controller.remove(scope, session.id, 'middle')).toBe(true)
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith(scope, session.id, 'middle')
+    expect(controller.tabs(scope, session.id)).toMatchObject({ selectedId: 'right', error: null,
+      chats: [{ sideChatId: 'left', draft: 'Left draft', exchanges: [{ answer: 'Answer first' }] },
+        { sideChatId: 'right', draft: 'Right draft', pending: 'third' }] })
+    expect(controller.historyScroll(scope, session.id)?.scrollTop).toBe(42)
+    expect(api.clear).not.toHaveBeenCalled()
+    expect(api.cancel).not.toHaveBeenCalled()
+    expect(api.close).not.toHaveBeenCalled()
+    expect(api.stop).not.toHaveBeenCalled()
+  })
+
+  it('preserves a later selection and reconciles a concurrent creation before applying an old delete result', async () => {
+    const { api, controller } = fixture()
+    const initial = [chat('first'), chat('second'), chat('third')]
+    api.list.mockResolvedValue(list(...initial))
+    await controller.refresh(scope, session.id)
+    const ack = deferred<SyncedSideChatList>()
+    api.remove.mockReturnValue(ack.promise)
+    const removing = controller.remove(scope, session.id, 'first')
+    api.create.mockImplementation((_scope, _sessionId, id) => Promise.resolve(chat(id)))
+    await controller.create(scope, session.id)
+    const created = controller.tabs(scope, session.id).selectedId
+    controller.select(scope, session.id, 'third')
+    controller.setDraft(scope, session.id, 'Typed while deleting')
+    api.list.mockResolvedValue(list(...initial.slice(1), chat(created)))
+    ack.resolve(list(...initial.slice(1)))
+    expect(await removing).toBe(true)
+    expect(controller.tabs(scope, session.id)).toMatchObject({ selectedId: 'third',
+      chats: [{ sideChatId: 'second' }, { sideChatId: 'third', draft: 'Typed while deleting' }, { sideChatId: created }] })
+  })
+
+  it('ignores a stale list already in flight when the delete returns', async () => {
+    const { api, controller } = fixture()
+    api.list.mockResolvedValueOnce(list(chat(), chat('second')))
+    await controller.refresh(scope, session.id)
+    const obsolete = deferred<SyncedSideChatList>()
+    api.list.mockReturnValueOnce(obsolete.promise).mockResolvedValue(list(chat('second')))
+    const refreshing = controller.refresh(scope, session.id)
+    api.remove.mockResolvedValue(list(chat('second')))
+    expect(await controller.remove(scope, session.id, 'original')).toBe(true)
+    obsolete.resolve(list(chat(), chat('second')))
+    await refreshing
+    expect(controller.tabs(scope, session.id).chats.map(item => item.sideChatId)).toEqual(['second'])
+  })
+
+  it('recovers a lost delete acknowledgement and gives the replacement for the last tab an empty draft and history', async () => {
+    const { api, controller } = fixture()
+    api.list.mockResolvedValueOnce(list(chat('original', 3, { id: 'old', status: 'completed' }, 'default')))
+      .mockResolvedValue(list(chat('replacement', 4, undefined, 'default_replacement')))
+    api.remove.mockRejectedValue(new Error('lost acknowledgement'))
+    await controller.refresh(scope, session.id)
+    controller.setDraft(scope, session.id, 'Discard this draft')
+    expect(await controller.remove(scope, session.id, 'original')).toBe(true)
+    expect(controller.tabs(scope, session.id)).toMatchObject({ selectedId: 'replacement', error: null,
+      chats: [{ sideChatId: 'replacement', draft: '', exchanges: [] }] })
+    expect(api.remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the tab, draft and list error when a delete fails and the read confirms it still exists', async () => {
+    const { api, controller } = fixture()
+    api.remove.mockRejectedValue(new Error('offline'))
+    await controller.refresh(scope, session.id)
+    controller.setDraft(scope, session.id, 'Still editing')
+    expect(await controller.remove(scope, session.id, 'original')).toBe(false)
+    expect(controller.tabs(scope, session.id)).toMatchObject({ selectedId: 'original', error: 'side_chat_sync_failed',
+      chats: [{ draft: 'Still editing' }] })
+    expect(api.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the conversation when another device reset it just before deletion', async () => {
+    const { api, controller } = fixture()
+    api.list.mockResolvedValueOnce(list(chat('before', 1, undefined, 'same-conversation')))
+      .mockResolvedValue(list(chat('after', 2, undefined, 'same-conversation')))
+    api.remove.mockRejectedValue(new Error('generation has changed'))
+    await controller.refresh(scope, session.id)
+    controller.setDraft(scope, session.id, 'Keep my draft')
+    expect(await controller.remove(scope, session.id, 'before')).toBe(false)
+    expect(controller.tabs(scope, session.id)).toMatchObject({ selectedId: 'after', error: 'side_chat_sync_failed',
+      chats: [{ sideChatId: 'after', draft: 'Keep my draft' }] })
+  })
+
+  it('applies a deletion by another client from the collection notice', async () => {
+    const { api, controller, emit } = fixture()
+    api.list.mockResolvedValue(list(chat(), chat('second'), chat('third')))
+    const disconnect = controller.connect(scope, session)
+    await vi.waitFor(() => expect(controller.tabs(scope, session.id).chats).toHaveLength(3))
+    controller.select(scope, session.id, 'third')
+    api.list.mockResolvedValue(list(chat(), chat('second')))
+    emit('side-chat:changed', { revision: 1 })
+    await vi.waitFor(() => expect(controller.tabs(scope, session.id).selectedId).toBe('second'))
+    expect(api.read).not.toHaveBeenCalled()
+    disconnect()
+  })
+
+  it('ignores a late create acknowledgement when its tab was listed then deleted before the response', async () => {
+    const { api, controller } = fixture()
+    await controller.refresh(scope, session.id)
+    const accepted = deferred<SyncedSideChat>()
+    api.create.mockReturnValue(accepted.promise)
+    const creating = controller.create(scope, session.id)
+    const id = api.create.mock.calls[0][2]
+    api.list.mockResolvedValueOnce(list(chat(), chat(id)))
+    await controller.refresh(scope, session.id)
+    api.remove.mockResolvedValue(list(chat()))
+    expect(await controller.remove(scope, session.id, id)).toBe(true)
+    accepted.resolve(chat(id))
+    await creating
+    expect(controller.tabs(scope, session.id).chats.map(item => item.sideChatId)).toEqual(['original'])
+  })
+
+  it('ignores a late delete from an old profile generation and refuses an old-generation retry', async () => {
+    const { api, controller } = fixture()
+    await controller.refresh(scope, session.id)
+    const ack = deferred<SyncedSideChatList>()
+    api.remove.mockReturnValue(ack.promise)
+    const removing = controller.remove(scope, session.id, 'original')
+    useAppStore.setState({ profileGeneration: 8 })
+    const nextScope = { ...scope, profileGeneration: 8 }
+    api.list.mockResolvedValue(list(chat('authorized')))
+    await controller.refresh(nextScope, session.id)
+    ack.resolve(list(chat('stale')))
+    expect(await removing).toBe(false)
+    expect(await controller.remove(scope, session.id, 'original')).toBe(false)
+    expect(api.remove).toHaveBeenCalledTimes(1)
+    expect(controller.tabs(nextScope, session.id).chats.map(item => item.sideChatId)).toEqual(['authorized'])
   })
 
   it('continues notifying a mounted subscriber after resetting all conversations', async () => {

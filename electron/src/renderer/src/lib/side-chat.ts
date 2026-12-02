@@ -1,5 +1,5 @@
 import { trackOperation } from './analytics'
-import { sideChatMultipleAvailable, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, type SideChatActivityItem, sideQuestionLimit, sideQuestionsAvailable, sideQuestionOwnerKey,
+import { sideChatDeleteAvailable, sideChatMultipleAvailable, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, type SyncedSideChatList, type SideChatActivityItem, sideQuestionLimit, sideQuestionsAvailable, sideQuestionOwnerKey,
   SIDE_QUESTION_MAX_HISTORY_CHARS, SIDE_QUESTION_MAX_HISTORY_ITEMS,
   type SideQuestionHistoryItem, type SideQuestionScope } from '@shared/side-questions'
 import type { PublicServerProfile, Session } from '@shared/types'
@@ -495,14 +495,22 @@ export class SideChatController {
     // Retrying a lost acknowledgement uses the same ID, so it cannot create a second tab.
     const id = collection.createId ??= crypto.randomUUID()
     collection.snapshot = { ...collection.snapshot, creating: true, error: null }
-    collection.mutation += 1
+    const mutation = ++collection.mutation
     this.notify(collection)
     const current = () => this.current(scope) && this.collections.get(this.key(scope, sessionId)) === collection
     try {
       const chat = await api.create(scope, sessionId, id)
       if (!current()) return
-      let entry = collection.entries.find(entry => entry.id === chat.side_chat_id
+      const findCreated = () => collection.entries.find(entry => entry.id === chat.side_chat_id
         || chat.conversation_id && entry.conversationId === chat.conversation_id)
+      let entry = findCreated()
+      if (!entry && collection.mutation !== mutation) {
+        // A change notice can expose the new tab before this response; the tab may already be deleted.
+        await this.refresh(scope, sessionId)
+        if (!current() || collection.snapshot.error) return
+        entry = findCreated()
+        if (!entry) { collection.createId = undefined; return }
+      }
       if (!entry) { entry = this.entry(collection, chat.side_chat_id); collection.entries.push(entry) }
       entry.conversationId = chat.conversation_id
       entry.controller.applySynced(scope, sessionId, chat)
@@ -514,6 +522,66 @@ export class SideChatController {
     } finally {
       if (current()) { collection.snapshot = { ...collection.snapshot, creating: false }; this.notify(collection) }
     }
+  }
+
+  private applyList(collection: SideChatCollection, result: SyncedSideChatList): void {
+    const { scope, sessionId, entries: previous } = collection
+    if (result.session_id !== sessionId || !result.side_chats.length) throw new Error('side_question_invalid_response')
+    const entries = result.side_chats.map((chat, index) => {
+      const entry = previous.find(entry => entry.id === chat.side_chat_id)
+        ?? previous.find(entry => chat.conversation_id && entry.conversationId === chat.conversation_id)
+        ?? (!collection.loaded && index === 0 ? previous[0] : this.entry(collection, chat.side_chat_id))
+      entry.conversationId = chat.conversation_id
+      entry.controller.applySynced(scope, sessionId, chat)
+      entry.controller.target(entry.id)
+      return entry
+    })
+    const survivors = new Set(entries)
+    if (!survivors.has(collection.selected)) {
+      const index = previous.indexOf(collection.selected)
+      let next: SideChatEntry | undefined
+      for (let distance = 1; distance < previous.length && !next; distance++) {
+        const right = previous[index + distance]
+        const left = previous[index - distance]
+        if (survivors.has(right)) next = right
+        else if (survivors.has(left)) next = left
+      }
+      collection.selected = next ?? entries[0]
+    }
+    if (entries.length !== previous.length || entries.some((entry, index) => previous[index] !== entry)) collection.mutation += 1
+    collection.entries = entries
+    collection.loaded = true
+    collection.snapshot = { ...collection.snapshot, error: null }
+    for (const entry of previous) if (!survivors.has(entry)) entry.controller.reset()
+    this.notify(collection)
+  }
+
+  async remove(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<boolean> {
+    const remove = window.agentsDock.sideQuestions?.remove
+    if (!remove || !this.current(scope) || !sideChatDeleteAvailable(useAppStore.getState().health)) return false
+    const collection = this.collection(scope, sessionId)
+    const target = collection.entries.find(entry => entry.id === sideChatId)
+    if (!collection.loaded || !target) return false
+    const current = () => this.current(scope) && this.collections.get(this.key(scope, sessionId)) === collection
+    const mutation = ++collection.mutation
+    try {
+      const list = await remove(scope, sessionId, sideChatId)
+      if (!current()) return false
+      // An older DELETE response may predate another tab being created, reset or removed.
+      if (collection.mutation === mutation) this.applyList(collection, list)
+      else await this.refresh(scope, sessionId)
+    } catch {
+      if (!current()) return false
+      // A lost acknowledgement can follow a committed delete. Read back before offering a retry.
+      await this.refresh(scope, sessionId)
+    }
+    if (!current()) return false
+    const stillPresent = collection.entries.some(entry => entry.id === sideChatId
+      || target.conversationId && entry.conversationId === target.conversationId)
+    if (!collection.snapshot.error && !stillPresent) return true
+    collection.snapshot = { ...collection.snapshot, error: 'side_chat_sync_failed' }
+    this.notify(collection)
+    return false
   }
 
   async refresh(scope: SideQuestionScope, sessionId: string): Promise<void> {
@@ -533,22 +601,7 @@ export class SideChatController {
           const result = await list(scope, sessionId)
           if (!current()) return
           if (mutation !== collection.mutation) { record.dirty = true; continue }
-          if (result.session_id !== sessionId || !result.side_chats.length) throw new Error('side_question_invalid_response')
-          const previous = collection.entries
-          const entries = result.side_chats.map((chat, index) => {
-            const entry = previous.find(entry => entry.id === chat.side_chat_id)
-              ?? previous.find(entry => chat.conversation_id && entry.conversationId === chat.conversation_id)
-              ?? (!collection.loaded && index === 0 ? previous[0] : this.entry(collection, chat.side_chat_id))
-            entry.conversationId = chat.conversation_id
-            entry.controller.target(chat.side_chat_id)
-            entry.controller.applySynced(scope, sessionId, chat)
-            return entry
-          })
-          collection.entries = entries
-          if (!entries.includes(collection.selected)) collection.selected = entries[0]
-          collection.loaded = true
-          collection.snapshot = { ...collection.snapshot, error: null }
-          this.notify(collection)
+          this.applyList(collection, result)
         } catch {
           if (current()) { collection.snapshot = { ...collection.snapshot, error: 'side_chat_sync_failed' }; this.notify(collection) }
           return

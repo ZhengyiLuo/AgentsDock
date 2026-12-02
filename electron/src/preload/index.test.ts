@@ -53,12 +53,13 @@ describe('preload session IPC bridge', () => {
 
   it('passes selected side-chat identity through list, create, read and stop', async () => {
     const scope = { profileId: 'server-a', profileGeneration: 7, serverIdentity: 'verified-a' }
+    await electronHarness.exposed?.sideQuestions?.remove?.(scope, 'chat-a', 'second')
     await electronHarness.exposed?.sideQuestions?.list?.(scope, 'chat-a')
     await electronHarness.exposed?.sideQuestions?.create?.(scope, 'chat-a', 'second')
     await electronHarness.exposed?.sideQuestions?.read?.(scope, 'chat-a', 'second')
     await electronHarness.exposed?.sideQuestions?.stop?.(scope, 'chat-a', 'request-a', 'second')
     expect(electronHarness.invoke.mock.calls).toEqual([
-      ['side-chat:list', scope, 'chat-a'], ['side-chat:create', scope, 'chat-a', 'second'],
+      ['side-chat:remove', scope, 'chat-a', 'second'], ['side-chat:list', scope, 'chat-a'], ['side-chat:create', scope, 'chat-a', 'second'],
       ['side-chat:read', scope, 'chat-a', 'second'], ['side-chat:stop', scope, 'chat-a', 'request-a', 'second']
     ])
   })

@@ -15,6 +15,7 @@ export interface SideQuestionsCapability {
   max_history_chars?: number
   sync?: boolean
   multiple?: boolean
+  delete_conversation?: boolean
   native_context?: boolean
   runtime_settings?: boolean
 }
@@ -229,6 +230,10 @@ export function parseSyncedSideChat(value: unknown, sessionId: string): SyncedSi
 
 export function sideChatMultipleAvailable(health: Health | null | undefined): boolean {
   return sideChatSyncAvailable(health) && health?.capabilities?.side_questions?.multiple === true
+}
+
+export function sideChatDeleteAvailable(health: Health | null | undefined): boolean {
+  return sideChatMultipleAvailable(health) && health?.capabilities?.side_questions?.delete_conversation === true
 }
 
 export interface SyncedSideChatList { session_id: string; side_chats: SyncedSideChat[] }

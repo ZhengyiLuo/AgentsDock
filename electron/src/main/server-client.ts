@@ -427,6 +427,15 @@ export class AgentServerClient {
       `/api/sessions/${encodeURIComponent(sessionId)}/side-chat/requests/${encodeURIComponent(requestId)}${sideChatId ? `?side_chat_id=${encodeURIComponent(sideChatId)}` : ''}`, { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
   }
 
+  async removeSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChatList> {
+    if (![sessionId, sideChatId].every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+      throw new Error('side_question_invalid_request')
+    }
+    return parseSyncedSideChatList(await this.privilegedNativeRequest<unknown>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chats/${encodeURIComponent(sideChatId)}/conversation`,
+      { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
+  }
+
   async clearSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
     return parseSyncedSideChat(await this.privilegedNativeRequest<unknown>(
       `/api/sessions/${encodeURIComponent(sessionId)}/side-chat/${encodeURIComponent(sideChatId)}`, { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
@@ -3490,6 +3499,9 @@ function isPrivilegedNativeControlTarget(
     const keys = [...target.searchParams.keys()]
     return method === 'GET' && keys.length === (operation === 'diff' ? 2 : 1)
       && keys.includes('path') && (operation !== 'diff' || keys.includes('view'))
+  }
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chats\/[A-Za-z0-9_-]{1,128}\/conversation$/.test(path)) {
+    return method === 'DELETE' && !target.search
   }
   const syncedSideChat = /^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chat(?:\/(?:requests\/)?[A-Za-z0-9_-]{1,128})?$/.exec(path)
   if (syncedSideChat) {

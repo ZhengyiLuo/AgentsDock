@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-01 — Delete an open side chat or clear its messages
+
+The selected side-chat tab has a Delete button. It removes that conversation and opens a neighboring tab. Deleting the last tab opens a fresh, empty one. Clear now sits beside Send or Stop and empties the selected conversation while keeping its tab. Older servers continue to support Clear and the app explains which server update Delete needs.
+
+Native desktop tests used three disposable conversations and exercised deletion of the middle tab with both a completed and an in-flight reply. The surviving histories persisted after reopening the panel and restarting the isolated server. Clear left the tab count unchanged. Tests used the Electron UI, authenticated HTTP and persistent storage with a simulated provider. A separate run exercised the updated UI against the previous server.
+
 ## 2026-12-01 — Show each saved server once in Updates
 
 Combine the saved address and observed version with update progress in one row per profile. All rows share the same alignment, including profiles with no pending update.

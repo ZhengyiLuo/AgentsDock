@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLocale } from '@shared/i18n'
 import type { SyncedSideChat } from '@shared/side-questions'
@@ -19,7 +19,7 @@ beforeEach(() => {
     syncBySession: {}, syncSessionId: null, syncStatus: 'idle', runtimeCatalog: null,
     profiles: [{ id: 'a', name: 'A', serverUrl: 'http://server-a', serverIdentity: 'server-a', hasAccessToken: true,
       connectionState: 'online', serverSetupComplete: true, cachedUnreadCount: 0 }],
-    health: { ok: true, capabilities: { side_questions: { available: true, version: 2, native_context: true, sync: true, multiple: true, max_question_chars: 8000, backends: ['codex', 'claude'] } } } })
+    health: { ok: true, capabilities: { side_questions: { available: true, version: 2, native_context: true, sync: true, multiple: true, delete_conversation: true, max_question_chars: 8000, backends: ['codex', 'claude'] } } } })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -59,6 +59,54 @@ describe('multiple side-chat tabs', () => {
     expect(screen.getByRole('button', { name: 'Clear side chat' })).toBeDisabled()
     await act(async () => { resolve({ session_id: session.id, side_chats: [chat('original')] }) })
     expect(screen.getByRole('button', { name: 'Clear side chat' })).toBeEnabled()
+  })
+
+  it('clears history from the composer and deletes the open tab separately', async () => {
+    const first = chat('first', 'Keep this')
+    const middle = chat('middle', 'Clear this')
+    const last = chat('last', 'Still here')
+    const cleared = { ...chat('cleared-middle'), revision: 2, conversation_id: middle.conversation_id }
+    const api = {
+      list: vi.fn().mockResolvedValue({ session_id: session.id, side_chats: [first, middle, last] }),
+      clear: vi.fn().mockResolvedValue(cleared),
+      remove: vi.fn().mockResolvedValue({ session_id: session.id, side_chats: [first, last] })
+    }
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sideQuestions: api, events: { on: () => () => undefined } } })
+    render(<SideChatPopover session={session} scope={scope} controller={new SideChatController()} open focusVersion={0} onOpenChange={() => undefined} />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Chat 2' }))
+    const send = screen.getByRole('button', { name: 'Send side message' })
+    const clear = within(send.parentElement!).getByRole('button', { name: 'Clear side chat' })
+    expect(clear).toHaveTextContent('Clear')
+    fireEvent.click(clear)
+    await waitFor(() => expect(screen.queryByText('Clear this')).not.toBeInTheDocument())
+    expect(api.clear).toHaveBeenCalledWith(scope, session.id, 'middle')
+    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    expect(screen.getByRole('tab', { name: 'Chat 2' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(api.remove).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Answer for Still here')
+    expect(api.remove).toHaveBeenCalledWith(scope, session.id, 'cleared-middle')
+    expect(screen.getAllByRole('tab')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('tab', { name: 'Chat 1' }))
+    expect(screen.getByText('Answer for Keep this')).toBeVisible()
+  })
+
+  it('explains deletion on older servers and leaves Clear available', async () => {
+    const api = { list: vi.fn().mockResolvedValue({ session_id: session.id, side_chats: [chat('first', 'Keep this')] }), clear: vi.fn(), remove: vi.fn() }
+    const health = useAppStore.getState().health!
+    useAppStore.setState({ health: { ...health, capabilities: { ...health.capabilities, side_questions: {
+      ...health.capabilities!.side_questions!, delete_conversation: false } } } })
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sideQuestions: api, events: { on: () => () => undefined } } })
+    render(<SideChatPopover session={session} scope={scope} controller={new SideChatController()} open focusVersion={0} onOpenChange={() => undefined} />)
+    await screen.findByText('Answer for Keep this')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 1' }))
+    expect(screen.getByText(/Update AgentsServer to delete side chats/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Clear side chat' })).toBeEnabled()
+    expect(api.remove).not.toHaveBeenCalled()
+    expect(api.clear).not.toHaveBeenCalled()
   })
 
   it.each(['codex', 'claude'] as const)('creates a %s tab without erasing the original history and restores drafts on selection', async backend => {

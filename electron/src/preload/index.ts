@@ -53,6 +53,7 @@ const api: AgentsDockAPI = {
     read: (scope, sessionId, sideChatId) => ipcRenderer.invoke('side-chat:read', scope, sessionId, ...(sideChatId ? [sideChatId] : [])),
     submit: (scope, sessionId, input) => ipcRenderer.invoke('side-chat:submit', scope, sessionId, input),
     stop: (scope, sessionId, requestId, sideChatId) => ipcRenderer.invoke('side-chat:stop', scope, sessionId, requestId, ...(sideChatId ? [sideChatId] : [])),
+    remove: (scope, sessionId, sideChatId) => ipcRenderer.invoke('side-chat:remove', scope, sessionId, sideChatId),
     clear: (scope, sessionId, sideChatId) => ipcRenderer.invoke('side-chat:clear', scope, sessionId, sideChatId),
     ask: (scope, sessionId, input) => ipcRenderer.invoke('side-questions:ask', scope, sessionId, input),
     cancel: (scope, sessionId, requestId) => ipcRenderer.invoke('side-questions:cancel', scope, sessionId, requestId),

@@ -235,6 +235,7 @@ export interface AgentsDockAPI {
     read?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId?: string): Promise<import('./side-questions').SyncedSideChat>
     submit?(scope: import('./side-questions').SideQuestionScope, sessionId: string, input: import('./side-questions').SideQuestionInput): Promise<import('./side-questions').SyncedSideChat>
     stop?(scope: import('./side-questions').SideQuestionScope, sessionId: string, requestId: string, sideChatId?: string): Promise<import('./side-questions').SyncedSideChat>
+    remove?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId: string): Promise<import('./side-questions').SyncedSideChatList>
     clear?(scope: import('./side-questions').SideQuestionScope, sessionId: string, sideChatId: string): Promise<import('./side-questions').SyncedSideChat>
     ask(scope: import('./side-questions').SideQuestionScope, sessionId: string, input: import('./side-questions').SideQuestionInput): Promise<import('./side-questions').SideQuestionAnswer>
     cancel(scope: import('./side-questions').SideQuestionScope, sessionId: string, requestId: string): Promise<import('./side-questions').SideQuestionCancellation>

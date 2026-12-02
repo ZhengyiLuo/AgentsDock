@@ -24,7 +24,7 @@ import { TeamMailHintController } from './team-mail-hint-controller'
 import { ActivityHealthProjection, type ActivityHealthRequest } from './activity-health'
 import type { CoordinatedConnection, CoordinatedProfile } from './coordinated-updates'
 import { SideQuestionRequests } from './side-question-requests'
-import { sideChatMultipleAvailable, type SyncedSideChatList, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, sideQuestionLimit, sideQuestionsAvailable, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput, type SideQuestionScope } from '../shared/side-questions'
+import { sideChatDeleteAvailable, sideChatMultipleAvailable, type SyncedSideChatList, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, sideQuestionLimit, sideQuestionsAvailable, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput, type SideQuestionScope } from '../shared/side-questions'
 import { parseBulletinHintRefresh } from '../shared/team-bulletin-hints'
 import {
   cursorLocalSessionImportSupported,
@@ -3805,6 +3805,12 @@ export class AppService {
   }
   stopSyncedSideChat(scope: SideQuestionScope, sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat> {
     return this.syncedSideChatOperation(scope, sessionId, client => sideChatId ? client.stopSyncedSideChat(sessionId, requestId, sideChatId) : client.stopSyncedSideChat(sessionId, requestId))
+  }
+  removeSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<SyncedSideChatList> {
+    return this.syncedSideChatOperation(scope, sessionId, client => {
+      if (!sideChatDeleteAvailable(this.health)) throw new Error('side_question_unsupported')
+      return client.removeSyncedSideChat(sessionId, sideChatId)
+    })
   }
   clearSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
     return this.syncedSideChatOperation(scope, sessionId, client => client.clearSyncedSideChat(sessionId, sideChatId))

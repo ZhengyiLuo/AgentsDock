@@ -81,6 +81,7 @@ export function registerIpc(
   handle('side-chat:read', (scope, sessionId, sideChatId) => sideChatId ? service.readSyncedSideChat(scope, sessionId, sideChatId) : service.readSyncedSideChat(scope, sessionId))
   handle('side-chat:submit', (scope, sessionId, input) => service.submitSyncedSideChat(scope, sessionId, input))
   handle('side-chat:stop', (scope, sessionId, requestId, sideChatId) => sideChatId ? service.stopSyncedSideChat(scope, sessionId, requestId, sideChatId) : service.stopSyncedSideChat(scope, sessionId, requestId))
+  handle('side-chat:remove', (scope, sessionId, sideChatId) => service.removeSyncedSideChat(scope, sessionId, sideChatId))
   handle('side-chat:clear', (scope, sessionId, sideChatId) => service.clearSyncedSideChat(scope, sessionId, sideChatId))
   handle('side-questions:ask', (scope, sessionId, input) => service.askSideQuestion(scope, sessionId, input))
   handle('side-questions:cancel', (scope, sessionId, requestId) => service.cancelSideQuestion(scope, sessionId, requestId))

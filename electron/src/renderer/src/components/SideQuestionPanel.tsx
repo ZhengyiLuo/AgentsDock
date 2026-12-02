@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowDown, ArrowUp, Info, Square } from 'lucide-react'
+import { ArrowDown, ArrowUp, Eraser, Info, Square } from 'lucide-react'
 import { t } from '@shared/i18n'
 import { sideChatMultipleAvailable, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, sideQuestionLimit, sideQuestionsAvailable, type SideQuestionScope } from '@shared/side-questions'
 import type { Session } from '@shared/types'
@@ -133,6 +133,11 @@ export function SideQuestionPanel({ session, scope, controller, active = true, f
         <div className="side-chat-composer-actions">
           {runtimeSettingsAvailable && <SideChatRuntimeMenu session={session} model={sideModel} effort={sideEffort}
             onChange={settings => controller.setRuntimeSettings(scope, session, settings)} />}
+          <button type="button" className="side-chat-clear" aria-label={t('sideChat.clear')}
+            title={t('sideChat.clearDescription')} disabled={sync && !ready}
+            onClick={() => controller.clear(scope, session.id)}>
+            <Eraser size={14} /><span>{t('sideChat.clearLabel')}</span>
+          </button>
           {snapshot.pending
             ? <button type="button" className="side-chat-send" aria-label={t('sideChat.cancel')} title={t('sideChat.cancel')}
               onClick={() => { void controller.cancel(scope, session.id, true) }}><Square size={12} fill="currentColor" /></button>
