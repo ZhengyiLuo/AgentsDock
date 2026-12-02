@@ -1,4 +1,12 @@
 {
+  "Delivery unconfirmed. Check the chat.": "送达尚未确认，请查看对话。",
+  "Delivery unconfirmed. Check the chat before sending again.": "送达尚未确认，再次发送前请先查看对话。",
+  "Will send": "待发送",
+  "Will send automatically": "将自动发送",
+  "Send accepted. Refresh the chat to check delivery.": "已接受发送请求。刷新对话以查看发送状态。",
+  "Send accepted. Waiting for delivery.": "已接受发送请求。正在等待送达。",
+  "Another send is in progress.": "另一条消息正在发送。",
+  "Refresh the chat to check the queue.": "刷新对话以查看队列。",
   "Context compaction": "上下文压缩",
   "Context compaction canceled": "上下文压缩已取消",
   "Context compaction interrupted": "上下文压缩已中断",

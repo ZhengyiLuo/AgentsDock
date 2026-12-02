@@ -44,6 +44,7 @@ function eventAffectsQueueObservation(event: Event): boolean {
   if (event.type === 'turn_queue_paused') return Boolean(event.queued_id || event.queued_ids?.length)
   if (!event.queued_id) return false
   return event.type === 'turn_queued'
+    || (event.type === 'turn_deferred' && event.send_when_idle === true)
     || event.type === 'turn_queue_delivery_fenced'
     || event.type === 'turn_unqueued'
     || isQueuedTurnAdmission(event)

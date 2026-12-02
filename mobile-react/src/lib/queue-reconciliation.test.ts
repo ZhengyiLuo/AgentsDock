@@ -94,6 +94,7 @@ await test('every queue reducer packet and empty position snapshot invalidates r
     ...['turn_queued', 'turn_queue_delivery_fenced', 'turn_unqueued', 'turn_started', 'turn_queue_run_now', 'turn_queue_updated', 'turn_queue_paused']
       .map(type => event(type, { queued_id: 'owner' })),
     event('turn_queue_paused', { queued_ids: ['owner'] }),
+    event('turn_deferred', { queued_id: 'owner', send_when_idle: true }),
     event('queue_snapshot', { positions: [] }),
     event('queue_snapshot', { positions: [{ queued_id: 'owner', position: 0 }] }),
     event('turn_queue_reordered', { positions: [{ queued_id: 'owner', position: 0 }] }),

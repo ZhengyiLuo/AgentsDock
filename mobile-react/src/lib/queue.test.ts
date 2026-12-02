@@ -41,6 +41,7 @@ queue = updateQueuedTurns(queue, event('turn_started', { queued_id: 'second' }))
 assert(queue.map(turn => turn.queued_id).join(',') === 'first', 'a promoted turn must leave the queue immediately')
 queue = updateQueuedTurns(queue, event('turn_queue_run_now', { queued_id: 'first' }))
 assert(queue.length === 1 && queue[0].queued_id === 'first' && queue[0].promoted === true, 'promotion keeps the row in place until admission')
+assert(!('send_when_idle' in queue[0]), 'promotion must preserve the shape of a legacy queue row')
 const starting = queue
 assert(updateQueuedTurns(starting, event('turn_queue_run_now', { queued_id: 'first' })) === starting, 'replayed promotions should not change the row reference')
 queue = updateQueuedTurns(queue, event('turn_started', { queued_id: 'first' }))
@@ -51,11 +52,29 @@ const uncertain: QueuedTurn = { ...held, queued_id: 'uncertain', paused: true, p
 const untouched: QueuedTurn = { ...held, queued_id: 'untouched' }
 const paused = updateQueuedTurns([held, uncertain, untouched], event('turn_queue_paused', { queued_ids: ['held', 'uncertain'] }))
 assert(paused[0].paused === true && paused[0].promoted === false, 'a bulk Stop must clear promotion and hold the matching row')
+assert(!('send_when_idle' in paused[0]), 'pausing an older queue row must not add an automatic-send field')
 assert(paused[0].pause_reason === 'stopped', 'a Stop hold must have the ordinary paused label')
 assert(paused[0].prompt === held.prompt && paused[0].file_ids === held.file_ids, 'Stop must preserve the queued text and attachments')
 assert(paused[1].pause_reason === 'delivery_uncertain' && paused[1].promoted === false, 'Stop must not erase an existing delivery-uncertainty fence')
 assert(paused[2] === untouched, 'Stop must not mutate unrelated queued messages')
 assert(updateQueuedTurns(paused, event('turn_queue_paused', { queued_ids: ['held', 'uncertain'] })) === paused, 'replayed Stop events must be idempotent')
+const automaticWait = event('turn_deferred', {
+  queued_id: 'held', send_when_idle: true,
+  positions: [{ queued_id: 'held', position: 0 }, { queued_id: 'untouched', position: 1 }],
+})
+const waitingToSend = updateQueuedTurns([untouched, paused[0]], automaticWait)
+assert(waitingToSend[0].queued_id === 'held' && waitingToSend[0].send_when_idle === true, 'automatic Send now must reorder the owned message and mark it waiting')
+assert(!waitingToSend[0].paused && !waitingToSend[0].promoted && waitingToSend[0].pause_reason === null, 'automatic waiting replaces a previous hold without claiming provider admission')
+assert(waitingToSend[0].file_ids === held.file_ids && waitingToSend[0].prompt === held.prompt && !waitingToSend[1].send_when_idle, 'the exact waiting item keeps its original content')
+assert(updateQueuedTurns(waitingToSend, automaticWait) === waitingToSend, 'replayed automatic waiting receipts must preserve queue identity')
+assert(updateQueuedTurns(waitingToSend, event('turn_queue_paused', { queued_id: 'held' }))[0].send_when_idle === false, 'a later stop clears automatic send')
+assert(updateQueuedTurns(waitingToSend, event('turn_queue_run_now', { queued_id: 'held' }))[0].send_when_idle === false, 'promotion supersedes waiting')
+assert(updateQueuedTurns(waitingToSend, event('turn_started', { queued_id: 'held' }))[0].queued_id === 'untouched', 'admission removes only the owned waiting message')
+assert(queueSnapshotRequiresRefresh(automaticWait, []) && !queueSnapshotRequiresRefresh(automaticWait, waitingToSend), 'only missing automatic wait owners require an authoritative queue read')
+const missingOwner: QueuedTurn[] = []
+assert(updateQueuedTurns(missingOwner, automaticWait) === missingOwner, 'a partial receipt must never invent queue text or resurrect a removed item')
+assert(updateQueuedTurns([held], event('turn_deferred', { queued_id: 'held', message: 'Try again shortly.' }))[0] === held, 'older defer receipts must not arm automatic send')
+
 const singularPause = updateQueuedTurns([held], event('turn_queue_paused', { queued_id: 'held' }))
 assert(singularPause[0].paused === true && singularPause[0].promoted === false, 'legacy single-item Stop events must remain supported')
 

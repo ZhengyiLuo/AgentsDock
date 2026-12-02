@@ -380,9 +380,9 @@ function refreshReturnedOrigin(origin: TurnOrigin, get: () => AppState): void {
 function settleOriginQueuedRun(origin: TurnOrigin, id: string, response: QueuedRunNowResponse | undefined, error: unknown,
   set: (value: Partial<AppState>) => void, get: () => AppState): boolean {
   let status: QueuedRunStatus | undefined
-  if (!response) status = queuedRunDeliveryUncertain(error) ? queuedRunUncertainStatus(id, error) : queuedRunFailureStatus(id, error, false)
-  else if (response.delivery_uncertain) status = queuedRunUncertainStatus(id, response.message ?? '')
-  else if (response.deferred || response.ok === false) status = {
+  if (!response) status = queuedRunDeliveryUncertain(error) ? queuedRunUncertainStatus(id) : queuedRunFailureStatus(id, error, false)
+  else if (response.delivery_uncertain) status = queuedRunUncertainStatus(id)
+  else if (!response.send_when_idle && (response.deferred || response.ok === false)) status = {
     queued_id: id, tone: response.deferred ? 'info' : 'error',
     message: response.message?.trim() || 'The message is still queued.',
   }
@@ -390,6 +390,7 @@ function settleOriginQueuedRun(origin: TurnOrigin, id: string, response: QueuedR
   updateOriginComposer(origin, state => ({
     queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, origin.sessionId, admitted ? undefined : status),
   }), set, get)
+  if (response?.deferred && response.send_when_idle) return false
   return admitted ? !response?.deferred && response?.ok !== false : !status
 }
 
@@ -3342,6 +3343,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async runQueuedNow(sessionId, queuedId, expectedGeneration) {
     const queuedTurns = get().snapshots[sessionId]?.queuedTurns ?? []
     const queued = queuedTurns.find(turn => turn.queued_id === queuedId)
+    if (queued && (queued.send_when_idle && !queued.paused || queued.paused && queued.pause_reason === 'delivery_uncertain')) return false
     if (queued && !isUserQueuedTurn(queued)) {
       set(state => ({
         queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
@@ -3446,7 +3448,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             queuedRunStatus: queuedRunStatusMap(
               state.queuedRunStatus,
               sessionId,
-              queuedRunUncertainStatus(queuedId, error),
+              queuedRunUncertainStatus(queuedId),
             ),
           }))
           return false
@@ -3474,6 +3476,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       // also owns the running indicator, including any later finish event.
       if (alreadyAdmitted(response.superseded_queued_ids)) return accepted
 
+      if (response.deferred && response.send_when_idle && !response.delivery_uncertain) {
+        // The server owns the next send. Show that receipt even if the subsequent
+        // queue read is offline. A newer stream event can already have paused or removed it.
+        const turns = get().snapshots[sessionId]?.queuedTurns
+        if (queued && turns?.find(turn => turn.queued_id === queuedId) === queued) {
+          setSnapshotQueue(scope, sessionId, turns.map(turn => turn === queued
+            ? { ...turn, send_when_idle: true, paused: false, promoted: false, pause_reason: null }
+            : turn), set, get)
+        }
+        await refreshSnapshotQueue(scope, sessionId, set, get, current).catch(() => null)
+        return false
+      }
+
       let reconciledTurns: QueuedTurn[] | null
       try {
         reconciledTurns = await refreshSnapshotQueue(scope, sessionId, set, get, current)
@@ -3481,17 +3496,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (navigatingFrom(scope)) return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
         if (!current() || isStaleConnectionError(error, scope)) return false
         if (alreadyAdmitted(response.superseded_queued_ids)) return accepted
-        const message = response.deferred
-          ? 'Run now was deferred, but the latest queue could not be confirmed. Refresh the chat before retrying.'
-          : `Run now was accepted, but AgentsDock could not refresh the queue. Refresh the chat before retrying. ${errorMessage(error)}`
+        if (response.delivery_uncertain) return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
+        const message = accepted ? t('Send accepted. Refresh the chat to check delivery.')
+          : response.message?.trim() || t('Refresh the chat to check the queue.')
         set(state => ({
           queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
             queued_id: queuedId,
-            tone: response.deferred ? 'info' : 'error',
+            tone: accepted || response.deferred ? 'info' : 'error',
             message,
           }),
         }))
-        return false
+        return accepted
       }
       if (navigatingFrom(scope) || (current() && response.delivery_uncertain)) {
         return settleOriginQueuedRun(origin, queuedId, response, undefined, set, get)
@@ -3501,7 +3516,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const remainingTurn = reconciledTurns.find(value => value.queued_id === queuedId)
       if (accepted && remainingTurn && isQueuedTurnStarting(remainingTurn)) return true
-      if (accepted && remainingTurn?.paused && remainingTurn.pause_reason !== 'delivery_uncertain') {
+      if (remainingTurn?.paused && remainingTurn.pause_reason === 'delivery_uncertain') {
+        set(state => ({ queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, queuedRunUncertainStatus(queuedId)) }))
+        return false
+      }
+      if (accepted && remainingTurn?.paused) {
         set(state => ({
           queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
             queued_id: queuedId,
@@ -3525,8 +3544,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         set(state => ({
           queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
             queued_id: queuedId,
-            tone: deferred ? 'info' : 'error',
-            message: response.message?.trim() || (deferred
+            tone: accepted || deferred ? 'info' : 'error',
+            message: accepted ? t('Send accepted. Waiting for delivery.') : response.message?.trim() || (deferred
               ? 'The current turn is not ready to be interrupted. This message is still queued; try again shortly.'
               : 'The server did not start this queued message. It is still queued; try again.'),
           }),
@@ -4790,7 +4809,7 @@ function applyLiveEvent(scope: ConnectionScope, event: Event, set: (value: Parti
     if (!snapshot) return { activeSessionIds: active, sessions, profiles, ...selectedSync }
     const queuedTurns = acceptQueueEvent ? updateQueuedTurns(snapshot.queuedTurns, event) : snapshot.queuedTurns
     const queuedRunStatus = acceptQueueEvent || isQueuedTurnAdmission(event)
-      ? queuedRunStatusForEvent(state.queuedRunStatus, sessionId, queuedTurns, event, state.pendingQueuedRunIds)
+      ? queuedRunStatusForEvent(state.queuedRunStatus, sessionId, queuedTurns, event)
       : state.queuedRunStatus
     // Queue, job and subagent bookkeeping must still update their dedicated
     // projections, but storing those packets as transcript events invalidates
@@ -4978,6 +4997,10 @@ function queueShowsAdmission(snapshot: Snapshot | undefined, queuedId: string, s
 }
 
 function queuedRunFailureStatus(queuedId: string, error: unknown, queueConfirmed: boolean): QueuedRunStatus {
+  const guard = queuedRunConflictGuard(error)
+  if (guard === 'run_now_request' || guard === 'run_now_promotion' || guard === 'steering_reservation') {
+    return { queued_id: queuedId, tone: 'info', message: t('Another send is in progress.') }
+  }
   const detail = errorMessage(error).trim()
   const genericInternalError = /^500(?:\s+internal server error)?$/i.test(detail)
   const summary = queueConfirmed
@@ -4990,19 +5013,24 @@ function queuedRunFailureStatus(queuedId: string, error: unknown, queueConfirmed
   }
 }
 
+function queuedRunConflictGuard(error: unknown): unknown {
+  if (!(error instanceof ServerError) || error.status !== 409 || !error.detail || typeof error.detail !== 'object') return null
+  const detail = error.detail as { code?: unknown; guard?: unknown }
+  return detail.code === 'force_send_blocked' ? detail.guard : null
+}
+
 function queuedRunDeliveryUncertain(error: unknown): boolean {
   if (!(error instanceof ServerError) || !error.detail || typeof error.detail !== 'object') return false
   const detail = error.detail as { code?: unknown; delivery_uncertain?: unknown }
-  return detail.delivery_uncertain === true || detail.code === 'force_send_delivery_uncertain'
+  return detail.delivery_uncertain === true || detail.code === 'force_send_delivery_uncertain' || queuedRunConflictGuard(error) === 'delivery_uncertain'
 }
 
-function queuedRunUncertainStatus(queuedId: string, error: unknown): QueuedRunStatus {
-  const detail = errorMessage(error).trim()
+function queuedRunUncertainStatus(queuedId: string): QueuedRunStatus {
   return {
     queued_id: queuedId,
     tone: 'error',
     delivery_uncertain: true,
-    message: detail || 'Force Send delivery could not be confirmed. Refresh the chat before retrying.',
+    message: t('Delivery unconfirmed. Check the chat before sending again.'),
   }
 }
 
@@ -5103,7 +5131,6 @@ function queuedRunStatusForEvent(
   sessionId: string,
   queuedTurns: QueuedTurn[],
   event: Event,
-  pendingQueuedRunIds: ReadonlySet<string>,
 ): Record<string, QueuedRunStatus | undefined> {
   if (current[sessionId]?.delivery_uncertain
     && event.queued_id === current[sessionId]?.queued_id
@@ -5111,25 +5138,22 @@ function queuedRunStatusForEvent(
     return queuedRunStatusMap(current, sessionId)
   }
   const reconciled = reconcileQueuedRunStatus(current, sessionId, queuedTurns)
-  if (event.type !== 'turn_queue_paused' && event.type !== 'turn_queue_delivery_fenced') return reconciled
+  // The queue row already carries the delivery fence. It is also emitted during a successful handoff.
+  if (event.type !== 'turn_queue_paused') return reconciled
   const queuedId = event.queued_id
     || event.queued_ids?.find(id => queuedTurns.some(turn => turn.queued_id === id))
     || queuedTurns[0]?.queued_id
   if (!queuedId) return reconciled
   if (reconciled[sessionId]?.tone === 'error') return reconciled
-  if (event.type === 'turn_queue_delivery_fenced' && pendingQueuedRunIds.has(queuedId)) return reconciled
   const message = event.message?.trim()
   // Older servers identify ordinary Stop with its message alone. Other pause
   // details, including a rejected goal follow-up, still need to be displayed.
-  const stopped = event.type === 'turn_queue_paused'
-    && (!message || message === 'Queued messages were kept after the parent turn stopped.')
+  const stopped = !message || message === 'Queued messages were kept after the parent turn stopped.'
   return queuedRunStatusMap(reconciled, sessionId, {
     queued_id: queuedId,
     tone: 'info',
     ...(stopped ? { reason: 'stopped' as const } : {}),
-    message: message || (event.type === 'turn_queue_delivery_fenced'
-      ? 'Force Send delivery is paused. Use Run now when you are ready to retry it.'
-      : 'Queued messages were kept after the parent turn stopped. Use Run now to continue.'),
+    message: message || 'Queued messages were kept after the parent turn stopped. Use Run now to continue.',
   })
 }
 

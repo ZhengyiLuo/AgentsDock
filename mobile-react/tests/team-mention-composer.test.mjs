@@ -1104,9 +1104,30 @@ test('overflow actions target their exact queue item and discard obsolete menu s
   } finally { await act(async () => renderer.unmount()) }
 })
 
+test('a scheduled send has one disabled status control in either queue layout', async () => {
+  const item = queueItem('auto', 'Selected message', 0, { send_when_idle: true })
+  let calls = 0
+  resetRoutes({ snapshots: { chat: { queuedTurns: [item] } }, runQueuedNow: async () => { calls++; return true } })
+  const { renderer } = await renderQueue()
+  try {
+    for (const folded of [true, false]) {
+      assert.equal(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityState.expanded, !folded)
+      assertQueueAction(renderer, 'auto', 'Will send', 'Will send automatically')
+      const button = byID(renderer, 'queued-send-now-auto')[0]
+      assert.equal(button.props.disabled, true)
+      await act(async () => button.props.onPress())
+      assert.equal(byID(renderer, 'queued-run-status').length, 0)
+      await click(renderer, 'queued-shelf-toggle')
+    }
+    assert.equal(calls, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
 test('a folded delivery-uncertain user message keeps its warning and visible target', async () => {
   const turn = queueItem('uncertain', 'May have sent already', 0, { paused: true, pause_reason: 'delivery_uncertain' })
-  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } } })
+  resetRoutes({ snapshots: { chat: { queuedTurns: [turn] } }, queuedRunStatus: {
+    chat: { queued_id: turn.queued_id, delivery_uncertain: true, tone: 'error', message: 'Delivery unconfirmed' },
+  } })
   const { renderer } = await renderQueue()
   try {
     assert.equal(byID(renderer, 'queued-shelf-toggle')[0].props.accessibilityState.expanded, true)
@@ -1114,6 +1135,9 @@ test('a folded delivery-uncertain user message keeps its warning and visible tar
     assert.equal(byID(renderer, 'queued-row-uncertain').length, 0)
     assert.equal(byID(renderer, 'queued-folded-preview')[0].children.join(''), 'May have sent already')
     assert.match(texts(renderer), /Delivery unconfirmed/)
+    assert.equal(byID(renderer, 'queued-run-status').length, 0, 'the queue row already explains the fence')
+    assert.equal(byID(renderer, 'queued-send-now-uncertain').length, 0, 'the server refuses to replay a fenced send')
+    assert.equal(byID(renderer, 'queued-more-uncertain').length, 1)
   } finally { await act(async () => renderer.unmount()) }
 })
 
@@ -1313,7 +1337,7 @@ test('routine Stop is explained by one stable row caption through retry and prov
   } finally { await act(async () => renderer.unmount()) }
 })
 
-test('owner notices follow their action, retain rejected-attempt feedback on retry and preserve a meaningful pause refusal', async () => {
+test('retry keeps the action in place, retires the old alert and preserves a new refusal', async () => {
   const item = queueItem('a', 'Needs retry', 0, { paused: true, pause_reason: 'stopped' })
   const error = { queued_id: 'a', tone: 'error', message: 'Admission rejected' }
   let resolve
@@ -1329,9 +1353,9 @@ test('owner notices follow their action, retain rejected-attempt feedback on ret
     assert.ok(identifiers.indexOf('queued-run-status') > identifiers.indexOf('queued-send-now-a'))
     byID(renderer, 'queued-run-status')[0].props.onLayout({ nativeEvent: { layout: { height: 76 } } })
     await act(async () => byID(renderer, 'queued-send-now-a')[0].props.onPress())
-    assert.match(texts(renderer), /Admission rejected/)
-    assert.ok(byID(renderer, 'queued-run-status')[0].props.style.flat().some(style => style?.minHeight === 76), 'a multi-line prior failure retains its actual height during the retry')
-    assert.equal(byID(renderer, 'queued-run-status').length, 1)
+    assert.doesNotMatch(texts(renderer), /Admission rejected/)
+    assert.equal(byID(renderer, 'queued-retry-space')[0].props.style.minHeight, 76, 'the tapped control stays in place')
+    assert.equal(byID(renderer, 'queued-run-status').length, 0)
     await act(async () => {
       store.setState({ pendingQueuedRunIds: new Set(), queuedRunStatus: { chat: { queued_id: 'a', tone: 'info', message: 'Follow-up needs a goal update' } } })
       resolve(false)

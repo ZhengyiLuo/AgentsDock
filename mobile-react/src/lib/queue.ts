@@ -1,6 +1,9 @@
 import type { Event, Health, QueuedCrossChatDeliveryIdentity, QueuedTurn } from '../types'
 import { crossChatCapabilityVersion, crossChatHandoffsAvailable, exactQueuedDeliverySkipAvailable } from './chat-references'
 import { isAsyncCrossChatMessage } from './timeline'
+import { isQueuedTurnAdmission } from './queue-admission'
+
+export { isNativeGoalSteerEvent, isQueuedTurnAdmission } from './queue-admission'
 
 export function isUserQueuedTurn(turn: QueuedTurn): boolean {
   return turn.purpose !== 'handoff_digest'
@@ -66,24 +69,11 @@ export function pausedQueueNeedsRefresh(turns: readonly QueuedTurn[], event: Eve
   return ids.some(id => !turns.some(turn => turn.queued_id === id))
 }
 
-/** Only this complete discriminator confirms delivery inside a native Codex goal. */
-export function isNativeGoalSteerEvent(event: Event): boolean {
-  return event.type === 'turn_steered'
-    && event.native_goal_steer === true && event.native_steer === true
-    && event.backend === 'codex' && event.purpose === 'codex_goal_resume'
-    && event.provider_user_authored === true && Boolean(event.run_id?.trim())
-}
-
-/** Admission removes only the item whose queued ID is present on this event. */
-export function isQueuedTurnAdmission(event: Event): boolean {
-  return event.type === 'turn_started' || isNativeGoalSteerEvent(event)
-    || (event.type === 'turn_steered' && event.backend === 'claude' && event.native_steer === true
-      && event.native_followup === true && event.provider_user_authored === true && !!event.run_id?.trim()
-      && !!event.provider_message_id?.trim())
-}
-
-/** Position hints do not prove removal; mismatched membership needs a full read. */
+/** Sparse lifecycle updates cannot supply a missing item; position hints cannot prove removal. */
 export function queueSnapshotRequiresRefresh(event: Event, current: readonly QueuedTurn[]): boolean {
+  if (event.type === 'turn_deferred' && event.send_when_idle === true && event.queued_id) {
+    return !current.some(turn => turn.queued_id === event.queued_id)
+  }
   if (event.type !== 'queue_snapshot' || !Array.isArray(event.positions)) return false
   const ids = new Set<string>()
   for (const item of event.positions) {
@@ -117,6 +107,10 @@ export function queuedMoveCrossesDeliveryBarrier(
 
 export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTurn[] {
   if ((event.type === 'turn_queued' || event.type === 'turn_queue_delivery_fenced') && event.queued_id) {
+    const fenced = event.type === 'turn_queue_delivery_fenced'
+    const sendWhenIdle = fenced
+      ? current.find(turn => turn.queued_id === event.queued_id)?.send_when_idle
+      : event.send_when_idle
     const prompt = event.display_prompt ?? event.prompt ?? event.request_prompt ?? ''
     const turn: QueuedTurn = {
       queued_id: event.queued_id,
@@ -127,7 +121,7 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
       backend: event.backend,
       model: event.model,
       effort: event.effort,
-      position: event.position ?? (event.type === 'turn_queue_delivery_fenced' ? 0 : null),
+      position: event.position ?? (fenced ? 0 : null),
       purpose: event.purpose,
       digest_job_id: event.digest_job_id,
       source_session_id: event.source_session_id,
@@ -139,12 +133,13 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
       cross_chat_exchange_leg_id: event.cross_chat_exchange_leg_id,
       cross_chat_exchange_status: event.cross_chat_exchange_status,
       secure_peer_envelope_id: event.secure_peer_envelope_id,
-      promoted: event.type === 'turn_queue_delivery_fenced' ? false : event.promoted,
+      promoted: fenced ? false : event.promoted,
+      ...(sendWhenIdle !== undefined && { send_when_idle: !fenced && !event.paused && sendWhenIdle }),
       chat_references: event.chat_references,
       team_references: event.team_references,
       created_at: event.ts,
-      paused: event.type === 'turn_queue_delivery_fenced' ? true : event.paused,
-      pause_reason: event.type === 'turn_queue_delivery_fenced' ? 'delivery_uncertain' : event.pause_reason,
+      paused: fenced ? true : event.paused,
+      pause_reason: fenced ? 'delivery_uncertain' : event.pause_reason,
     }
     return [...current.filter(value => value.queued_id !== turn.queued_id), turn].sort(queueSort)
   }
@@ -157,6 +152,7 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
     if (index < 0 || isQueuedTurnStarting(remaining[index])) return remaining
     const next = remaining.slice()
     next[index] = { ...next[index], promoted: true, paused: false, pause_reason: null }
+    if (next[index].send_when_idle) next[index].send_when_idle = false
     return next
   }
   if (event.type === 'turn_queue_updated' && event.queued_id) {
@@ -178,18 +174,29 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
     const next = current.map(value => {
       if (!ids.has(value.queued_id)) return value
       const pauseReason: QueuedTurn['pause_reason'] = value.pause_reason === 'delivery_uncertain' ? 'delivery_uncertain' : 'stopped'
-      if (value.paused === true && value.promoted !== true && value.pause_reason === pauseReason) return value
+      if (value.paused === true && value.promoted !== true && !value.send_when_idle && value.pause_reason === pauseReason) return value
       changed = true
-      return { ...value, paused: true, promoted: false, pause_reason: pauseReason }
+      return { ...value, paused: true, promoted: false, pause_reason: pauseReason, ...(value.send_when_idle && { send_when_idle: false }) }
     })
     return changed ? next : current
   }
-  if (Array.isArray(event.positions) && event.positions.length) {
-    const positions = new Map(event.positions
+  const waitingId = event.type === 'turn_deferred' && event.send_when_idle === true ? event.queued_id : null
+  if (waitingId || (Array.isArray(event.positions) && event.positions.length)) {
+    const positions = new Map((Array.isArray(event.positions) ? event.positions : [])
       .filter(value => value && typeof value.queued_id === 'string'
         && Number.isSafeInteger(value.position) && value.position >= 0)
       .map(value => [value.queued_id, value.position]))
-    return current.map(value => ({ ...value, position: positions.get(value.queued_id) ?? value.position })).sort(queueSort)
+    let changed = false
+    const next = current.map(turn => {
+      const position = positions.get(turn.queued_id) ?? turn.position
+      const markWaiting = turn.queued_id === waitingId && (!turn.send_when_idle || turn.paused || turn.promoted)
+      if (!markWaiting && position === turn.position) return turn
+      changed = true
+      return markWaiting
+        ? { ...turn, position, send_when_idle: true, paused: false, pause_reason: null, promoted: false }
+        : { ...turn, position }
+    })
+    return changed ? next.sort(queueSort) : current
   }
   return current
 }

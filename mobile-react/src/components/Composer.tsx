@@ -1716,14 +1716,18 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   const originalRow = lastRunTap.current?.turn
   const wasStopped = owner && originalRow?.queued_id === owner.queued_id && originalRow.pause_reason === 'stopped'
   const routineStop = feedback?.reason === 'stopped' && (owner?.pause_reason === 'stopped' || wasStopped)
-  const acknowledged = !runStatus && owner && isQueuedTurnStarting(owner)
-  const warn = !acknowledged && (feedback?.tone === 'error' || feedback?.delivery_uncertain === true)
-  const notice = feedback && !routineStop ? <View testID="queued-run-status" accessibilityRole={warn ? 'alert' : undefined}
+  const fencedRow = feedback?.delivery_uncertain && owner?.paused && owner.pause_reason === 'delivery_uncertain'
+  const warn = feedback?.tone === 'error' || feedback?.delivery_uncertain === true
+  // Keep the tapped control in place during a retry. The button already announces progress.
+  const notice = !runStatus && retrying && retryNotice
+    ? <View testID="queued-retry-space" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={{ minHeight: Math.max(44, retryNotice.height) }} />
+    : feedback && !routineStop && !fencedRow ? <View testID="queued-run-status" accessibilityRole={warn ? 'alert' : undefined}
     accessibilityLiveRegion="polite"
     onLayout={event => { noticeLayout.current = { status: feedback, height: event.nativeEvent.layout.height } }}
-    style={[styles.queueStatus, retrying && !runStatus && retryNotice && { minHeight: Math.max(44, retryNotice.height) }, { backgroundColor: warn ? `${colors.red}14` : colors.raised, borderColor: warn ? colors.red : colors.controlBorder }]}>
+    style={[styles.queueStatus, { backgroundColor: warn ? `${colors.red}14` : colors.raised, borderColor: warn ? colors.red : colors.controlBorder }]}>
     {warn ? <AlertCircle size={14} color={colors.red} /> : null}
-    <Text style={[styles.queueStatusText, { color: colors.text }]}>{acknowledged ? translate('Waiting to start…', locale) : feedback.message}</Text>
+    <Text style={[styles.queueStatusText, { color: colors.text }]}>{feedback.message}</Text>
     <IconButton icon={X} size={13} onPress={() => {
       if (!composerScopeIsCurrent(profileId, profileGeneration, sessionId)) return
       setRetryNotice(undefined)
@@ -1733,14 +1737,16 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
   const runButton = (turn: QueuedTurn) => {
     const pending = confirming(turn)
     const starting = isQueuedTurnStarting(turn)
+    if (turn.paused && turn.pause_reason === 'delivery_uncertain' && !pending) return null
     const barrier = queuedTurnHasEarlierDeliveryBarrier(allTurns, turn.queued_id)
-    const disabled = networkDisabled || queueBusy || barrier || promotionPending
-    const label = translate(starting ? 'Starting…' : pending ? 'Sending…' : steeringCodex ? 'Steer' : 'Send now', locale)
+    const automatic = turn.send_when_idle === true && !turn.paused && !starting
+    const disabled = networkDisabled || queueBusy || barrier || promotionPending || automatic
+    const label = translate(automatic ? 'Will send' : starting ? 'Starting…' : pending ? 'Sending…' : steeringCodex ? 'Steer' : 'Send now', locale)
     const press = () => {
       if (disabled || actionInFlight.current || !actionScopeCurrent()) return
       const snapshot = useAppStore.getState().snapshots[sessionId]?.queuedTurns ?? EMPTY_QUEUE
       const current = snapshot.find(candidate => candidate.queued_id === turn.queued_id)
-      if (!current || !isUserQueuedTurn(current) || snapshot.some(isQueuedTurnStarting) || queuedTurnHasEarlierDeliveryBarrier(snapshot, current.queued_id)) return
+      if (!current || (current.send_when_idle && !current.paused) || (current.paused && current.pause_reason === 'delivery_uncertain') || !isUserQueuedTurn(current) || snapshot.some(isQueuedTurnStarting) || queuedTurnHasEarlierDeliveryBarrier(snapshot, current.queued_id)) return
       // A quick second tap can land on the next row after the preceding receipt removes its button.
       const now = performance.now()
       const previous = lastRunTap.current
@@ -1754,16 +1760,16 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     }
     // Disabled Pressables decline the tap. Claim just this busy control's hit
     // area before either "handled" scroll ancestor can use it to blur the draft.
-    return <View accessible={false} collapsable={false} onStartShouldSetResponder={() => pending || starting}>
+    return <View accessible={false} collapsable={false} onStartShouldSetResponder={() => pending || starting || automatic}>
       <Pressable testID={`queued-send-now-${turn.queued_id}`} accessibilityRole="button"
-        accessibilityLabel={pending || starting ? label : translate(steeringCodex ? 'Steer current turn' : 'Send queued message now', locale)}
+        accessibilityLabel={automatic ? translate('Will send automatically', locale) : pending || starting ? label : translate(steeringCodex ? 'Steer current turn' : 'Send queued message now', locale)}
         accessibilityValue={folded ? { text: preview(turn) } : undefined}
         accessibilityHint={barrier ? translate('Wait for the earlier delivery barrier to finish.', locale) : undefined}
         accessibilityState={{ disabled, busy: pending || starting }} disabled={disabled} onPress={press}
-        style={({ pressed }) => [styles.runNow, { opacity: disabled && !pending && !starting ? 0.45 : pressed ? 0.65 : 1 }]}>
+        style={({ pressed }) => [styles.runNow, { opacity: disabled && !pending && !starting && !automatic ? 0.45 : pressed ? 0.65 : 1 }]}>
         <View style={[styles.runFace, { backgroundColor: colors.controlSurface, borderColor: colors.controlBorder }]}>
           <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.runLabelSizer}>
-            {[steeringCodex ? 'Steer' : 'Send now', 'Sending…', 'Starting…'].map(value => <Text key={value} numberOfLines={1} style={styles.runLabelText}>{translate(value, locale)}</Text>)}
+            {[steeringCodex ? 'Steer' : 'Send now', 'Sending…', 'Starting…', 'Will send'].map(value => <Text key={value} numberOfLines={1} style={styles.runLabelText}>{translate(value, locale)}</Text>)}
           </View>
           <Text testID={`queued-run-label-${turn.queued_id}`} numberOfLines={1} style={[styles.runLabelText, { color: colors.text }]}>{label}</Text>
         </View>
@@ -1814,7 +1820,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         onPress={() => setFolded(!folded)} style={({ pressed }) => [styles.queueDisclosure, { opacity: pressed ? 0.68 : 1 }]}>
         <ChevronDown size={15} color={colors.muted} style={{ transform: [{ rotate: folded ? '-90deg' : '0deg' }] }} />
         <View style={styles.queueSummary}>
-          <Text numberOfLines={1} style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}{folded && first.paused && !confirming(first) ? ` · ${translate(first.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed — review before retrying' : first.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused', locale)}` : ''}</Text>
+          <Text numberOfLines={1} style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}{folded && first.paused && !confirming(first) ? ` · ${translate(first.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed. Check the chat.' : first.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused', locale)}` : ''}</Text>
           {folded ? <Text testID="queued-folded-preview" numberOfLines={1}
             style={[styles.queueText, { color: isAsyncQueuedChatMessage(first) ? colors.crossChatText : colors.text }]}>
             {preview(first)}
@@ -1838,7 +1844,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         let pausedLabel: string | null = null
         if (inProgress && wasPaused) pausedLabel = starting ? 'Waiting to start…' : 'Waiting for provider confirmation…'
         if (!inProgress && turn.paused) {
-          pausedLabel = turn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed — review before retrying'
+          pausedLabel = turn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed. Check the chat.'
             : turn.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused'
         }
         const turnText = turn.display_prompt || turn.prompt

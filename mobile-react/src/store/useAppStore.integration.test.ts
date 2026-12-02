@@ -1203,6 +1203,87 @@ try {
     assert.equal(await useAppStore.getState().removeQueued('shared-session', deferredTurn.queued_id, generation), true)
     assert.equal(useAppStore.getState().queuedRunStatus['shared-session'], undefined, 'authoritative removal must retire a non-uncertain queue status')
 
+    const resetQueueForRun = (turns: QueuedTurn[]) => useAppStore.setState(state => ({
+      snapshots: { ...state.snapshots, 'shared-session': { ...sendSnapshot, queuedTurns: turns } },
+      queuedRunStatus: {},
+      error: null,
+    }))
+    const runNow = () => useAppStore.getState().runQueuedNow('shared-session', deferredTurn.queued_id, generation)
+    const queueStatus = () => useAppStore.getState().queuedRunStatus['shared-session']
+    for (const queueAvailable of [true, false]) {
+      resetQueueForRun([deferredTurn])
+      let submissions = 0
+      activeClient.runQueuedNow = async () => {
+        submissions++
+        return { ok: false, deferred: true, send_when_idle: true, queued_id: deferredTurn.queued_id }
+      }
+      activeClient.queue = async () => {
+        if (!queueAvailable) throw new Error('Connection was lost while reading the queue')
+        return [{ ...deferredTurn, send_when_idle: true }]
+      }
+      await runNow()
+      const row = useAppStore.getState().snapshots['shared-session'].queuedTurns[0]
+      assert.equal(row.queued_id, deferredTurn.queued_id)
+      assert.equal(row.send_when_idle, true, 'the durable auto-send receipt must survive a failed follow-up queue read')
+      assert.equal(queueStatus(), undefined, 'automatic waiting belongs on the queue row alone')
+      assert.equal(useAppStore.getState().error, null)
+      await runNow()
+      assert.equal(submissions, 1, 'tapping an already armed message must not issue a second run-now request')
+    }
+
+    for (const guard of ['run_now_request', 'run_now_promotion', 'steering_reservation', 'active_goal_requires_native_steer']) {
+      resetQueueForRun([deferredTurn])
+      const reason = 'This queued action contains a remote chat delivery that needs a separate turn.'
+      activeClient.runQueuedNow = async () => { throw new ServerError(409, reason, { code: 'force_send_blocked', guard }) }
+      activeClient.queue = async () => [deferredTurn]
+      assert.equal(await runNow(), false)
+      const status = queueStatus()
+      const rejected = guard === 'active_goal_requires_native_steer'
+      assert.equal(status?.tone, rejected ? 'error' : 'info', guard)
+      assert.ok(rejected ? status?.message.includes(reason) : /in progress/i.test(status?.message ?? ''), guard)
+      assert.equal(useAppStore.getState().error, null)
+    }
+
+    resetQueueForRun([deferredTurn])
+    activeClient.runQueuedNow = async () => ({ ok: true, queued_id: deferredTurn.queued_id })
+    activeClient.queue = async () => { throw new Error('Connection was lost while reading the queue') }
+    assert.equal(await runNow(), true, 'an accepted POST retains its result when the following GET fails')
+    assert.equal(queueStatus()?.tone, 'info')
+    assert.match(queueStatus()?.message ?? '', /accepted/i)
+    assert.doesNotMatch(queueStatus()?.message ?? '', /retry|connection was lost/i)
+    assert.equal(useAppStore.getState().error, null)
+
+    resetQueueForRun([deferredTurn])
+    activeClient.runQueuedNow = async () => ({ ok: true, queued_id: deferredTurn.queued_id })
+    activeClient.queue = async () => [{ ...deferredTurn, paused: true, pause_reason: 'delivery_uncertain' }]
+    await runNow()
+    assert.equal(queueStatus()?.tone, 'error', 'an authoritative delivery fence supersedes an accepted request')
+    assert.equal(queueStatus()?.delivery_uncertain, true)
+    assert.equal(queueStatus()?.message, 'Delivery unconfirmed. Check the chat before sending again.')
+
+    for (const queueAvailable of [true, false]) {
+      resetQueueForRun([])
+      activeClient.runQueuedNow = async () => ({
+        ok: false, deferred: true, send_when_idle: true, delivery_uncertain: true,
+        message: 'Delivery is unconfirmed.', queued_id: deferredTurn.queued_id,
+      })
+      activeClient.queue = async () => {
+        if (!queueAvailable) throw new Error('Queue read unavailable')
+        return []
+      }
+      assert.equal(await runNow(), false)
+      assert.equal(queueStatus()?.delivery_uncertain, true, 'an explicit uncertainty fence survives missing queue data and takes precedence over waiting')
+      assert.equal(queueStatus()?.tone, 'error')
+      assert.equal(useAppStore.getState().error, null)
+    }
+    resetQueueForRun([])
+    activeClient.runQueuedNow = async () => {
+      throw new ServerError(409, 'Check whether this message arrived.', { code: 'force_send_blocked', guard: 'delivery_uncertain' })
+    }
+    activeClient.queue = async () => []
+    assert.equal(await runNow(), false)
+    assert.equal(queueStatus()?.delivery_uncertain, true, 'a structured uncertainty guard also survives removal from the queue')
+
     const rejectedTurn: QueuedTurn = {
       queued_id: 'queued-rejected',
       session_id: 'shared-session',
@@ -1257,7 +1338,7 @@ try {
     assert.equal(await useAppStore.getState().runQueuedNow('shared-session', uncertainTurn.queued_id, generation), false)
     assert.equal(useAppStore.getState().snapshots['shared-session']?.queuedTurns.length, 0, 'delivery uncertainty should still publish the authoritative queue')
     assert.equal(useAppStore.getState().queuedRunStatus['shared-session']?.delivery_uncertain, true, 'delivery uncertainty must remain visible even when the queue item disappeared')
-    assert.match(useAppStore.getState().queuedRunStatus['shared-session']?.message ?? '', /Do not retry automatically/i)
+    assert.equal(useAppStore.getState().queuedRunStatus['shared-session']?.message, 'Delivery unconfirmed. Check the chat before sending again.')
     assert.equal(useAppStore.getState().error, null, 'delivery uncertainty must not become a global banner')
 
     const uncertainStatus = useAppStore.getState().queuedRunStatus['shared-session']

@@ -837,6 +837,7 @@ export interface QueuedTurn {
   cross_chat_exchange_status?: boolean | null
   secure_peer_envelope_id?: string | null
   promoted?: boolean | null
+  send_when_idle?: boolean
   chat_references?: ChatReference[] | null
   team_references?: TeamReference[] | null
   position?: number | null
@@ -858,6 +859,7 @@ export interface QueuedRunNowResponse {
   queued_id?: string | null
   interrupted?: boolean
   deferred?: boolean
+  send_when_idle?: boolean
   retryable?: boolean
   delivery_uncertain?: boolean
   native_steer?: boolean
@@ -897,6 +899,7 @@ export interface Event {
   provider_history_sanitized?: boolean | null
   queued_id?: string | null
   promoted?: boolean | null
+  send_when_idle?: boolean
   secure_peer_envelope_id?: string | null
   team_references?: TeamReference[] | null
   queued_ids?: string[] | null

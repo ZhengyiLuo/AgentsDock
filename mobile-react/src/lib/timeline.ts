@@ -1,6 +1,7 @@
 import type { AgentFile, Event } from '../types'
 import { messageText } from './format'
 import { foldMarkdownSource } from './math'
+import { isQueuedTurnAdmission } from './queue-admission'
 import { importedCrossChatDelivery, type ImportedCrossChatDelivery } from './imported-cross-chat-delivery'
 
 export type TimelineRow = MessageRow | TraceRow | ProgressRow | MediaRow | SystemRow | JobRow
@@ -239,6 +240,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   const crossChatRowsByExchange = new Map<string, Set<SystemRow>>()
   const crossChatTerminalStatusByExchange = new Map<string, NonNullable<Event['exchange_status']>>()
   const stopRows = new Map<string, SystemRow>()
+  const deferredRows = new Map<string, SystemRow>()
   const providerInteractionRows = new Map<string, SystemRow>()
   let active: Turn | null = null
 
@@ -408,6 +410,8 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
       items.push({ kind: 'system', key: `event:${event.id}`, seq: event.seq, event })
       continue
     }
+    const queuedId = event.queued_id
+    if (queuedId && (event.type === 'turn_unqueued' || isQueuedTurnAdmission(event))) deferredRows.delete(queuedId)
     if (hidden.has(event.type)) continue
     const interactionKey = providerInteractionAuditKey(event)
     if (interactionKey) {
@@ -458,6 +462,13 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
         jobRows.set(groupKey, row)
         items.push(row)
       }
+      continue
+    }
+    if (queuedId && event.type === 'turn_deferred') {
+      // Automatic delivery belongs on the queue shelf. Older servers may have
+      // emitted several manual defer explanations for the same queued message.
+      if (event.send_when_idle === true) deferredRows.delete(queuedId)
+      else deferredRows.set(queuedId, { kind: 'system', key: `turn-deferred:${queuedId}`, seq: event.seq, event })
       continue
     }
     if (event.type === 'turn_stopped') {
@@ -579,6 +590,8 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
       items.push({ kind: 'system', key: `event:${event.id}`, seq: event.seq, event })
     }
   }
+
+  for (const row of deferredRows.values()) items.push(row)
 
   let currentTurn: Turn | null = null
   for (const item of items) {

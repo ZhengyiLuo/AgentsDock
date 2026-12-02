@@ -509,6 +509,27 @@ assert(
   'real server errors must remain visible after status suppression',
 )
 
+const manualDefer = event(1, 'turn_deferred', { queued_id: 'pending', message: 'The provider is still starting.' })
+const otherDefer = event(2, 'turn_deferred', { queued_id: 'other', message: 'This delivery needs attention.' })
+const updatedDefer = event(3, 'turn_deferred', { queued_id: 'pending', message: 'Retry after the current action.' })
+const waitingDefer = event(4, 'turn_deferred', { queued_id: 'pending', send_when_idle: true, message: 'This message will send automatically.' })
+const manualRows = projectTimeline([manualDefer, otherDefer, updatedDefer], [])
+assert(
+  manualRows.length === 2 && manualRows[0].seq === 2 && manualRows[1].kind === 'system'
+    && manualRows[1].event.message === updatedDefer.message && manualRows[1].key === 'turn-deferred:pending',
+  'repeat manual deferrals should retain one updated explanation per queued message in chronological order',
+)
+assert(projectTimeline([waitingDefer], []).length === 0, 'automatic waiting is displayed only by the queue shelf')
+for (const cleared of [
+  waitingDefer,
+  event(4, 'turn_unqueued', { queued_id: 'pending' }),
+  event(4, 'turn_started', { queued_id: 'pending', run_id: 'current', prompt: 'Sent.' }),
+  event(4, 'turn_steered', { queued_id: 'pending', run_id: 'current', native_goal_steer: true, native_steer: true, backend: 'codex', purpose: 'codex_goal_resume', provider_user_authored: true }),
+]) {
+  const deferredRows = projectTimeline([manualDefer, otherDefer, cleared], []).filter(row => row.kind === 'system' && row.event.type === 'turn_deferred')
+  assert(deferredRows.length === 1 && deferredRows[0].key === 'turn-deferred:other', `${cleared.type} must retire only its own pending defer notice`)
+}
+
 const compactedLifecycle = projectTimeline([
   event(1, 'codex_goal_updated', { message: 'Goal is active.' }),
   event(2, 'codex_compaction_started', {
