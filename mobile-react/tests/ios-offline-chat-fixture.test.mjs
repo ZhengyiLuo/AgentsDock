@@ -65,7 +65,7 @@ test('the production timeline projects short recycling history followed by both 
   try {
     // Execute the actual pure production projector without installing mobile
     // dependencies or replacing its event-format behavior with a test mock.
-    for (const name of ['timeline', 'format', 'math', 'imported-cross-chat-delivery']) {
+    for (const name of ['timeline', 'format', 'math', 'imported-cross-chat-delivery', 'queue-admission']) {
       const source = readFileSync(path.join(repository, 'mobile-react/src/lib', `${name}.ts`), 'utf8')
       const javascript = stripTypeScriptTypes(source).replace(/from '(\.\/[^']+)'/g, "from '$1.mjs'")
       writeFileSync(path.join(temporary, `${name}.mjs`), javascript)
