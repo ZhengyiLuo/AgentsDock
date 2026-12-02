@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-12-02 — Compaction warnings follow the current chat turn
+
+- A successful compaction keeps its completed state when a server receipt also
+  carries older error details. A late token count or imported history record
+  no longer restores a previous chat warning or hides the current turn’s error.
+- Older history can contain a child agent’s compaction in its parent chat.
+  Mobile now omits those entries when the recorded thread identity confirms
+  they belong to the child.
+- Verified live updates, cold reopening, and the provider explanation on tap
+  with the signed iOS bundle. Correcting a server history page that omits a
+  genuine parent receipt with stale usage metadata is tracked in
+  [PR #198](https://github.com/ZhengyiLuo/AgentsDock/pull/198).
+- App Store Connect confirmed **0.1.4 (215)** from `087570d6` is available
+  to the Zenith Tester group in TestFlight.
+
 ## 2026-12-02 — Quieter Send now and accurate compaction status on iOS
 
 - When AgentsServer schedules a message to send automatically, the queue shows
