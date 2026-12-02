@@ -6,6 +6,8 @@ The selected side-chat tab has a Delete button. It removes that conversation and
 
 Native desktop tests used three disposable conversations and exercised deletion of the middle tab with both a completed and an in-flight reply. The surviving histories persisted after reopening the panel and restarting the isolated server. Clear left the tab count unchanged. Tests used the Electron UI, authenticated HTTP and persistent storage with a simulated provider. A separate run exercised the updated UI against the previous server.
 
+The signed local Mac build from `548cd40d` passed the bundle audit and strict signature verification. The same UI journeys passed with its packaged code loaded in isolated Electron. The build retains the published beta.12 update descriptor. Persistent deletion requires the matching server change in [PR #193](https://github.com/ZhengyiLuo/AgentsDock/pull/193).
+
 ## 2026-12-01 — Show each saved server once in Updates
 
 Combine the saved address and observed version with update progress in one row per profile. All rows share the same alignment, including profiles with no pending update.
