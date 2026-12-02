@@ -233,6 +233,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   const jobTitles = new Map<string, string>()
   const digestRows = new Map<string, SystemRow>()
   const codexLifecycleRows = new Map<string, SystemRow>()
+  const providerThreadByRun = new Map<string, string>()
   const crossChatRows = new Map<string, SystemRow>()
   const crossChatRowsByExchange = new Map<string, Set<SystemRow>>()
   const crossChatTerminalStatusByExchange = new Map<string, NonNullable<Event['exchange_status']>>()
@@ -240,8 +241,12 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   const providerInteractionRows = new Map<string, SystemRow>()
   let active: Turn | null = null
 
-  // Provider output from scheduled work does not always repeat job_title.
+  // Load run ownership and job titles even when the history page reports them later.
   for (const event of events) {
+    if (event.type === 'provider_session' && event.run_id) {
+      const thread = event.provider_session_id?.trim() || event.thread_id?.trim()
+      if (thread) providerThreadByRun.set(event.run_id, thread)
+    }
     const jobId = String(event.job_id || event.job?.id || '').trim()
     if (!jobId) continue
     const title = String(event.job_title || event.job?.title || '').trim()
@@ -306,7 +311,19 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
     if (!key) return false
     const existing = codexLifecycleRows.get(key)
     if (existing) {
-      if (event.seq >= existing.event.seq) {
+      // Both the diagnostic and the terminal packet may arrive for one operation.
+      // The terminal owns the status even when the diagnostic is delivered later.
+      const previous = existing.event
+      const packets = existing.events ?? [previous]
+      if (event.type !== 'codex_goal_budget_limited' && !packets.some(packet => packet.id === event.id)) {
+        existing.events = [...packets, event]
+        existing.representedEventIds = existing.events.map(packet => packet.id)
+        existing.representedEventSeqs = existing.events.map(packet => packet.seq)
+      }
+      const replace = event.type === previous.type
+        ? event.seq >= previous.seq
+        : event.type === 'codex_compaction_completed'
+      if (replace) {
         existing.seq = event.seq
         existing.event = event
       }
@@ -373,6 +390,17 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   }
 
   for (const event of events) {
+    // Older servers could store a child agent's compaction in the parent chat.
+    if (event.type === 'codex_compaction_completed' && event.thread_id?.trim()) {
+      const thread = event.thread_id.trim()
+      const root = providerThreadByRun.get(event.run_id || active?.runId || '')
+      const differentThread = root ? thread !== root : [event.token_usage_before, event.token_usage_after]
+        .some(usage => {
+          const sampledThread = typeof usage?.thread_id === 'string' ? usage.thread_id.trim() : ''
+          return Boolean(sampledThread && sampledThread !== thread)
+        })
+      if (differentThread) continue
+    }
     const deliveredDigest = digestBody(event)
     if (deliveredDigest) {
       appendDigestEvent({
@@ -1286,24 +1314,48 @@ export function isNativeSteerSupersession(event: Pick<Event, 'type' | 'native_st
     && (event.native_steer === true || Boolean(event.superseded_by_run_id))
 }
 
-/**
- * Match the server/Mac semantic identity for durable Codex lifecycle markers.
- * Automatic compaction can happen more than once inside one provider turn;
- * the transcript needs one latest marker for that logical turn, not one card
- * for every underlying compaction item.
- */
+/** Use the durable native identity when available, and the older turn key on legacy servers. */
 export function codexLifecycleSemanticKey(
-  event: Pick<Event, 'type' | 'operation_id' | 'turn_id' | 'item_id' | 'id' | 'seq'>,
+  event: Pick<Event, 'type' | 'compaction_id' | 'operation_id' | 'run_id' | 'purpose' | 'turn_id' | 'item_id' | 'id' | 'seq'>,
 ): string | null {
   if (event.type === 'codex_goal_budget_limited') return 'codex:goal-budget'
+  if (event.type === 'error' && event.purpose === 'codex_compaction') {
+    const operationId = event.run_id?.trim()
+    return operationId ? `codex:compaction:${operationId}` : null
+  }
   if (event.type !== 'codex_compaction_completed') return null
-  const operationId = event.operation_id?.trim()
-  if (operationId) return `codex:compaction:${operationId}`
-  const nativeId = event.turn_id?.trim()
+  const identity = event.operation_id?.trim()
+    || event.compaction_id?.trim()
+    || event.turn_id?.trim()
     || event.item_id?.trim()
     || event.id?.trim()
     || String(event.seq)
-  return `codex:compaction:${nativeId}`
+  return `codex:compaction:${identity}`
+}
+
+export function codexCompactionStatus(event: Event): 'interrupted' | 'canceled' | 'failed' | 'completed' | 'unknown' {
+  const status = typeof event.status === 'string' ? event.status.trim().toLowerCase() : event.status
+  if (status === 'interrupted') return 'interrupted'
+  if (status === 'canceled' || status === 'cancelled') return 'canceled'
+  if (status === 'completed') return 'completed'
+  if (status === 'failed' || status === 'error' || isTimelineError(event)) return 'failed'
+  // Older completion receipts predate the status field.
+  return status == null || status === '' ? 'completed' : 'unknown'
+}
+
+export function codexLifecycleDetail(row: SystemRow): string {
+  const event = row.event
+  if (event.type !== 'codex_goal_budget_limited' && codexCompactionStatus(event) === 'failed') {
+    const error = event.error
+    if (typeof error === 'string' && error.trim()) return error.trim()
+    if (error && typeof error === 'object') {
+      if ('message' in error && typeof error.message === 'string' && error.message.trim()) return error.message.trim()
+      return JSON.stringify(error, null, 2)
+    }
+    const diagnostic = row.events?.find(packet => packet.type === 'error' && packet.purpose === 'codex_compaction')
+    if (diagnostic && messageText(diagnostic).trim()) return messageText(diagnostic).trim()
+  }
+  return messageText(event).trim()
 }
 
 function traceHasContent(events: Event[]): boolean {
