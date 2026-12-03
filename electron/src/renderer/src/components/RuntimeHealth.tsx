@@ -24,13 +24,28 @@ import { NativeProviderSignIn } from './NativeProviderSignIn'
 import { openAIProviderSettings } from '../lib/provider-settings'
 import { isCodexLoginHandoffMessage } from '@shared/codex-auth'
 import { CopyErrorButton } from './CopyErrorButton'
+import { TURN_SEND_UNAVAILABLE } from '@shared/server-errors'
 import { isServerConnectionError } from '@shared/connection-error'
 
 export const RuntimeHealthNotice = memo(function RuntimeHealthNotice({ backend, sessionId, codexProvider, admissionError, onConnectionRecovered }: { backend: Backend; sessionId: string; codexProvider?: CodexProvider; admissionError?: string; onConnectionRecovered?: () => void }) {
   useLocale()
   const { refreshing, recheck } = useRuntimeRecheck()
+  if (admissionError === TURN_SEND_UNAVAILABLE) return <SendUnavailableNotice />
   return <RuntimeStatus backend={backend} codexProvider={codexProvider} admissionError={admissionError} onConnectionRecovered={onConnectionRecovered} compact sessionId={sessionId} refreshing={refreshing} onRecheck={recheck} />
 })
+
+function SendUnavailableNotice() {
+  const label = t('connections.sendUnavailable')
+  const detail = t('connections.sendUnconfirmed')
+  return <div className="runtime-health-row warning compact" role="status">
+    <AlertTriangle size={15} />
+    <div>
+      <strong>AgentsServer <span>{label}</span></strong>
+      <small className="runtime-detail">{detail}</small>
+    </div>
+    <div className="runtime-health-actions"><CopyErrorButton text={`AgentsServer — ${label}\n${detail}`} /></div>
+  </div>
+}
 
 export function RuntimeHealthPanel() {
   useLocale()
@@ -262,7 +277,6 @@ function RuntimeStatus({
 
 const chatRunEventTypes = new Set([
   'turn_started', 'turn_finished', 'turn_stopped', 'error',
-  'codex_compaction_started', 'codex_compaction_completed',
   'codex_review_started', 'codex_review_finished', 'codex_shell_started', 'codex_shell_finished',
 ])
 const backgroundEventTypes = new Set<string>(SEMANTIC_HIDDEN_EVENT_TYPES)
@@ -273,6 +287,9 @@ function isChatRunEvent(event: Event, backend: Backend): boolean {
   // independent of the live turn lifecycle.
   return (!event.backend || event.backend === backend)
     && !event.subagent_id && !event.subagent_tool_id
+    // Compaction publishes a separate timeline result. A failed chat turn
+    // also publishes its own ordinary error, including automatic compaction failures.
+    && event.purpose !== 'codex_compaction' && !event.type.startsWith('codex_compaction_')
     && !isImportedHistoryRecord(event) && !isImportedProviderControlMetadata(event)
     && !backgroundEventTypes.has(event.type)
 }

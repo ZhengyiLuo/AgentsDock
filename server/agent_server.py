@@ -5347,7 +5347,7 @@ ARTIFACT_PUBLICATION_LOCK_STRIPES = tuple(asyncio.Lock() for _ in range(64))
 TIMELINE_PIN_LOCK_STRIPES = tuple(asyncio.Lock() for _ in range(64))
 TIMELINE_INDEX_CACHE_MAX = int(agentsdock_setting("TIMELINE_INDEX_CACHE_MAX", "24"))
 TIMELINE_INDEX_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
-TIMELINE_INDEX_PROJECTION_VERSION = 7
+TIMELINE_INDEX_PROJECTION_VERSION = 8
 # Retained as a compatibility/testing surface; synchronization uses the fixed
 # stripe pool below so deleted-session churn cannot leak one lock per chat.
 TIMELINE_INDEX_LOCKS: dict[str, threading.Lock] = {}
@@ -11626,6 +11626,12 @@ class SessionStore:
                 if backend == BACKEND_CURSOR
                 else ""
             )
+            if backend in {BACKEND_CODEX, BACKEND_CLAUDE}:
+                previous_ids = {previous_codex_thread_id if backend == BACKEND_CODEX else previous_claude_session_id}
+                if (sess.get("backend") or DEFAULT_BACKEND) == backend:
+                    previous_ids.add(sess.get("session_id"))
+                for previous_id in previous_ids - {provider_id}:
+                    local_session_ownership.retain_provider_generation(sess, backend, previous_id)
             sess["session_id"] = provider_id
             sess["backend"] = sess.get("backend") or backend
             sess["backend_locked"] = True
@@ -34665,6 +34671,9 @@ def _build_timeline_index_locked(session_id: str) -> dict[str, Any]:
         if can_append
         else {}
     )
+    codex_provider_thread_by_run: dict[str, str] = (
+        cached["codex_provider_thread_by_run"] if can_append else {}
+    )
     job_by_run: dict[str, str] = (
         cached.get("job_by_run") or {}
         if can_append
@@ -34976,6 +34985,8 @@ def _build_timeline_index_locked(session_id: str) -> dict[str, Any]:
                 "file_names": [],
                 "has_user": False,
             }
+            if key.startswith("turn:"):
+                record["_turn_run_id"] = str(event.get("run_id") or "").strip()
             by_key[key] = record
             records.append(record)
             if key.startswith("turn:") and not is_native_goal_steer_event(event):
@@ -35212,32 +35223,6 @@ def _build_timeline_index_locked(session_id: str) -> dict[str, Any]:
                 ):
                     durable_child_codex_thread_ids.add(durable_child_thread_id)
                     child_codex_thread_ids.add(durable_child_thread_id)
-            event_thread_id = str(event.get("thread_id") or "").strip()
-            usage_thread_ids = {
-                str(usage.get("thread_id") or "").strip()
-                for usage in (
-                    event.get("token_usage_before"),
-                    event.get("token_usage_after"),
-                )
-                if isinstance(usage, dict)
-                and str(usage.get("thread_id") or "").strip()
-            }
-            leaked_child_compaction = bool(
-                event_type in TIMELINE_INDEX_CODEX_COMPACTION_TYPES
-                and event_thread_id
-                and (
-                    event_thread_id in child_codex_thread_ids
-                    or any(
-                        usage_thread_id != event_thread_id
-                        for usage_thread_id in usage_thread_ids
-                    )
-                )
-            )
-            if leaked_child_compaction:
-                # Older app-server builds projected child-native compactions
-                # into the parent's JSONL. Keep the durable audit record, but
-                # do not expose it as a top-level chat lifecycle landmark.
-                continue
             is_forked = event.get("forked") is True
             is_fork_internal = event.get("purpose") in FORK_INTERNAL_PURPOSES
             if is_forked and is_fork_internal and run_id:
@@ -35252,6 +35237,41 @@ def _build_timeline_index_locked(session_id: str) -> dict[str, Any]:
                 or run_id in internal_status_run_ids
             ):
                 continue
+            if event_type == "provider_session" and run_id:
+                backend = event.get("backend") or session.get("backend")
+                if backend == BACKEND_CODEX:
+                    thread_id = str(
+                        event.get("provider_session_id") or event.get("thread_id") or ""
+                    ).strip()
+                    if thread_id:
+                        codex_provider_thread_by_run[run_id] = thread_id
+            if event_type in {"turn_finished", "turn_stopped"}:
+                terminal_key = current_turn_by_run.get(run_id) if run_id else active_turn_key
+                if terminal_key in by_key:
+                    # An errored terminal can remain the presentation anchor
+                    # for its turn, but cannot own subsequent runless receipts.
+                    by_key[terminal_key].pop("_turn_run_id", None)
+            if event_type in TIMELINE_INDEX_CODEX_COMPACTION_TYPES:
+                event_thread_id = str(event.get("thread_id") or "").strip()
+                if event_thread_id:
+                    # Native lifecycle receipts can omit run_id. Only borrow
+                    # the foreground turn at this position in the journal.
+                    owner_run = run_id or by_key.get(active_turn_key, {}).get("_turn_run_id")
+                    bound_thread = codex_provider_thread_by_run.get(owner_run)
+                    if event_thread_id in child_codex_thread_ids:
+                        continue
+                    if bound_thread:
+                        if event_thread_id != bound_thread:
+                            continue
+                    elif event_thread_id != root_codex_thread_id and any(
+                        sample_thread != event_thread_id
+                        for usage in (event.get("token_usage_before"), event.get("token_usage_after"))
+                        if isinstance(usage, dict)
+                        and (sample_thread := str(usage.get("thread_id") or "").strip())
+                    ):
+                        # Without a binding, keep the legacy orphan-child signal.
+                        # A sample describes token accounting and can be stale.
+                        continue
             indexed_job = (
                 event.get("job")
                 if isinstance(event.get("job"), dict)
@@ -35849,6 +35869,7 @@ def _build_timeline_index_locked(session_id: str) -> dict[str, Any]:
         "landmarks_by_key": landmarks_by_key,
         "landmark_order": landmark_order,
         "active_turn_key": active_turn_key,
+        "codex_provider_thread_by_run": codex_provider_thread_by_run,
         "current_turn_by_run": current_turn_by_run,
         "job_by_run": job_by_run,
         "job_timeline_group_by_run": job_timeline_group_by_run,
@@ -49093,9 +49114,9 @@ def local_session_candidates(
     return candidates[:max(1, min(limit, MAX_LOCAL_SESSION_LIST_ITEMS))]
 
 
-def other_local_instance_provider_keys() -> set[tuple[str, str]]:
+def other_local_instance_provider_keys(*, for_deletion=False) -> set[tuple[str, str]]:
     try:
-        return local_session_ownership.other_instance_provider_keys(STATE_DIR)
+        return local_session_ownership.other_instance_provider_keys(STATE_DIR, for_deletion=for_deletion)
     except (OSError, ValueError) as exc:
         logger.warning("local import ownership check failed: %s", exc)
         raise HTTPException(
@@ -49132,6 +49153,9 @@ def standalone_provider_session(sess: dict[str, Any]) -> dict[str, Any]:
 
     isolated = dict(sess)
     isolated["session_id"] = None
+    isolated.pop("provider_session_id", None)
+    isolated.pop("_retired_provider_history", None)
+    isolated.pop("codex_rotated_threads", None)
     isolated["claude_session_id"] = None
     isolated["codex_thread_id"] = None
     isolated["cursor_session_id"] = None
@@ -52127,6 +52151,7 @@ async def rollover_codex_provider_session(
             # local owner; the replacement thread will receive it paused.
             current["codex_goal"] = {**current_goal, "status": "paused"}
             quarantined_goal_thread = True
+        local_session_ownership.retain_provider_generation(current, BACKEND_CODEX, provider_id)
         current["session_id"] = None
         current["codex_thread_id"] = None
         current.pop("codex_instruction_hash", None)
@@ -84624,6 +84649,7 @@ async def health() -> dict[str, Any]:
             "subagent_limit_v1": {"version": 1, "backends": ["codex", "claude"]},
             "provider_usage": {"available": bool(AGENT_TOKEN), "version": 1, "backends": ["codex", "claude"]},
             "side_questions": side_questions.capability(),
+            "provider_history_delete": {"backends": provider_history_delete_backends()},
             "codex_auth_v1": codex_auth.capability(available=bool(AGENT_TOKEN) and CODEX_TRANSPORT != CODEX_TRANSPORT_EXEC),
             "codex_provider_v1": {"available": bool(AGENT_TOKEN) and CODEX_TRANSPORT != CODEX_TRANSPORT_EXEC, "wire_api": "responses", "per_chat": True, "per_chat_models": True, "model_discovery": True, "model_compatibility": True},
             "provider_connections_v1": {"available": bool(AGENT_TOKEN), "per_chat": True, "backends": [BACKEND_CLAUDE, BACKEND_OPENCODE, BACKEND_CURSOR, BACKEND_GEMINI]},
@@ -86661,7 +86687,26 @@ def require_side_question_admission():
         raise side_questions.SideQuestionError(503, blocker or "Server is shutting down")
 
 
-SIDE_QUESTIONS = side_questions.SideQuestions(native_factory=create_native_side_chat,
+async def protected_provider_history(*, excluding_session=None, deleting_forks=None):
+    protected = await asyncio.to_thread(other_local_instance_provider_keys, for_deletion=True)
+    for chat_id, chat in STORE.sessions.items():
+        if chat_id != excluding_session:
+            protected.update(local_session_ownership.protected_provider_keys(chat, DEFAULT_BACKEND))
+    if deleting_forks is not None:
+        side_threads = await asyncio.to_thread(SIDE_QUESTIONS.provider_thread_ids)
+        protected.update((BACKEND_CODEX, tid) for tid in side_threads if tid not in deleting_forks)
+    return protected
+
+
+async def delete_side_chat_native_forks(session_id: str, forks):
+    from codex_side_question import delete_saved_codex_side_forks
+    with local_history_import_guard():
+        owners = await protected_provider_history(deleting_forks=forks)
+        protected = {tid for provider, tid in owners if provider == BACKEND_CODEX}
+        await delete_saved_codex_side_forks(forks, executable=CODEX_BIN, env=runner_env(), protected=protected)
+
+
+SIDE_QUESTIONS = side_questions.SideQuestions(native_factory=create_native_side_chat, delete_native_forks=delete_side_chat_native_forks,
     storage_path=STATE_DIR / "side_chats.sqlite3", notify=lambda session_id, event: HUB.broadcast(session_id, event),
     admission_check=require_side_question_admission, runtime_settings_for_session=side_chat_runtime_settings)
 app.include_router(side_questions.create_side_question_router(
@@ -91792,6 +91837,7 @@ async def rotate_codex_thread(
             ):
                 current["codex_goal"] = {**current_goal, "status": "paused"}
                 quarantined_goal_thread = True
+            local_session_ownership.retain_provider_generation(current, BACKEND_CODEX, provider_id)
             current["session_id"] = None
             current["codex_thread_id"] = None
             for key in (
@@ -93986,10 +94032,113 @@ async def discard_empty_session(session_id: str, expected_updated_at: str) -> di
     return await delete_session(session_id, discard_updated_at=expected_updated_at)
 
 
+def provider_history_delete_backends() -> list[str]:
+    if not AGENT_TOKEN:
+        return []
+    backends = []
+    if shutil.which(CODEX_BIN, path=runner_env().get("PATH")):
+        backends.append(BACKEND_CODEX)
+    if claude_sdk_dependency_available():
+        backends.append(BACKEND_CLAUDE)
+    return backends
+
+
+def provider_delete_receipt(session_id: str) -> Path:
+    # Keep only a one-way identifier so an ambiguous HTTP acknowledgement can
+    # be verified after restart, without retaining the deleted chat's contents.
+    digest = hashlib.sha256(session_id.encode()).hexdigest()
+    return STATE_DIR / "provider-deletion-receipts" / digest
+
+
+def mark_provider_delete_receipt(path: Path) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    os.close(fd)
+    fsync_parent_directory(path)
+
+
+def codex_import_has_separate_history(thread_ids: set[str], env: dict[str, str]) -> bool:
+    if not env.get("CODEX_SESSIONS_ROOT"):
+        return False
+    native_root = Path(env.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser().resolve()
+    import_root = CODEX_SESSIONS_ROOT.expanduser().resolve()
+    if import_root == native_root or any(import_root.is_relative_to(native_root / directory)
+                                         for directory in ("sessions", "archived_sessions")):
+        return False
+    return any(find_codex_history(thread_id) is not None for thread_id in thread_ids)
+
+
+async def remove_owned_provider_history(session_id: str, owned: set[tuple[str, str]]) -> None:
+    from claude_sdk_client import claude_history_deletion_targets, delete_claude_history_targets
+    from codex_side_question import delete_saved_codex_threads
+
+    forks = SIDE_QUESTIONS.session_codex_forks(session_id)
+    targets = owned | {(BACKEND_CODEX, thread_id) for thread_id in forks}
+    if not targets:
+        return
+    available = provider_history_delete_backends()
+    unsupported = sorted({backend for backend, _ in targets if backend not in available})
+    if unsupported:
+        raise HTTPException(409, "This server cannot delete history from " + ", ".join(unsupported) + ". The AgentsDock chat was kept.")
+    # The same cross-instance guard is used when creating or importing a chat
+    # bound to an existing provider session: an alias cannot appear mid-delete.
+    with local_history_import_guard():
+        protected = await protected_provider_history(excluding_session=session_id,
+            deleting_forks=forks if any(provider == BACKEND_CODEX for provider, _ in targets) else None)
+        if protected & targets:
+            raise HTTPException(409, "Another AgentsDock chat uses this provider conversation. Remove the extra AgentsDock link before deleting shared provider history.")
+        claude_ids = {provider_id for backend, provider_id in owned if backend == BACKEND_CLAUDE}
+        codex_ids = {provider_id for backend, provider_id in owned if backend == BACKEND_CODEX}
+        try:
+            claude_targets = await asyncio.to_thread(claude_history_deletion_targets, CLAUDE_PROJECTS_ROOT, claude_ids) if claude_ids else []
+            if codex_ids or forks:
+                try:
+                    env = runner_env()
+                    if await asyncio.to_thread(codex_import_has_separate_history, codex_ids | set(forks), env):
+                        raise side_questions.SideQuestionError(409, "This history is in a separate Codex import directory. Delete it from its original Codex installation, or remove the AgentsDock chat only.")
+                    await delete_saved_codex_threads(sorted(codex_ids), forks, executable=CODEX_BIN, env=env,
+                                                     protected={tid for backend, tid in protected if backend == BACKEND_CODEX})
+                except side_questions.SideQuestionError as exc:
+                    raise HTTPException(exc.status_code, str(exc)) from exc
+                except Exception as exc:
+                    raise HTTPException(502, "Codex did not confirm removal. The AgentsDock chat was kept. Retry Delete.") from exc
+            if claude_targets:
+                await asyncio.to_thread(delete_claude_history_targets, claude_targets)
+        except (OSError, ImportError, ValueError) as exc:
+            raise HTTPException(502, "Claude history removal could not be confirmed. The AgentsDock chat was kept. Retry Delete.") from exc
+
+
+@app.post("/api/sessions/{session_id}/delete-with-provider")
+async def delete_session_with_provider(session_id: str, request: Request) -> dict[str, Any]:
+    require_native_admin_control(request)
+    # The task owns the lifecycle and import locks until all native operations
+    # have settled, including a worker completing after its HTTP client leaves.
+    operation = asyncio.create_task(_delete_session(session_id, delete_native=True))
+    try:
+        result = await asyncio.shield(operation)
+    except asyncio.CancelledError:
+        await join_task_despite_caller_cancellation(operation)
+        raise
+    return {**result, "provider_history_deleted": True}
+
+
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: str, discard_updated_at: str | None = None) -> dict[str, Any]:
+    return await _delete_session(session_id, discard_updated_at=discard_updated_at)
+
+
+async def _delete_session(session_id: str, *, discard_updated_at: str | None = None,
+                          delete_native: bool = False) -> dict[str, Any]:
     async with session_lifecycle_lock(session_id):
         ensure_session_not_initializing(session_id)
+        session = STORE.sessions.get(session_id)
+        if delete_native:
+            if session is None:
+                if not provider_delete_receipt(session_id).is_file():
+                    raise HTTPException(404, "No AgentsDock chat or confirmed provider deletion was found.")
+            elif (session.get("backend") or DEFAULT_BACKEND) not in provider_history_delete_backends():
+                raise HTTPException(409, "This server does not support deleting this chat from its provider.")
+        initial_provider_keys = local_session_ownership.deletion_owner_keys(session, DEFAULT_BACKEND) if delete_native and session else set()
         pending_gemini_cleanup = (STORE.sessions.get(session_id) or {}).get("gemini_cleanup_pending_run_id")
         live_gemini_owner = ACTIVE.get(session_id) or {}
         if pending_gemini_cleanup and (
@@ -93997,7 +94146,7 @@ async def delete_session(session_id: str, discard_updated_at: str | None = None)
             or not callable(live_gemini_owner.get("gemini_cleanup"))
         ):
             raise HTTPException(409, "Gemini runtime cleanup requires server-side verification after restart; the chat and native history were not deleted.")
-        if session_id in DELETED_SESSION_TOMBSTONES:
+        if session_id in DELETED_SESSION_TOMBSTONES or (delete_native and session is None):
             # A previous delete can have committed before its request was
             # canceled. Retry any tracked bridge retirement on idempotent
             # deletion instead of returning while stale work remains alive.
@@ -94314,6 +94463,9 @@ async def delete_session(session_id: str, discard_updated_at: str | None = None)
                     )
             if discard_updated_at is not None:
                 await ensure_discardable_empty_session(session_id, discard_updated_at)
+            if delete_native:
+                owned = initial_provider_keys | local_session_ownership.deletion_owner_keys(late_session, DEFAULT_BACKEND)
+                await remove_owned_provider_history(session_id, owned)
             await fence_secure_peer_chat_retirement(session_id)
             try:
                 await asyncio.to_thread(
@@ -94399,6 +94551,12 @@ async def delete_session(session_id: str, discard_updated_at: str | None = None)
                 async with event_delivery_lock(session_id):
                     if discard_updated_at is not None:
                         await ensure_discardable_empty_session(session_id, discard_updated_at)
+                    if delete_native:
+                        await asyncio.to_thread(mark_provider_delete_receipt, provider_delete_receipt(session_id))
+                    elif session_id in STORE.sessions:
+                        # A previous partial native delete may have been followed by
+                        # new chat work. An explicit local removal carries no native receipt.
+                        provider_delete_receipt(session_id).unlink(missing_ok=True)
                     committed_deleted = await STORE.delete(session_id)
                     DELETED_SESSION_TOMBSTONES.add(session_id)
                     DELETING_SESSIONS.discard(session_id)

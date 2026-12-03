@@ -39,22 +39,28 @@ export function updateDescription(server: CoordinatedServerUpdate): string {
     || t('coordinatedUpdate.missingStatus', { name: server.name })
 }
 
-export function CoordinatedServerUpdateRow({ server }: { server: CoordinatedServerUpdate }) {
-  const needsRetry = server.paused || ['failed', 'blocked', 'offline'].includes(server.phase)
-  const busy = !server.paused && ['checking', 'updating'].includes(server.phase)
-  const description = updateDescription(server)
+export function CoordinatedServerUpdateRow({ name, url, version, server }: {
+  name: string
+  url?: string
+  version?: string
+  server?: CoordinatedServerUpdate
+}) {
+  const needsRetry = server && (server.paused || ['failed', 'blocked', 'offline'].includes(server.phase))
+  const busy = server && !server.paused && ['checking', 'updating'].includes(server.phase)
+  const description = server && updateDescription(server)
 
   return <div className="app-settings-row coordinated-server-update-row">
     <div className="app-settings-row-copy">
-      <strong>{server.name}</strong>
-      <span role="status" aria-live="polite">{description}</span>
+      <strong>{name} <small>{version ? `AgentsServer ${version}` : t('settings.versionUnavailable')}</small></strong>
+      {url && <span>{url}</span>}
+      {server && server.phase !== 'current' && <span role="status" aria-live="polite">{description}</span>}
       {needsRetry && server.message && server.message !== description && <details className="coordinated-update-details">
         <summary>{t('coordinatedUpdate.details')}</summary>
         <p>{server.message}</p>
       </details>}
     </div>
-    <div className="app-settings-actions">
+    {server && <div className="app-settings-actions">
       <span className="app-settings-value">{busy && <LoaderCircle className="spin" size={13} />}{t(`coordinatedUpdate.${server.phase}`)}</span>
-    </div>
+    </div>}
   </div>
 }

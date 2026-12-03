@@ -79,7 +79,6 @@ export class AppUpdateManager {
   }
 
   async finishServerUpdate(request: FinishServerUpdateRequest): Promise<AppUpdateStatus> {
-    if (this.preparingPairedInstall || this.value.state === 'installing') throw new Error('An app installation is already updating servers.')
     if (!this.lifecycle.finishServerUpdate) throw new Error('Server update coordination is not ready.')
     await this.lifecycle.finishServerUpdate(request)
     return this.status()

@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { AppService } from './service'
+import { ServerError } from './server-client'
+import { TURN_SEND_UNAVAILABLE } from '../shared/server-errors'
 import { appLog } from './logger'
 import type { AppUpdateManager } from './updater'
 import { ServerSetupManager } from './server-setup'
@@ -81,6 +83,7 @@ export function registerIpc(
   handle('side-chat:read', (scope, sessionId, sideChatId) => sideChatId ? service.readSyncedSideChat(scope, sessionId, sideChatId) : service.readSyncedSideChat(scope, sessionId))
   handle('side-chat:submit', (scope, sessionId, input) => service.submitSyncedSideChat(scope, sessionId, input))
   handle('side-chat:stop', (scope, sessionId, requestId, sideChatId) => sideChatId ? service.stopSyncedSideChat(scope, sessionId, requestId, sideChatId) : service.stopSyncedSideChat(scope, sessionId, requestId))
+  handle('side-chat:remove', (...args: Parameters<AppService['removeSyncedSideChat']>) => service.removeSyncedSideChat(...args))
   handle('side-chat:clear', (scope, sessionId, sideChatId) => service.clearSyncedSideChat(scope, sessionId, sideChatId))
   handle('side-questions:ask', (scope, sessionId, input) => service.askSideQuestion(scope, sessionId, input))
   handle('side-questions:cancel', (scope, sessionId, requestId) => service.cancelSideQuestion(scope, sessionId, requestId))
@@ -288,6 +291,7 @@ export function registerIpc(
   handle('sessions:update', (sessionId, patch, expectedScope) => service.updateSession(sessionId, patch, expectedScope))
   handle('sessions:provider:reload', sessionId => service.reloadProvider(sessionId))
   handle('sessions:remove', sessionId => service.removeSession(sessionId))
+  handle('sessions:remove-with-provider', (scope, sessionId) => service.removeSession(sessionId, { providerScope: scope }))
   handle('sessions:discard-empty', (scope, sessionId, updatedAt) => service.discardEmptySession(scope, sessionId, updatedAt))
   handle('sessions:fork', sessionId => service.forkSession(sessionId))
   handle('sessions:reorder', (sessionId, relativeTo, placement, targetFolder) => service.reorderSession(sessionId, relativeTo, placement, targetFolder))
@@ -319,7 +323,18 @@ export function registerIpc(
   handle('timeline:view-state:save', (scope, state) => service.saveViewState(scope, state))
   handle('diffs:get', (sessionId, runId) => service.codeDiff(sessionId, runId))
 
-  handle('turns:send', input => service.sendTurn(input))
+  handle('turns:send', async input => {
+    try {
+      return await service.sendTurn(input)
+    } catch (error) {
+      // Electron drops HTTP status and structured details when rejecting an invoke.
+      if (error instanceof ServerError && error.status === 503 && error.detail == null
+        && /^503(?: Service Unavailable| Execution service unavailable)?$/i.test(error.message.trim())) {
+        throw new Error(TURN_SEND_UNAVAILABLE)
+      }
+      throw error
+    }
+  })
   handle('turns:stop', sessionId => service.stopTurn(sessionId))
 
   handle('codex:server-goals:get', () => service.codexServerGoals())

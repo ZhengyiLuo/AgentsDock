@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdateStatus, CoordinatedServerUpdate } from '@shared/types'
 import { setLocale } from '@shared/i18n'
 import { UpdateInstallProgress } from './UpdateInstallProgress'
@@ -11,9 +11,32 @@ const sonic: CoordinatedServerUpdate = { profileId: 'sonic', name: 'Sonic', serv
 const status: AppUpdateStatus = { state: 'installing', currentVersion: '1.0.12-beta.8', availableVersion: '1.0.12-beta.9',
   channel: 'direct', track: 'beta', serverUpdates: [sonic, { ...sonic, profileId: 'air', name: 'AIR',
     phase: 'offline', message: 'Offline.' }] }
-afterEach(() => { cleanup(); setLocale('en') })
+afterEach(() => { cleanup(); setLocale('en'); Reflect.deleteProperty(window, 'agentsDock') })
 
 describe('update progress without a blocking overlay', () => {
+  it('confirms waiting servers from the notice and never restarts on cancellation', async () => {
+    const finishServerUpdate = vi.fn().mockResolvedValue(status)
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: {
+      updates: { finishServerUpdate, status: vi.fn().mockResolvedValue(status) }
+    } })
+    render(<UpdateInstallProgress status={{ ...status, serverUpdates: [{ ...sonic, updateRequested: true }, status.serverUpdates![1]] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Force update now' }))
+    expect(within(screen.getByRole('dialog')).getByText('Sonic')).toBeVisible()
+    expect(within(screen.getByRole('dialog')).queryByText('AIR')).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(finishServerUpdate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Force update now' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Force update now' }))
+    await waitFor(() => expect(finishServerUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      profileId: 'sonic', serverIdentity: 'sonic', targetVersion: sonic.targetVersion, confirmed: true, force: true
+    })))
+    const result = within(screen.getByRole('dialog'))
+    expect(await result.findByText(/Waiting for 1 running chat/)).toBeVisible()
+    fireEvent.click(result.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    Reflect.deleteProperty(window, 'agentsDock')
+  })
+
   it('names the servers and actual reasons, allows chat input, and stays dismissed across progress events', () => {
     const view = render(<><input aria-label="Chat message" /><UpdateInstallProgress status={status} /></>)
     expect(screen.getByText('Sonic')).toBeVisible()

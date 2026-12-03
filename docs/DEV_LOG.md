@@ -1,5 +1,66 @@
 # Public development log
 
+## 2026-12-02 — Prepare paired beta.13
+
+The desktop and server candidate includes open side-chat deletion, optional provider-history deletion, force update while a paired install waits, accurate compaction outcomes, and one delivery notice for a temporary send failure.
+
+## 2026-12-02 — Codex compaction history
+
+- Reopening a chat keeps the parent thread’s compaction result and diagnostic when a usage sample came from a child thread. Semantic history uses the provider thread recorded for that run and filters child-only compactions from the parent timeline.
+
+## 2026-12-02 — Desktop message delivery during server outages
+
+- When Send receives an HTTP 503 without a more specific error, the desktop app shows one delivery notice beside the draft. Retrying an unchanged message uses the original request ID. Structured provider errors retain their own messages.
+- An offscreen Electron check reproduced the previous duplicate warnings, then exercised the fix with an authenticated disposable server returning the gateway's plain-text 503. The draft remained editable, no automatic resend occurred, and one manual retry sent the original request ID. This exercised failed delivery and retry through HTTP without invoking a live provider.
+
+## 2026-12-02 — Show interrupted context compaction accurately on desktop
+
+When a Codex turn stops during compaction, the desktop timeline now marks the interruption with a pause icon. An actual failure shows a warning that expands to the provider’s reason when available. A manual compaction’s diagnostic and completion share a single timeline entry. The composer continues to show errors from the chat turn itself.
+
+Replayed an interrupted turn followed by successful compaction and a separate failed manual operation in isolated desktop Electron. The app showed the interrupt and success separately. Expanding the failure displayed the matching diagnostic from AgentsServer. The same replay passed against the signed Apple silicon preview from `00eae921`, which also includes the provider-history deletion changes. The local bundle passed strict signature verification.
+
+## 2026-12-02 — Choose whether to delete provider history
+
+Deleting a main chat now offers to remove its recorded Codex and Claude sessions from the server. Leaving the option unchecked keeps the native history. Codex side chats offer the same choice for their own saved forks. Claude side chats share the parent session and can be removed individually from AgentsDock. Clear stays beside Send and keeps the selected side-chat tab open.
+
+The server confirms native removal before the app dismisses the chat. A lost acknowledgement can be retried. A separate Codex fork that still references the chat produces an actionable error and keeps the chat available.
+
+The local Apple silicon preview from `7dcd2822` passed the desktop bundle audit and strict Developer ID verification. Isolated Electron loaded the signed app archive with the matching packaged server. Tests exercised local removal, rejection and retry, and explicit deletion for Claude and a chat with histories in both providers. Further authenticated HTTP tests verified the native Codex and Claude stores after restart, including retained Codex side forks and surviving sibling chats. The desktop retains the public beta.12 update descriptor. This preview requires the matching server for provider deletion.
+
+## 2026-12-02 — Delete the native Codex thread for a side chat
+
+Side-chat Delete now removes the selected conversation’s saved Codex forks and waits for provider confirmation. A failed request leaves the tab available for retry. The confirmation explains when an older server retains the Codex history. Claude side chats use the parent’s native `/btw` connection.
+
+An isolated authenticated HTTP test deleted a tab across a server restart using the installed Codex app-server. Both recorded fork generations disappeared from disk and from active and archived listings. The parent and sibling could still resume. Separate native Electron tests exercised a failed deletion and retry, an older server, and a running Claude side chat using simulated provider responses.
+
+The signed local Mac build from `077c9396` passed the bundle audit and strict signature verification. Its packaged UI passed the rejection-and-retry test against the updated server in isolated Electron.
+
+## 2026-12-01 — Delete an open side chat or clear its messages
+
+The selected side-chat tab has a Delete button. It removes that conversation and opens a neighboring tab. Deleting the last tab opens a fresh, empty one. Clear now sits beside Send or Stop and empties the selected conversation while keeping its tab. Older servers continue to support Clear and the app explains which server update Delete needs.
+
+Native desktop tests used three disposable conversations and exercised deletion of the middle tab with both a completed and an in-flight reply. The surviving histories persisted after reopening the panel and restarting the isolated server. Clear left the tab count unchanged. Tests used the Electron UI, authenticated HTTP and persistent storage with a simulated provider. A separate run exercised the updated UI against the previous server.
+
+The signed local Mac build from `548cd40d` passed the bundle audit and strict signature verification. The same UI journeys passed with its packaged code loaded in isolated Electron. The build retains the published beta.12 update descriptor. Persistent deletion requires the matching server change in [PR #193](https://github.com/ZhengyiLuo/AgentsDock/pull/193).
+
+## 2026-12-01 — Show each saved server once in Updates
+
+Combine the saved address and observed version with update progress in one row per profile. All rows share the same alignment, including profiles with no pending update.
+
+## 2026-12-01 — Correct forced-update request validation
+
+The first force-update fix sent `resume_interrupted_turns: false`, which the server rejects: its optional control accepts only `true` or omission. Hard force now omits the field; automatic continuation still sends `true`. Restored the exact TypeScript contract and added payload-absence regressions. The earlier simulated restart boundary failed to apply the actual request validator and therefore missed this defect; native validation now applies `ServerRestartRequest` before accepting a request.
+
+The old app also retained a request ID after the rejection while clearing its restart intent. This reproduced a second defect in the packaged Settings UI: confirming again closed the dialog and sent zero restart requests. A new confirmation can now recover the persisted pending schedule. The dialog shows the result for each server, including errors, before dismissal. A loopback replay against the installed beta.10 HTTP handler reproduced the 422 and accepted the corrected Electron payload with HTTP 202. The final process signal was intercepted in disposable test state.
+
+## 2026-12-01 — Force a waiting paired update from its progress notice
+
+- Add **Force update now** to the installation progress notice and retain the Settings action while app installation waits. Both use the same confirmation naming the affected servers and explaining that active chats/background tasks will be interrupted and may require manual restart.
+- Permit that explicit action through the updater and coordinator while installation is waiting. Use the existing scheduled force-restart API without requiring automatic task continuation. Preserve signed target/identity checks and idempotency for ambiguous prior requests; ordinary background reconciliation retains its existing continuation policy.
+- Validation: focused coordinator/updater/renderer tests, TypeScript and production compilation passed. Native Electron exercised the actual installation wait, a rejected continuation attempt, Cancel with no force request, and confirmed force through production IPC and authenticated isolated AgentsServer HTTP. The download and service restart boundaries were simulated; this does not validate a live busy-provider restart. No production server or installed app was changed.
+
+- Accepted local diagnostic build from `2b52e8c922e61377d5eb03ef01f75258f3650e67`, using the existing signed beta.12 server descriptor. Developer ID signing, strict bundle verification and bundle audit passed. The packaged ASAR passed the same native force-update journey under isolated stock Electron; package hashes and signatures stayed unchanged. This is a locally patched beta.12 app, not a new public beta or a notarization/Gatekeeper acceptance claim. [PR #192](https://github.com/ZhengyiLuo/AgentsDock/pull/192) contains the fix.
+
 ## 2026-11-30 — Published beta.12 desktop and server
 
 - [PR #191](https://github.com/ZhengyiLuo/AgentsDock/pull/191) merged the recent desktop/server fixes into main. Frozen artifact source is `b330de5ae3ed89a5763c505d6485270197f7181a`, matched version `1.0.12-beta.12`, native build 1284. Later changes affect test fixtures and release acceptance tooling only.

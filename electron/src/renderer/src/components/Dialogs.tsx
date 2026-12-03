@@ -29,7 +29,7 @@ import { AIProviderSettings } from './AIProviderSettings'
 import { openAIProviderSettings } from '../lib/provider-settings'
 import { CodexModelDiscovery } from './CodexModelDiscovery'
 import { ReasoningDisplaySettings } from './ReasoningDisplaySettings'
-import { CoordinatedServerUpdateRow } from './CoordinatedServerUpdateRow'
+import { CoordinatedServerUpdateRow, updateDescription } from './CoordinatedServerUpdateRow'
 import { ServerManagement } from './ServerManagement'
 import { KeyboardShortcutsSettings } from './KeyboardShortcutsSettings'
 import { ShortcutKey } from './ShortcutTooltip'
@@ -484,7 +484,6 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
   const [updateCancelBusy, setUpdateCancelBusy] = useState(false)
   const [updateRetryBusy, setUpdateRetryBusy] = useState(false)
   const [serverUpdateConfirmation, setServerUpdateConfirmation] = useState<CoordinatedServerUpdate[] | null>(null)
-  const serverUpdateCancelRef = useRef<HTMLButtonElement>(null)
   const updateRetryInFlight = useRef(false)
   const activeSectionRef = useRef<HTMLButtonElement | null>(null)
 
@@ -572,30 +571,7 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
   }
   const retryableServerUpdates = update?.serverUpdates?.filter(server => server.paused
     || ['failed', 'blocked', 'offline'].includes(server.phase)) || []
-  const pendingServerUpdates = update?.serverUpdates?.filter(server => server.phase === 'pending' && !server.paused && !server.updateRequested) || []
-  const finishServerUpdates = async () => {
-    if (updateRetryInFlight.current || !serverUpdateConfirmation) return
-    updateRetryInFlight.current = true
-    setUpdateRetryBusy(true)
-    trackEvent('server_update_retry_requested')
-    try {
-      const errors = await Promise.all(serverUpdateConfirmation.map(async server => {
-        try {
-          if (!server.serverIdentity) throw new Error(t('coordinatedUpdate.identityChanged'))
-          await window.agentsDock.updates.finishServerUpdate({
-            profileId: server.profileId, serverIdentity: server.serverIdentity, targetVersion: server.targetVersion,
-            confirmed: true, scheduleId: server.scheduleId, operationTargetVersion: server.operationTargetVersion,
-            serverInstanceId: server.serverInstanceId
-          })
-          return null
-        } catch (error) { return `${server.name}: ${message(error)}` }
-      }))
-      setUpdate(await window.agentsDock.updates.status())
-      if (errors.some(Boolean)) useAppStore.getState().setError(errors.filter(Boolean).join('\n'))
-      setServerUpdateConfirmation(null)
-    } catch (error) { useAppStore.getState().setError(message(error)) }
-    finally { updateRetryInFlight.current = false; setUpdateRetryBusy(false) }
-  }
+  const pendingServerUpdates = update?.serverUpdates?.filter(server => server.phase === 'pending' && !server.paused) || []
   const retryUpdate = async () => {
     if (updateRetryInFlight.current) return
     updateRetryInFlight.current = true
@@ -625,6 +601,9 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
   const developmentUpdateCheckEnabled = update?.channel === 'development' && update.state !== 'disabled'
   const appUpdateCheckedAt = updateCheckedAtLabel(update?.checkedAt)
   const serverVersion = health?.server_version || profiles.find(profile => profile.id === activeProfileId)?.serverVersion
+  const profilesById = new Map(profiles.map(profile => [profile.id, profile]))
+  const updatesById = new Map(update?.serverUpdates?.map(server => [server.profileId, server]))
+  const serverIds = new Set([...profilesById.keys(), ...updatesById.keys()])
   const hasConfiguredServer = connected || Boolean(health?.server_identity) || profiles.some(profile =>
     profile.serverSetupComplete || profile.hasAccessToken || Boolean(profile.serverIdentity)
   )
@@ -725,29 +704,24 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
                   {update?.channel === 'development' && <button type="button" className="quiet-button" disabled={!developmentUpdateCheckEnabled || updateBusy || updateTrackBusy || updateRetryBusy} title={developmentUpdateCheckEnabled ? undefined : update.message || t("ui.Dialogs.AppSettingsDialog.app_update_checks_are_unavailable_for_this_86d2da7")} onClick={() => void checkForUpdates()}>{updateBusy || updateTrackBusy ? <LoaderCircle className="spin" size={13} /> : <RefreshCw size={13} />}{updateBusy || updateTrackBusy ? t("ui.Dialogs.AppSettingsDialog.checking_ec963ff") : t("ui.Dialogs.AppSettingsDialog.check_for_updates_f26f327")}</button>}
                   {update?.channel === 'direct' && update.state !== 'downloaded' && update.state !== 'installing' && <button type="button" className="quiet-button" disabled={updateBusy || updateTrackBusy || updateCancelBusy || updateRetryBusy} onClick={() => void checkForUpdates()}>{updateBusy || updateTrackBusy ? <LoaderCircle className="spin" size={13} /> : <RefreshCw size={13} />}{t("ui.Dialogs.AppSettingsDialog.check_for_updates_f26f327")}</button>}
                   {update?.channel === 'direct' && update.state === 'downloaded' && <button type="button" className="primary-button" disabled={updateCancelBusy || updateTrackBusy || updateRetryBusy} onClick={() => void installUpdate()}><Download size={13} />{t("ui.Dialogs.AppSettingsDialog.restart_to_update_451d3a7")}</button>}
-                  {update?.channel === 'direct' && update.state !== 'downloaded' && update.state !== 'installing' && (pendingServerUpdates.length > 0 || retryableServerUpdates.length > 0) && <button type="button" className="primary-button" disabled={updateBusy || updateTrackBusy || updateCancelBusy || updateRetryBusy} onClick={() => pendingServerUpdates.length > 0 ? setServerUpdateConfirmation([...pendingServerUpdates, ...retryableServerUpdates]) : void retryUpdate()}>{updateRetryBusy ? <LoaderCircle className="spin" size={13} /> : <RotateCcw size={13} />}{t(pendingServerUpdates.length > 0 ? 'appUpdate.finishServers' : 'appUpdate.retryProduct')}</button>}
+                  {update?.channel === 'direct' && (pendingServerUpdates.length > 0 || retryableServerUpdates.length > 0) && <button type="button" className="primary-button" disabled={updateBusy || updateTrackBusy || updateCancelBusy || updateRetryBusy} onClick={() => pendingServerUpdates.length > 0 ? setServerUpdateConfirmation([...pendingServerUpdates, ...retryableServerUpdates]) : void retryUpdate()}>{updateRetryBusy ? <LoaderCircle className="spin" size={13} /> : <RotateCcw size={13} />}{t(pendingServerUpdates.length > 0 ? 'appUpdate.finishServers' : 'appUpdate.retryProduct')}</button>}
                   {update?.channel === 'direct' && update.state === 'installing' && <span className="app-settings-value"><LoaderCircle className="spin" size={13} />{t("ui.Dialogs.AppSettingsDialog.restarting_75d0f14")}</span>}
                   {update?.channel === 'direct' && (update.state === 'downloaded' || update.cancelable) && <button type="button" className="quiet-button" disabled={updateCancelBusy || updateRetryBusy} onClick={() => void cancelUpdate()}>{updateCancelBusy ? <LoaderCircle className="spin" size={13} /> : <X size={13} />}{updateCancelBusy ? t('appUpdate.cancelling') : update.state === 'downloaded' ? t('appUpdate.discard') : t('appUpdate.cancel')}</button>}
                 </div>
               </div>
               {update?.state === 'downloading' && <div className="app-settings-update-progress" role="progressbar" aria-label={t("ui.Dialogs.AppSettingsDialog.update_download_1c20b42")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(update.progress ?? 0)}><span style={{ width: `${update.progress ?? 0}%` }} /></div>}
-              {update?.serverUpdates?.map(server => <CoordinatedServerUpdateRow key={server.profileId} server={server} />)}
               {update?.serverUpdateMessage && <p role="status">{update.serverUpdateMessage}</p>}
             </div>
-            <div className="app-settings-server-inventory">
-              {profiles.map(profile => {
-                const currentVersion = profile.id === activeProfileId
-                  ? health?.server_version || profile.serverVersion
-                  : profile.serverVersion
-                return <div className="app-settings-row" key={profile.id}>
-                  <div className="app-settings-row-copy">
-                    <strong>{profile.name}</strong>
-                    <span>{profile.serverUrl}</span>
-                  </div>
-                  <span className="app-settings-value">{currentVersion ? `AgentsServer ${currentVersion}` : t('settings.versionUnavailable')}</span>
-                </div>
+            {serverIds.size > 0 && <div className="app-settings-server-list">
+              <h3>{t('settings.updateServersHeading')}</h3>
+              {[...serverIds].map(id => {
+                const profile = profilesById.get(id)
+                const status = updatesById.get(id)
+                const version = (id === activeProfileId && health?.server_version) || profile?.serverVersion || undefined
+                return <CoordinatedServerUpdateRow key={id} name={profile?.name ?? status!.name}
+                  url={profile?.serverUrl} version={version} server={status} />
               })}
-            </div>
+            </div>}
             {!hasConfiguredServer && <div className="app-settings-server-actions">
               <button type="button" className="server-setup-guide compact" onClick={() => {
                 closeSettings()
@@ -763,22 +737,60 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
-  <Shell open={open && serverUpdateConfirmation !== null} onOpenChange={value => { if (!value && !updateRetryBusy) setServerUpdateConfirmation(null) }}
-    title={t('appUpdate.finishServers')} description={t('appUpdate.finishServersHelp')} className="confirm-dialog"
-    closeDisabled={updateRetryBusy} initialFocusRef={serverUpdateCancelRef}>
+  {open && serverUpdateConfirmation && <FinishServerUpdatesDialog servers={serverUpdateConfirmation} onClose={() => setServerUpdateConfirmation(null)} onFinished={setUpdate} />}</>
+}
+
+
+export function FinishServerUpdatesDialog({ servers, onClose, onFinished }: {
+  servers: CoordinatedServerUpdate[]
+  onClose: () => void
+  onFinished?: (status: AppUpdateStatus) => void
+}) {
+  useLocale()
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const submitted = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [results, setResults] = useState<Record<string, string> | null>(null)
+  const finishServerUpdates = async () => {
+    if (submitted.current) return
+    submitted.current = true
+    setBusy(true)
+    trackEvent('server_update_retry_requested')
+    const rows = await Promise.all(servers.map(async server => {
+      try {
+        if (!server.serverIdentity) throw new Error(t('coordinatedUpdate.identityChanged'))
+        const status = await window.agentsDock.updates.finishServerUpdate({
+          profileId: server.profileId, serverIdentity: server.serverIdentity, targetVersion: server.targetVersion,
+          confirmed: true, force: true, scheduleId: server.scheduleId, operationTargetVersion: server.operationTargetVersion,
+          serverInstanceId: server.serverInstanceId
+        })
+        onFinished?.(status)
+        const record = status.serverUpdates?.find(row => row.profileId === server.profileId
+          && row.serverIdentity === server.serverIdentity && row.targetVersion === server.targetVersion)
+        return [server.profileId, record ? updateDescription(record) : t('appUpdate.forceStatusUnknown')]
+      } catch (error) {
+        return [server.profileId, message(error)]
+      }
+    }))
+    setResults(Object.fromEntries(rows))
+    setBusy(false)
+  }
+  return <Shell open onOpenChange={value => { if (!value && !busy) onClose() }}
+    title={t('appUpdate.finishServers')} description={results ? undefined : t('appUpdate.finishServersHelp')} className="confirm-dialog paired-update-confirmation"
+    closeDisabled={busy} initialFocusRef={cancelRef} independentOfActiveProfile>
     <div className="server-restart-confirmation">
-      <ul>{serverUpdateConfirmation?.map(server => <li key={server.profileId}>
+      <ul aria-live="polite">{servers.map(server => <li key={server.profileId}>
         <strong>{server.name}</strong>{' · '}{server.targetVersion}
-        {server.operationTargetVersion && server.operationTargetVersion !== server.targetVersion
+        {results ? <p>{results[server.profileId]}</p> : server.operationTargetVersion && server.operationTargetVersion !== server.targetVersion
           && <p>{t('appUpdate.replaceReservation', { version: server.operationTargetVersion })}</p>}
       </li>)}</ul>
-      <p>{t('appUpdate.finishServersWarning')}</p>
+      {!results && <p>{t('appUpdate.forceServersWarning')}</p>}
       <div className="confirm-actions">
-        <button ref={serverUpdateCancelRef} type="button" className="quiet-button" disabled={updateRetryBusy} onClick={() => setServerUpdateConfirmation(null)}>{t('ui.Dialogs.SettingsDialog.cancel_19766ed')}</button>
-        <button type="button" className="primary-button" disabled={updateRetryBusy} onClick={() => void finishServerUpdates()}>{updateRetryBusy && <LoaderCircle className="spin" size={13} />}{t('appUpdate.confirmServers')}</button>
+        <button ref={cancelRef} type="button" className={results ? 'primary-button' : 'quiet-button'} disabled={busy} onClick={onClose}>{t(results ? 'ui.Dialogs.SettingsDialog.done_11a6767' : 'ui.Dialogs.SettingsDialog.cancel_19766ed')}</button>
+        {!results && <button type="button" className="primary-button" disabled={busy} onClick={() => void finishServerUpdates()}>{busy && <LoaderCircle className="spin" size={13} />}{t(busy ? 'appUpdate.forceSubmitting' : 'appUpdate.forceServersConfirm')}</button>}
       </div>
     </div>
-  </Shell></>
+  </Shell>
 }
 
 export function ServerOnboardingDialog() {
@@ -1215,20 +1227,75 @@ function FolderDialog() {
 
 export function ConfirmDeleteDialog() {
   useLocale()
-  const [session, setSession] = useState<Session | null>(null)
+  const [target, setTarget] = useState<{ session: Session; scope: WorkspaceProfileScope | null; supportsProvider: boolean; showUpdateHint: boolean } | null>(null)
+  const [withProvider, setWithProvider] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState('')
+  const profileId = useAppStore(state => state.activeProfileId)
+  const generation = useAppStore(state => state.profileGeneration)
+  const running = useAppStore(state => target !== null && state.activeSessionIds.has(target.session.id))
+  const pending = useRef<typeof target>(null)
   useEffect(() => {
-    const open = (event: Event) => setSession((event as CustomEvent<Session>).detail)
+    const open = (event: Event) => {
+      pending.current = null
+      setDeleting(false)
+      const state = useAppStore.getState()
+      const session = (event as CustomEvent<Session>).detail
+      const scope = captureWorkspaceScope(state)
+      const capability = state.health?.capabilities?.provider_history_delete
+      setWithProvider(false)
+      setError('')
+      setTarget({ session, scope, supportsProvider: Boolean(scope && capability?.backends?.includes(session.backend)),
+        showUpdateHint: Boolean(scope && state.health?.ok && !capability && ['codex', 'claude'].includes(session.backend)) })
+    }
     window.addEventListener('agentsdock:confirm-delete', open)
     return () => window.removeEventListener('agentsdock:confirm-delete', open)
   }, [])
+  useEffect(() => { setTarget(null) }, [profileId, generation])
   const remove = async () => {
-    if (!session) return; setDeleting(true)
-    const removed = await useAppStore.getState().deleteSession(session.id)
-    setDeleting(false)
-    if (removed) setSession(null)
+    if (!target || pending.current) return
+    const state = useAppStore.getState()
+    if (state.switchingProfileId || (target.scope && (target.scope.profileId !== state.activeProfileId || target.scope.profileGeneration !== state.profileGeneration))) return
+    pending.current = target
+    setDeleting(true)
+    setError('')
+    try {
+      const removed = withProvider && target.scope
+        ? await state.deleteSession(target.session.id, target.scope)
+        : await state.deleteSession(target.session.id)
+      if (pending.current !== target) return
+      if (removed) setTarget(null)
+      else {
+        const detail = useAppStore.getState().error?.replace(/^Error invoking remote method '[^']+':\s*/i, '').replace(/^Error:\s*/i, '')
+        setError(detail || t('deleteChat.unconfirmed'))
+      }
+    } finally {
+      if (pending.current === target) { pending.current = null; setDeleting(false) }
+    }
   }
-  return <Shell open={Boolean(session)} onOpenChange={open => { if (!open) setSession(null) }} title={t("ui.Dialogs.ConfirmDeleteDialog.delete_chat_80aaa1b")} description={session ? t("ui.Dialogs.ConfirmDeleteDialog.and_its_agentsdock_history_will_be_removed_19e5a63", { "chat": String(session.title) }) : ''} className="confirm-dialog"><div className="confirm-actions"><button type="button" className="quiet-button" onClick={() => setSession(null)}>{t("ui.Dialogs.ConfirmDeleteDialog.cancel_19766ed")}</button><button type="button" className="danger-button" disabled={deleting} onClick={() => void remove()}>{deleting && <LoaderCircle className="spin" size={13} />}{" "}{t("ui.Dialogs.ConfirmDeleteDialog.delete_chat_93291d9")}</button></div></Shell>
+  const session = target?.session
+  const multipleProviders = Boolean(session && (session.backend === 'codex' && session.claude_session_id || session.backend === 'claude' && session.codex_thread_id))
+  const provider = multipleProviders ? t('deleteChat.codexAndClaude') : session ? backendLabel(session.backend) : ''
+  const description = target && (withProvider
+    ? t('deleteChat.bothDescription', { chat: target.session.title })
+    : t('ui.Dialogs.ConfirmDeleteDialog.and_its_agentsdock_history_will_be_removed_19e5a63', { chat: target.session.title }))
+  let action = t('ui.Dialogs.ConfirmDeleteDialog.delete_chat_93291d9')
+  if (withProvider) action = multipleProviders ? t('deleteChat.allAction') : t('deleteChat.bothAction', { provider })
+  return <Shell open={Boolean(target)} onOpenChange={open => { if (!open) setTarget(null) }}
+    title={t(target?.supportsProvider ? 'deleteChat.title' : 'ui.Dialogs.ConfirmDeleteDialog.delete_chat_80aaa1b')}
+    description={running ? `${description} ${t('deleteChat.stopsWork')}` : description || undefined} className="confirm-dialog">
+    {target?.supportsProvider && <div className="delete-chat-scope">
+      <label><input type="checkbox" checked={withProvider} disabled={deleting}
+        onChange={event => { setWithProvider(event.target.checked); setError('') }} />
+        {t('deleteChat.includeProvider', { provider })}</label>
+    </div>}
+    {target?.showUpdateHint && <p className="muted">{t('deleteChat.updateServer', { provider })}</p>}
+    {error && <p role="alert" className="delete-chat-error">{error}</p>}
+    <div className="confirm-actions"><button type="button" className="quiet-button" onClick={() => setTarget(null)}>{t(deleting ? 'native.close' : 'ui.Dialogs.ConfirmDeleteDialog.cancel_19766ed')}</button>
+      <button type="button" className="danger-button" disabled={deleting} onClick={() => void remove()}>{deleting && <LoaderCircle className="spin" size={13} />}
+        {deleting ? t('editor.deleting') : action}</button>
+    </div>
+  </Shell>
 }
 
 export function RenameChatDialog() {
@@ -1278,17 +1345,17 @@ export function RenameChatDialog() {
   </Shell>
 }
 
-function Shell({ open, onOpenChange, onEscapeKeyDown, title, description, children, className = '', closeDisabled = false, initialFocusRef, localizeChrome = true }: {
-  open: boolean; onOpenChange: (open: boolean) => void; onEscapeKeyDown?: (event: globalThis.KeyboardEvent) => void; title: string; description?: string; children: React.ReactNode; className?: string; closeDisabled?: boolean; initialFocusRef?: { current: HTMLElement | null }; localizeChrome?: boolean
+function Shell({ open, onOpenChange, onEscapeKeyDown, title, description, children, className = '', closeDisabled = false, initialFocusRef, localizeChrome = true, independentOfActiveProfile = false }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onEscapeKeyDown?: (event: globalThis.KeyboardEvent) => void; title: string; description?: string; children: React.ReactNode; className?: string; closeDisabled?: boolean; initialFocusRef?: { current: HTMLElement | null }; localizeChrome?: boolean; independentOfActiveProfile?: boolean
 }) {
   useLocale()
-  const switchingProfileId = useAppStore(state => state.switchingProfileId)
+  const switchingProfile = useAppStore(state => Boolean(state.switchingProfileId) && !independentOfActiveProfile)
   useTransientClose(open, () => onOpenChange(false))
-  return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className={`form-dialog ${className}`} aria-busy={Boolean(switchingProfileId)} onEscapeKeyDown={onEscapeKeyDown} onOpenAutoFocus={event => {
+  return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className={`form-dialog ${className}`} aria-busy={switchingProfile} onEscapeKeyDown={onEscapeKeyDown} onOpenAutoFocus={event => {
     if (!initialFocusRef?.current) return
     event.preventDefault()
     initialFocusRef.current.focus()
-  }}><header><div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div><button type="button" className="icon-button" aria-label={localizeChrome ? t("ui.Dialogs.Shell.close_31a8910", { "name": String(title) }) : `Close ${title}`} disabled={closeDisabled} title={closeDisabled ? localizeChrome ? t("ui.Dialogs.Shell.wait_for_setup_to_finish_before_closing_848c88c") : 'Wait for setup to finish before closing' : undefined} onClick={() => onOpenChange(false)}><X size={16} /></button></header><div className="form-dialog-body" inert={switchingProfileId ? true : undefined}>{children}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
+  }}><header><div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div><button type="button" className="icon-button" aria-label={localizeChrome ? t("ui.Dialogs.Shell.close_31a8910", { "name": String(title) }) : `Close ${title}`} disabled={closeDisabled} title={closeDisabled ? localizeChrome ? t("ui.Dialogs.Shell.wait_for_setup_to_finish_before_closing_848c88c") : 'Wait for setup to finish before closing' : undefined} onClick={() => onOpenChange(false)}><X size={16} /></button></header><div className="form-dialog-body" inert={switchingProfile ? true : undefined}>{children}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
 }
 
 export function SettingsDialog() {

@@ -3722,6 +3722,24 @@ describe('chat selection', () => {
     expect(analytics.trackEvent.mock.calls.filter(([name]) => name === 'split_view_opened')).toHaveLength(1)
   })
 
+  it('retains a chat when provider deletion fails without invoking local deletion', async () => {
+    const remove = vi.fn()
+    const removeWithProvider = vi.fn().mockRejectedValueOnce(new Error('Native provider unavailable')).mockResolvedValueOnce(false)
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sessions: { remove, removeWithProvider } } })
+    const scope = { profileId: 'local', profileGeneration: 1, serverIdentity: null }
+    useAppStore.setState({ activeProfileId: 'local', profileGeneration: 1, switchingProfileId: null,
+      profiles: [profileFor('local')], selectedSessionId: 'chat-a', sessions: [sessionFor('chat-a')] })
+    const store = useAppStore.getState()
+    await expect(store.deleteSession('chat-a', { ...scope, profileGeneration: 9 })).resolves.toBe(false)
+    expect(removeWithProvider).not.toHaveBeenCalled()
+    await expect(store.deleteSession('chat-a', scope)).resolves.toBe(false)
+    expect(useAppStore.getState().error).toBe('Native provider unavailable')
+    await expect(store.deleteSession('chat-a', scope)).resolves.toBe(false)
+    expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(['chat-a'])
+    expect(removeWithProvider.mock.calls).toEqual([[scope, 'chat-a'], [scope, 'chat-a']])
+    expect(remove).not.toHaveBeenCalled()
+  })
+
   it('subscribes a prefetched fallback that becomes visible after deleting the sole pane', async () => {
     const fallbackId = 'prefetched-fallback-c'
     const subscribe = vi.fn().mockResolvedValue(undefined)

@@ -33,7 +33,7 @@ describe('main side-question service scope', () => {
   it('gates multiple side-chat access on capability and forwards the selected epoch under the current owner', async () => {
     const { service, mainClient } = fixture()
     const snapshot = { session_id: 'chat-a', side_chat_id: 'second', revision: 0, exchanges: [], last_request_id: null }
-    const methods = { listSyncedSideChats: vi.fn().mockResolvedValue({ session_id: 'chat-a', side_chats: [snapshot] }),
+    const methods = { removeSyncedSideChat: vi.fn().mockResolvedValue({ session_id: 'chat-a', side_chats: [] }), listSyncedSideChats: vi.fn().mockResolvedValue({ session_id: 'chat-a', side_chats: [snapshot] }),
       createSyncedSideChat: vi.fn().mockResolvedValue(snapshot), readSyncedSideChat: vi.fn().mockResolvedValue(snapshot),
       stopSyncedSideChat: vi.fn().mockResolvedValue(snapshot) }
     Object.assign(mainClient, methods)
@@ -42,6 +42,12 @@ describe('main side-question service scope', () => {
     await expect(service.createSyncedSideChat(expected, 'chat-a', 'second')).rejects.toThrow('side_question_unsupported')
     expect(methods.createSyncedSideChat).not.toHaveBeenCalled()
     capability.multiple = true
+    await expect(service.removeSyncedSideChat(expected, 'chat-a', 'second')).rejects.toThrow('side_question_unsupported')
+    capability.delete_conversation = true
+    await expect(service.removeSyncedSideChat({ ...expected, serverIdentity: 'foreign' }, 'chat-a', 'second')).rejects.toThrow()
+    expect(methods.removeSyncedSideChat).not.toHaveBeenCalled()
+    await expect(service.removeSyncedSideChat(expected, 'chat-a', 'second')).resolves.toEqual({ session_id: 'chat-a', side_chats: [] })
+    expect(methods.removeSyncedSideChat).toHaveBeenCalledExactlyOnceWith('chat-a', 'second')
     await service.listSyncedSideChats(expected, 'chat-a')
     await service.createSyncedSideChat(expected, 'chat-a', 'second')
     await service.readSyncedSideChat(expected, 'chat-a', 'second')

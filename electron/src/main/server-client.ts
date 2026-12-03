@@ -13,7 +13,7 @@ import { request as httpsRequest } from 'node:https'
 import { basename } from 'node:path'
 import { Readable } from 'node:stream'
 import { compactTimelineEvent, compactTimelineEvents } from '../shared/event-compaction'
-import { parseSyncedSideChatList, type SyncedSideChatList, parseSyncedSideChat, type SyncedSideChat, parseSideQuestionAnswer, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput } from '../shared/side-questions'
+import { type SideChatDeleteScope, parseSyncedSideChatList, type SyncedSideChatList, parseSyncedSideChat, type SyncedSideChat, parseSideQuestionAnswer, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput } from '../shared/side-questions'
 import { parseChatInboxDelete, parseChatInboxPage } from '../shared/chat-inbox'
 import { parseWorkspaceGitStatus, validateWorkspaceGitAction, workspaceGitPath, workspaceGitSessionId,
   type WorkspaceGitAction, type WorkspaceGitDiff, type WorkspaceGitConflict, type WorkspaceGitView } from '../shared/workspace-git'
@@ -425,6 +425,17 @@ export class AgentServerClient {
   async stopSyncedSideChat(sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat> {
     return parseSyncedSideChat(await this.privilegedNativeRequest<unknown>(
       `/api/sessions/${encodeURIComponent(sessionId)}/side-chat/requests/${encodeURIComponent(requestId)}${sideChatId ? `?side_chat_id=${encodeURIComponent(sideChatId)}` : ''}`, { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
+  }
+
+  async removeSyncedSideChat(sessionId: string, sideChatId: string, deleteScope?: SideChatDeleteScope): Promise<SyncedSideChatList> {
+    if (![sessionId, sideChatId].every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+      throw new Error('side_question_invalid_request')
+    }
+    if (deleteScope !== undefined && deleteScope !== 'local' && deleteScope !== 'provider') throw new Error('side_question_invalid_request')
+    const suffix = deleteScope ? `/${deleteScope}` : ''
+    return parseSyncedSideChatList(await this.privilegedNativeRequest<unknown>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chats/${encodeURIComponent(sideChatId)}/conversation${suffix}`,
+      { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
   }
 
   async clearSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
@@ -1138,6 +1149,16 @@ export class AgentServerClient {
   async deleteSession(sessionId: string): Promise<boolean> {
     const response = await this.delete<{ deleted?: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`)
     return response.deleted !== false
+  }
+
+  async deleteSessionWithProvider(sessionId: string): Promise<boolean> {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new Error('Invalid chat ID.')
+    const result = await this.privilegedNativeRequest<{ ok?: boolean; provider_history_deleted?: boolean }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/delete-with-provider`, { method: 'POST', body: '{}' }, null, 200)
+    if (result?.ok !== true || result.provider_history_deleted !== true) {
+      throw new Error('AgentsServer did not confirm deletion of the provider history. Retry deleting this chat.')
+    }
+    return true
   }
 
   async discardEmptySession(sessionId: string, updatedAt: string): Promise<boolean> {
@@ -2982,15 +3003,29 @@ export class AgentServerClient {
       throw error
     }
     if (!response.ok) {
-      let detail = `${response.status} ${response.statusText}`
+      let detail = `${response.status} ${response.statusText}`.trim()
       let rawDetail: unknown
+      const unavailableSend = response.status === 503 && init.method === 'POST' && /^\/api\/sessions\/[^/]+\/turns$/.test(path)
+      let executionUnavailable = false
       try {
-        const body = (maxResponseBytes == null
-          ? await response.json()
-          : await boundedJSONResponse(response, maxResponseBytes)) as { detail?: unknown }
-        rawDetail = body.detail
-        detail = formatServerDetail(body.detail, detail)
+        if (unavailableSend && maxResponseBytes == null && response.headers?.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/plain') {
+          const text = (await response.text()).trim()
+          executionUnavailable = text === 'Execution service unavailable'
+          if (executionUnavailable) detail = '503 Execution service unavailable'
+          else rawDetail = JSON.parse(text)?.detail
+        } else {
+          const body = (maxResponseBytes == null
+            ? await response.json()
+            : await boundedJSONResponse(response, maxResponseBytes)) as { detail?: unknown }
+          rawDetail = body.detail
+        }
+        detail = formatServerDetail(rawDetail, detail)
       } catch { /* keep HTTP status */ }
+      if (unavailableSend) {
+        appLog('transport', 'turn submission received HTTP 503', {
+          origin: target.origin, path: target.pathname, durationMs: Math.round(performance.now() - started), executionUnavailable
+        })
+      }
       throw new ServerError(response.status, detail, rawDetail)
     }
     if (response.status === 204) return undefined as T
@@ -3475,6 +3510,7 @@ function isPrivilegedNativeControlTarget(
     || !target.pathname.startsWith(`${serverPrefix}/api/`)
   ) return false
   const path = target.pathname.slice(serverPrefix.length)
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/delete-with-provider$/.test(path)) return method === 'POST' && !target.search
   if (path === '/api/workspace-layout') return !target.search && (method === 'GET' || method === 'PUT')
   if (path === '/api/connection-addresses') return !target.search && method === 'GET'
   if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/claude\/goal$/.test(path)) {
@@ -3490,6 +3526,9 @@ function isPrivilegedNativeControlTarget(
     const keys = [...target.searchParams.keys()]
     return method === 'GET' && keys.length === (operation === 'diff' ? 2 : 1)
       && keys.includes('path') && (operation !== 'diff' || keys.includes('view'))
+  }
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chats\/[A-Za-z0-9_-]{1,128}\/conversation(?:\/(?:local|provider))?$/.test(path)) {
+    return method === 'DELETE' && !target.search
   }
   const syncedSideChat = /^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chat(?:\/(?:requests\/)?[A-Za-z0-9_-]{1,128})?$/.exec(path)
   if (syncedSideChat) {
