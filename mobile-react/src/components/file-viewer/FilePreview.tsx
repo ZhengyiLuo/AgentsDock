@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, Sty
 import { WebView } from 'react-native-webview'
 import { AlertCircle, Code2, Download, Eye, FileQuestion, RefreshCw, RotateCcw, Save, Columns2 } from 'lucide-react-native'
 import { MobileCodeEditor, type MobileCodeEditorController, type MobileCodeEditorSnapshot } from '../../editor/MobileCodeEditor'
+import { EditorKeyboardButton } from '../../editor/MobileCodeEditorToolbar'
 import {
   defaultWorkspaceMarkdownMode,
   MARKDOWN_LIVE_PREVIEW_MAX_BYTES,
@@ -68,6 +69,10 @@ export interface FilePreviewProps {
 export function FilePreview({ name, path, contentType, size, layout, previewURL, fallbackPreviewURL, headers, loadText, saveText, maxEditableBytes, loadLocalPreview, onDirtyChange, onEditControllerChange, onTextSaved, imageViewer, onDownload }: FilePreviewProps) {
   const colors = usePalette()
   const kind = mobileFileViewerKind(name, contentType)
+  // A successful save can change the revisioned media URL/loader while newer
+  // typing is still in the editor. Only media previews depend on that metadata.
+  const mediaPreviewURL = kind === 'text' || kind === 'markdown' ? undefined : previewURL
+  const loadPDF = kind === 'pdf' ? loadLocalPreview : undefined
   const textLimit = mobileTextPreviewLimit(layout)
   const serverTextLimit = typeof maxEditableBytes === 'number' && Number.isFinite(maxEditableBytes) && maxEditableBytes > 0 ? maxEditableBytes : textLimit
   // A mounted file keeps one limit. Responsive layout or late capability
@@ -81,7 +86,7 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
-  const [draftState, setDraftState] = useState({ dirty: false, utf8Bytes: 0, lines: 1, hasNull: false })
+  const [draftState, setDraftState] = useState({ dirty: false, utf8Bytes: 0, hasNull: false })
   const [markdownMode, setMarkdownMode] = useState<WorkspaceMarkdownMode>('source')
   const [markdownPreview, setMarkdownPreview] = useState('')
   const [saving, setSaving] = useState(false)
@@ -95,6 +100,7 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
   const editorRef = useRef<MobileCodeEditorController>(null)
   const editorReadyRef = useRef(false)
   const fallbackEditorRef = useRef<TextInput>(null)
+  const [fallbackFocused, setFallbackFocused] = useState(false)
   // The editor's document prop is an initialization/replacement input, not the
   // server's latest clean baseline. Keep it stable while a save acknowledges
   // an older snapshot so a React render cannot replace newer in-flight typing.
@@ -123,13 +129,11 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
     const nextDirty = Boolean(authoritative && value !== authoritative.content)
     const next = {
       dirty: nextDirty,
-      utf8Bytes: metadata?.utf8Bytes ?? utf8ByteLength(value),
-      lines: metadata?.lines ?? countLines(value),
+      utf8Bytes: metadata?.utf8Bytes ?? (!nextDirty ? authoritative?.size : undefined) ?? utf8ByteLength(value),
       hasNull: value.includes('\0'),
     }
     setDraftState(current => current.dirty === next.dirty
       && current.utf8Bytes === next.utf8Bytes
-      && current.lines === next.lines
       && current.hasNull === next.hasNull ? current : next)
     onDirtyChange?.(nextDirty)
     if (kind === 'markdown' && markdownModeRef.current === 'split' && next.utf8Bytes <= MARKDOWN_LIVE_PREVIEW_MAX_BYTES) {
@@ -160,7 +164,7 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
     editorDocumentValueRef.current = ''
     setText(null)
     setLocalPreview(null)
-    setActivePreviewURL(previewURL)
+    setActivePreviewURL(mediaPreviewURL)
     setError('')
     setEditing(false)
     setMarkdownMode('source')
@@ -183,9 +187,9 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
           // thread before the user can reach the editor or dismiss the modal.
           setEditing(workspaceTextIsDirectlyEditable(value, Boolean(saveText), effectiveTextLimit))
           if (kind === 'markdown') {
-            const bytes = utf8ByteLength(value.content)
-            setMarkdownPreview(value.content)
-            setMarkdownMode(defaultWorkspaceMarkdownMode(layoutRef.current, bytes))
+            const mode = defaultWorkspaceMarkdownMode(layoutRef.current, value.size ?? utf8ByteLength(value.content))
+            if (mode === 'split') setMarkdownPreview(value.content)
+            setMarkdownMode(mode)
           }
         }
       }).catch(cause => {
@@ -193,9 +197,9 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
       }).finally(() => {
         if (current) setLoading(false)
       })
-    } else if (kind === 'pdf' && loadLocalPreview) {
+    } else if (loadPDF) {
       setLoading(true)
-      void loadLocalPreview().then(value => {
+      void loadPDF().then(value => {
         if (current) setLocalPreview(value)
       }).catch(cause => {
         if (current) setError(viewerErrorMessage(cause))
@@ -206,7 +210,7 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
       setLoading(false)
     }
     return () => { current = false }
-  }, [effectiveTextLimit, kind, loadLocalPreview, loadText, previewURL, revision, tooLargeForText, updateDraft, updateSaveRequiresReload])
+  }, [effectiveTextLimit, kind, loadPDF, loadText, mediaPreviewURL, revision, tooLargeForText, updateDraft, updateSaveRequiresReload])
 
   useEffect(() => {
     setMarkdownMode(current => workspaceMarkdownModeForLayout(current, layout))
@@ -218,10 +222,10 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
     return Boolean(
       authoritative?.revision
         && saveText
+        && currentDraft !== authoritative.content
         && workspaceTextIsDirectlyEditable(authoritative, true, effectiveTextLimit)
         && !saveRequiresReloadRef.current
         && !saveInFlight.current
-        && currentDraft !== authoritative.content
         && !currentDraft.includes('\0')
         && utf8ByteLength(currentDraft) <= effectiveTextLimit,
     )
@@ -416,7 +420,11 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
     return uri ? { uri, headers: localPreview ? undefined : headers } : null
   }, [headers, localPreview, previewURL])
 
-  if (loading) return <View style={styles.center}><ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }} localize>Opening {name}…</Text></View>
+  // Start WebKit while the workspace request is in flight. The engine only
+  // receives a document after its contents and write permissions are verified.
+  const openingEditableText = !text && !error && !tooLargeForText && Boolean(loadText && saveText)
+    && (kind === 'text' || kind === 'markdown')
+  if (loading && !text && !openingEditableText) return <View style={styles.center}><ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }} localize>Opening {name}…</Text></View>
   if (error) return <PreviewProblem title="Could not open file" message={error} onRetry={() => setRevision(value => value + 1)} onDownload={onDownload} />
   if (tooLargeForText) return <PreviewProblem title="Preview is memory bounded" message={`${name} is larger than the ${formatLimit(effectiveTextLimit)} ${layout === 'pad' ? 'iPad' : 'iPhone'} text preview limit.`} onDownload={onDownload} />
 
@@ -461,7 +469,7 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
       style={{ backgroundColor: colors.background }}
     />
   }
-  if ((kind === 'markdown' || kind === 'text') && text) {
+  if ((kind === 'markdown' || kind === 'text') && (text || openingEditableText)) {
     const plainTextEditor = <TextInput
       key={`${fallbackRevision}:plain`}
       ref={fallbackEditorRef}
@@ -474,6 +482,8 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
       spellCheck={false}
       defaultValue={draftRef.current}
       onChangeText={updateDraft}
+      onFocus={() => setFallbackFocused(true)}
+      onBlur={() => setFallbackFocused(false)}
       textAlignVertical="top"
       style={[styles.editor, layout === 'pad' && styles.editorPad, { color: colors.text, backgroundColor: colors.background }]}
     />
@@ -495,14 +505,16 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
             </>
           : null}
       </View> : null}
-      {editing ? <View style={[styles.editorPanes, layout === 'pad' && effectiveMarkdownMode === 'split' && styles.editorPanesSplit]}>
+      {editing || openingEditableText ? <View style={[styles.editorPanes, layout === 'pad' && effectiveMarkdownMode === 'split' && styles.editorPanesSplit]}>
         <View
-          pointerEvents={markdownPanes.source ? 'auto' : 'none'}
-          accessibilityElementsHidden={!markdownPanes.source}
-          importantForAccessibility={markdownPanes.source ? 'auto' : 'no-hide-descendants'}
+          pointerEvents={markdownPanes.source && !openingEditableText ? 'auto' : 'none'}
+          accessibilityElementsHidden={!markdownPanes.source || openingEditableText}
+          importantForAccessibility={markdownPanes.source && !openingEditableText ? 'auto' : 'no-hide-descendants'}
           style={[styles.editorSourcePane, !markdownPanes.source && styles.hiddenEditorPane]}
         >
           <MobileCodeEditor
+            key={revision}
+            documentPending={openingEditableText}
             ref={editorRef}
             testID="workspace-file-editor"
             path={path ?? name}
@@ -514,23 +526,28 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
             onStatusChange={handleEditorStatus}
             onLimitExceeded={handleEditorLimit}
             onError={cause => setSaveError(viewerErrorMessage(cause))}
-            renderFallback={() => plainTextEditor}
+            renderFallback={() => <>
+              <View style={[styles.fallbackTools, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <EditorKeyboardButton focused={fallbackFocused} onFocus={() => fallbackEditorRef.current?.focus()} onDismiss={blurEditor} />
+              </View>
+              {plainTextEditor}
+            </>}
           />
         </View>
-        {kind === 'markdown' ? <ScrollView
+        {openingEditableText ? <View style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: colors.background }]}>
+          <ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }} localize>Opening {name}…</Text>
+        </View> : null}
+        {kind === 'markdown' && markdownPanes.preview ? <ScrollView
           testID="workspace-markdown-live-preview"
-          pointerEvents={markdownPanes.preview ? 'auto' : 'none'}
-          accessibilityElementsHidden={!markdownPanes.preview}
-          importantForAccessibility={markdownPanes.preview ? 'auto' : 'no-hide-descendants'}
-          style={[styles.markdownPreviewPane, !markdownPanes.preview && styles.hiddenEditorPane, layout === 'pad' && effectiveMarkdownMode === 'split' && [styles.markdownPreviewSplit, { borderColor: colors.border }]]}
+          style={[styles.markdownPreviewPane, layout === 'pad' && effectiveMarkdownMode === 'split' && [styles.markdownPreviewSplit, { borderColor: colors.border }]]}
           contentContainerStyle={[styles.document, layout === 'pad' && styles.documentPad]}
         ><MarkdownContent value={markdownPreview} /></ScrollView> : null}
       </View> : kind === 'markdown' ? <ScrollView testID="file-viewer-markdown" style={styles.scroll} contentContainerStyle={[styles.document, layout === 'pad' && styles.documentPad]}>
-        {text.truncated ? <TruncationNotice /> : null}
-        <MarkdownContent value={text.content} />
+        {text?.truncated ? <TruncationNotice /> : null}
+        <MarkdownContent value={text?.content ?? ''} />
       </ScrollView> : <ScrollView testID="file-viewer-text" style={styles.scroll} contentContainerStyle={[styles.document, layout === 'pad' && styles.documentPad]}>
-        {text.truncated ? <TruncationNotice /> : null}
-        <SelectableText selectable uiTextView style={[styles.code, { color: colors.text, backgroundColor: colors.surface }]}>{text.content}</SelectableText>
+        {text?.truncated ? <TruncationNotice /> : null}
+        <SelectableText selectable uiTextView style={[styles.code, { color: colors.text, backgroundColor: colors.surface }]}>{text?.content}</SelectableText>
       </ScrollView>}
     </View>
   }
@@ -610,12 +627,6 @@ function workspaceSaveRequiresReload(cause: unknown): boolean {
 
 function formatLimit(bytes: number): string { return `${Math.round(bytes / (1024 * 1024))} MiB` }
 
-function countLines(value: string): number {
-  let lines = 1
-  for (let index = 0; index < value.length; index += 1) if (value.charCodeAt(index) === 10) lines += 1
-  return lines
-}
-
 function withEditorCheckpointTimeout<T>(checkpoint: Promise<T>, timeoutMs = 900): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Editor checkpoint timed out.')), timeoutMs)
@@ -642,6 +653,7 @@ const styles = StyleSheet.create({
   editorPad: { paddingHorizontal: 24, paddingVertical: 20 },
   editorPanes: { flex: 1, minHeight: 0 },
   editorPanesSplit: { flexDirection: 'row' },
+  fallbackTools: { flexDirection: 'row', justifyContent: 'flex-end', borderBottomWidth: StyleSheet.hairlineWidth },
   editorSourcePane: { flex: 1, minWidth: 0, minHeight: 0 },
   markdownPreviewPane: { flex: 1, minWidth: 0, minHeight: 0 },
   markdownPreviewSplit: { borderLeftWidth: StyleSheet.hairlineWidth },

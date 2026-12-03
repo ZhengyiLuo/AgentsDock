@@ -22,6 +22,12 @@ const aliases = new Map(Object.entries({
   '@expo/ui/community/menu': 'tests/component-mocks/expo-menu.ts',
 }).map(([name, path]) => [name, resolve(projectRoot, path)]))
 
+if (process.argv.includes('--mock-file-editor')) {
+  const editorMocks = resolve(projectRoot, 'tests/component-mocks/file-editor.ts')
+  for (const name of ['react-native-webview', 'expo-image', '../FullscreenImageViewer', '../SelectableText', '../MarkdownContent']) aliases.set(name, editorMocks)
+  for (const name of ['expo-localization', '@react-native-async-storage/async-storage']) aliases.set(name, resolve(projectRoot, 'tests/file-transfer-mocks.tsx'))
+}
+
 try {
   await build({
     absWorkingDir: projectRoot,

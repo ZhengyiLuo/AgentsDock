@@ -251,6 +251,15 @@ jobs:
           node scripts/run-history-tests.mjs src/store/useAppStore.address-fallback.test.ts --native-mocks
           node scripts/run-history-tests.mjs src/store/useAppStore.server-removal.test.ts --native-mocks
         working-directory: mobile-react
+      - name: Verify the bundled file editor and keyboard controls
+        working-directory: mobile-react
+        env:
+          CHROME_BIN: google-chrome
+        run: |
+          node scripts/embed-code-editor.mjs --check
+          node --test tests/code-editor-bootstrap.test.mjs
+          node scripts/run-component-tests.mjs tests/workspace-editor-opening.test.tsx --mock-file-editor
+          node scripts/run-component-tests.mjs tests/workspace-editor-keyboard.test.tsx --mock-file-editor
       - name: Verify media actions and native integration contracts
         run: |
           pnpm test:downloads
