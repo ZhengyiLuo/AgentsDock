@@ -95,7 +95,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         self.assertEqual(MOD.NPM_BASELINE_TARGETS, {
             "stable108": ("1.0.9",), "beta1085": ("1.0.9",),
             "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12"),
+            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12"),
         })
         args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True, candidate_server_linux=False,
                                   baseline_profile="beta1101", baseline_npm_directory=Path("/runner/baseline"),
@@ -1379,7 +1379,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
 
     def test_root_normalization_contract_binds_both_exact_archives_and_source(self):
         changes = (None, "source", "version", "name", "archive", "hash", "coupled-archive-descriptor", "reviewed-policy", "canonical-source")
-        for version, change in ((version, change) for version in ("1.0.12-beta.12",) for change in changes):
+        for version, change in ((version, change) for version in ("1.0.12-beta.12", "1.0.12-beta.13") for change in changes):
             with self.subTest(version=version, change=change), tempfile.TemporaryDirectory() as temporary:
                 args, fixture, receipt, config, stage, uv, env = self.staging_case(Path(temporary).resolve(), version)
                 manifest = args.bundle / "legacy/agents-server-manifest.json"
@@ -1460,7 +1460,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         # or an unreviewed future beta. Their frozen branches retain old pins.
         for version in ("1.0.8-beta.5", "1.0.9", "1.0.9-beta.1", "1.0.13", "1.0.10-beta.7",
                         "1.0.10-beta.1", "1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4",
-                        "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10", "1.0.11-beta.1", "1.0.11-beta.2", "1.0.11-beta.3", "1.0.11-beta.13", "1.0.11-beta.12", "1.0.11", "1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.4", "1.0.12-beta.8", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.11", "1.0.12-beta.13", "1.0.12"):
+                        "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10", "1.0.11-beta.1", "1.0.11-beta.2", "1.0.11-beta.3", "1.0.11-beta.13", "1.0.11-beta.12", "1.0.11", "1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.4", "1.0.12-beta.8", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.11", "1.0.12-beta.14", "1.0.12"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
                 args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version)
                 with self.assertRaisesRegex(RuntimeError, "not the reviewed exact implementation"):
@@ -1470,7 +1470,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                 args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version)
                 with self.assertRaisesRegex(RuntimeError, "exact accepted source/version"):
                     MOD.root_normalization_contract(args.bundle, receipt)
-        for version in ("1.0.12-beta.12",):
+        for version in ("1.0.12-beta.12", "1.0.12-beta.13"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
                 args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version)
                 self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt), MOD.BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256)

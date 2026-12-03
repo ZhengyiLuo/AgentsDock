@@ -876,7 +876,7 @@ test('beta.9 replay preserves reviewed incumbent routing', () => {
   assert.throws(() => replayBaselineMetadata('1.0.12-beta.7', '1.0.12-beta.9', true))
 })
 
-test('beta.12 replay retains the exact reviewed incumbent set', () => {
-  for (const baseline of ['1.0.6', '1.0.11', '1.0.12-beta.6']) assert.deepEqual(replayBaselineMetadata(baseline, '1.0.12-beta.12', true), replayBaselineMetadata(baseline, '1.0.12-beta.10', true))
-  for (const baseline of ['1.0.10', '1.0.12-beta.5', '1.0.12-beta.7']) assert.throws(() => replayBaselineMetadata(baseline, '1.0.12-beta.12', true))
+for (const version of ['1.0.12-beta.12', '1.0.12-beta.13']) test(`${version} replay retains the exact reviewed incumbent set`, () => {
+  for (const baseline of ['1.0.6', '1.0.11', '1.0.12-beta.6']) assert.deepEqual(replayBaselineMetadata(baseline, version, true), replayBaselineMetadata(baseline, '1.0.12-beta.10', true))
+  for (const baseline of ['1.0.10', '1.0.12-beta.5', '1.0.12-beta.7']) assert.throws(() => replayBaselineMetadata(baseline, version, true))
 })
