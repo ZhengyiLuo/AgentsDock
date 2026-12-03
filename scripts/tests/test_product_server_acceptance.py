@@ -95,7 +95,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         self.assertEqual(MOD.NPM_BASELINE_TARGETS, {
             "stable108": ("1.0.9",), "beta1085": ("1.0.9",),
             "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12"),
+            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12"),
         })
         args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True, candidate_server_linux=False,
                                   baseline_profile="beta1101", baseline_npm_directory=Path("/runner/baseline"),

@@ -422,6 +422,10 @@ test('completed production coordinator and actual new service must agree', () =>
 test('rendered server status must match actual offline/current semantics', () => {
   const rows = [{ name: 'Acceptance legacy server', description: 'Cannot connect; reconnect to resume.', phaseLabel: 'Reconnect to resume' }]
   assert.deepEqual(assertVisibleCoordinatedRow(rows, 'offline'), rows[0])
+  const current = [{ name: 'Acceptance legacy server', versionLabel: 'AgentsServer 1.0.12-beta.13', phaseLabel: 'Up to date' }]
+  assert.deepEqual(assertVisibleCoordinatedRow(current, 'current', '1.0.12-beta.13'), current[0])
+  assert.throws(() => assertVisibleCoordinatedRow(current, 'current', '1.0.12-beta.12'))
+  assert.throws(() => assertVisibleCoordinatedRow(current, 'offline', '1.0.12-beta.13'))
   assert.doesNotThrow(() => assertVisibleCoordinatedRow([{ ...rows[0], phaseLabel: 'Up to date' }], 'current'))
   for (const values of [[], [...rows, ...rows], [{ ...rows[0], name: 'Other server' }],
     [{ ...rows[0], description: '' }], [{ ...rows[0], phaseLabel: 'Failed' }]]) {
@@ -754,4 +758,11 @@ for (const version of ['1.0.12-beta.12', '1.0.12-beta.13']) test(`${version} exp
     {initialTrack: 'stable', installedTrack: 'beta', switchToBeta: true})
   assert.equal(requiresServerBeforeApp(version, '1.0.12-beta.6', 'beta1126'), true)
   assert.throws(() => desktopJourney(version, '1.0.12-beta.4', 'beta1124'))
+})
+
+test('the released beta.12 subscriber prepares its server before installing beta.13', () => {
+  assert.deepEqual(desktopJourney('1.0.12-beta.13', '1.0.12-beta.12', 'beta11212'),
+    {initialTrack: 'beta', installedTrack: 'beta', switchToBeta: false})
+  assert.equal(requiresServerBeforeApp('1.0.12-beta.13', '1.0.12-beta.12', 'beta11212'), true)
+  assert.throws(() => desktopJourney('1.0.12-beta.13', '1.0.12-beta.6', 'beta11212'))
 })

@@ -68,7 +68,18 @@ export const BETA1101_BASELINE = Object.freeze({
     archiveSha256: '050ddc103670df77b3fe31236cd119c71d7b933e0948b7cf85f92afe2ce2056b', archiveBytes: 3727576 })
 })
 
+const BETA11212_BASELINE = Object.freeze({
+  desktop: Object.freeze({ version: '1.0.12-beta.12', buildNumber: '1284', track: 'beta', repository: 'AgentsDock',
+    sourceSha: 'b330de5ae3ed89a5763c505d6485270197f7181a', checksumSha256: 'c14d3d795d7a95e472ee70cade3ff039c90d2272877e2dfa9a9d6358b7a8e208',
+    zipSha256: '980d5997cd33b79fbcdbdf252d3611f668afe6e6e0d5e4b23839df06bcfd30cf', metadataSha256: '7f31958f059ea49dfc38048dc00d7076726ea11ff0dedb49fc927ab635c5c783' }),
+  subscription: 'beta',
+  server: Object.freeze({ version: '1.0.12-beta.12', track: 'beta', sourceSha: 'b330de5ae3ed89a5763c505d6485270197f7181a',
+    manifestSha256: '693e3f31a2f95bc5514f1804e11230805ed1407906d9c9c6f3657c429da78829', signatureSha256: '2364375a04c574519ece67749236ba176fa8e146c362c73664756bb088268f27',
+    archiveSha256: '222107e54ec3ed57d66f9d9c7f8f53ac878e3341793c61d48d7858c09e890909', archiveBytes: 3957376 })
+})
+
 export function candidateBaselineProfile(name, candidateVersion) {
+  if (candidateVersion === '1.0.12-beta.13' && name === 'beta11212') return BETA11212_BASELINE
   if (candidateVersion === '1.0.12') {
     assert(Object.hasOwn(BETA1127_BASELINES, name), 'Unknown stable 1.0.12 baseline profile')
     return BETA1127_BASELINES[name]

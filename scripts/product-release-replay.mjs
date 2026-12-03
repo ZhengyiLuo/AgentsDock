@@ -38,6 +38,7 @@ export function replayBaselineMetadata(baselineVersion, candidateVersion, candid
   need(!beta || (candidate && (candidateVersion === '1.0.9' && baselineVersion === '1.0.8-beta.5'
     || (BETA1101_CANDIDATE_VERSIONS.includes(candidateVersion) || candidateVersion === '1.0.10') && baselineVersion === '1.0.10-beta.1'
     || ['1.0.11', '1.0.12-beta.1'].includes(candidateVersion) && baselineVersion === '1.0.11-beta.12'
+    || candidateVersion === '1.0.12-beta.13' && baselineVersion === '1.0.12-beta.12'
     || candidateVersion === '1.0.12-beta.2' && baselineVersion === '1.0.12-beta.1'
     || candidateVersion === '1.0.12-beta.3' && baselineVersion === '1.0.12-beta.2'
     || ['1.0.12-beta.5', '1.0.12-beta.6'].includes(candidateVersion) && baselineVersion === '1.0.12-beta.4'
@@ -57,7 +58,7 @@ export function replayBaselineMetadata(baselineVersion, candidateVersion, candid
     'Beta 1.0.12-beta.3 requires an independently pinned desktop baseline.')
   if (candidate && ['1.0.12-beta.5', '1.0.12-beta.6'].includes(candidateVersion)) need(['1.0.6', '1.0.11', '1.0.12-beta.4'].includes(baselineVersion),
     `Beta ${candidateVersion} requires an independently pinned desktop baseline.`)
-  if (candidate && ['1.0.12-beta.7', '1.0.12-beta.8', '1.0.12-beta.9', '1.0.12-beta.10', '1.0.12-beta.12', '1.0.12-beta.13', '1.0.12'].includes(candidateVersion)) need(['1.0.6', '1.0.11', '1.0.12-beta.6'].includes(baselineVersion),
+  if (candidate && ['1.0.12-beta.7', '1.0.12-beta.8', '1.0.12-beta.9', '1.0.12-beta.10', '1.0.12-beta.12', '1.0.12-beta.13', '1.0.12'].includes(candidateVersion)) need(['1.0.6', '1.0.11', '1.0.12-beta.6'].includes(baselineVersion) || (candidateVersion === '1.0.12-beta.13' && baselineVersion === '1.0.12-beta.12'),
     'This 1.0.12 candidate requires an independently pinned desktop baseline.')
   return { track: beta ? 'beta' : 'stable', metadata: `${beta ? 'beta' : 'latest'}-mac.yml`, prerelease: beta }
 }
@@ -470,6 +471,7 @@ async function createReplay({ receiptPath, acceptedReceiptSha256, preparationRun
     }
     if (candidate && ['1.0.12-beta.7', '1.0.12-beta.8', '1.0.12-beta.9', '1.0.12-beta.10', '1.0.12-beta.12', '1.0.12-beta.13', '1.0.12'].includes(receipt.version)) {
       if (baselineVersion === '1.0.6') await verifyBaselineDesktop('stable108', baselineDesktopDirectory, '1.0.9')
+      else if (baselineVersion === '1.0.12-beta.12') await verifyBaselineDesktop('beta11212', baselineDesktopDirectory, receipt.version)
       else await verifyBaselineDesktop(baselineVersion === '1.0.11' ? 'stable111' : 'beta1126', baselineDesktopDirectory, receipt.version)
     }
     if (candidate && receipt.version === '1.0.11') {
