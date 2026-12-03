@@ -3003,15 +3003,29 @@ export class AgentServerClient {
       throw error
     }
     if (!response.ok) {
-      let detail = `${response.status} ${response.statusText}`
+      let detail = `${response.status} ${response.statusText}`.trim()
       let rawDetail: unknown
+      const unavailableSend = response.status === 503 && init.method === 'POST' && /^\/api\/sessions\/[^/]+\/turns$/.test(path)
+      let executionUnavailable = false
       try {
-        const body = (maxResponseBytes == null
-          ? await response.json()
-          : await boundedJSONResponse(response, maxResponseBytes)) as { detail?: unknown }
-        rawDetail = body.detail
-        detail = formatServerDetail(body.detail, detail)
+        if (unavailableSend && maxResponseBytes == null && response.headers?.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/plain') {
+          const text = (await response.text()).trim()
+          executionUnavailable = text === 'Execution service unavailable'
+          if (executionUnavailable) detail = '503 Execution service unavailable'
+          else rawDetail = JSON.parse(text)?.detail
+        } else {
+          const body = (maxResponseBytes == null
+            ? await response.json()
+            : await boundedJSONResponse(response, maxResponseBytes)) as { detail?: unknown }
+          rawDetail = body.detail
+        }
+        detail = formatServerDetail(rawDetail, detail)
       } catch { /* keep HTTP status */ }
+      if (unavailableSend) {
+        appLog('transport', 'turn submission received HTTP 503', {
+          origin: target.origin, path: target.pathname, durationMs: Math.round(performance.now() - started), executionUnavailable
+        })
+      }
       throw new ServerError(response.status, detail, rawDetail)
     }
     if (response.status === 204) return undefined as T

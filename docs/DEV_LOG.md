@@ -1,5 +1,10 @@
 # Public development log
 
+## 2026-12-02 — Desktop message delivery during server outages
+
+- When Send receives an HTTP 503 without a more specific error, the desktop app shows one delivery notice beside the draft. Retrying an unchanged message uses the original request ID. Structured provider errors retain their own messages.
+- An offscreen Electron check reproduced the previous duplicate warnings, then exercised the fix with an authenticated disposable server returning the gateway's plain-text 503. The draft remained editable, no automatic resend occurred, and one manual retry sent the original request ID. This exercised failed delivery and retry through HTTP without invoking a live provider.
+
 ## 2026-12-02 — Show interrupted context compaction accurately on desktop
 
 When a Codex turn stops during compaction, the desktop timeline now marks the interruption with a pause icon. An actual failure shows a warning that expands to the provider’s reason when available. A manual compaction’s diagnostic and completion share a single timeline entry. The composer continues to show errors from the chat turn itself.
