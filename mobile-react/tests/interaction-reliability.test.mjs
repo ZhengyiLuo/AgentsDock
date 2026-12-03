@@ -856,7 +856,7 @@ test('workspace file editing is revision-safe, keyboard-safe, and protects dirty
   assert.match(filePreview, /^import \{ MobileCodeEditor, type MobileCodeEditorController, type MobileCodeEditorSnapshot \} from '\.\.\/\.\.\/editor\/MobileCodeEditor'/m)
   assert.doesNotMatch(filePreview, /lazy\(\(\) => import\('\.\.\/\.\.\/editor\/MobileCodeEditor'\)/)
   assert.doesNotMatch(filePreview, /<Suspense/)
-  assert.match(filePreview, /renderFallback=\{\(\) => plainTextEditor\}/)
+  assert.match(filePreview, /renderFallback=\{\(\) => <>[\s\S]*?<EditorKeyboardButton[\s\S]*?\{plainTextEditor\}/)
   assert.match(filePreview, /const editorReadyRef = useRef\(false\)/)
   assert.match(filePreview, /const handleEditorStatus = useCallback\(\(status: \{ fallback: boolean; ready: boolean \}\) => \{\s+editorReadyRef\.current = status\.ready/)
   assert.match(filePreview, /catch \(cause\) \{\s+const latestSnapshot = acceptEditorSnapshot\(controller\.getSnapshot\(\)\)[\s\S]*?if \(!editorReadyRef\.current && !latestSnapshot\.dirty && !hasUnsavedChanges\(\)\) return true[\s\S]*?onDirtyChange\?\.\(true\)\s+return false/)

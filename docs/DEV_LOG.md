@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-02 — Repair the mobile workspace editor
+
+Opening a writable text file starts the editor while the file downloads. The bundled editor now initializes its search extension before constructing CodeMirror. Source view skips hidden Markdown rendering, and a media revision update preserves typing already in progress. A fixed keyboard button in the editor also dismisses the keyboard from Find and Replace and the plain-text fallback.
+
 ## 2026-12-02 — Accept the paired beta.13 desktop and server build
 
 - Accepted `1.0.12-beta.13`, desktop build 1285, from [the release integration](https://github.com/ZhengyiLuo/AgentsDock/pull/199), source `da1e6da5c09e524354cf6ab24ee3c934883f9d52`. [Desktop preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47020654971) verified universal macOS, Windows x64, and Linux x64 and ARM64. The Mac app is Developer ID signed and notarized. Windows installers are unsigned. The 16-asset checksum inventory is `a7d4e22db2013ae6fd4f44559c598868e5dfba91d1f36fbc761da4ce403c5f43`.

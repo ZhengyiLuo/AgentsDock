@@ -1,11 +1,13 @@
 import { useState, type ComponentType } from 'react'
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { useKeyboardState } from 'react-native-keyboard-controller'
 import {
   ChevronsDownUp,
   ChevronsUpDown,
   Ellipsis,
   FoldVertical,
   Keyboard,
+  KeyboardOff,
   LocateFixed,
   Minus,
   Palette,
@@ -17,6 +19,8 @@ import {
   UnfoldVertical,
 } from 'lucide-react-native'
 import { Text } from '../components/AppText'
+import { translate } from '../i18n'
+import { useLanguageStore } from '../store/useLanguageStore'
 import { usePalette } from '../theme'
 import type { CodeEditorExecuteAction } from './codeEditorProtocol'
 import {
@@ -35,7 +39,9 @@ interface MobileCodeEditorToolbarProps {
   appearance: EditorAppearance
   onAppearanceChange: (appearance: EditorAppearance) => void
   onExecute: (action: CodeEditorExecuteAction) => void
+  focused: boolean
   onFocus: () => void
+  onDismissKeyboard: () => void
 }
 
 export function MobileCodeEditorToolbar({
@@ -45,7 +51,9 @@ export function MobileCodeEditorToolbar({
   appearance,
   onAppearanceChange,
   onExecute,
+  focused,
   onFocus,
+  onDismissKeyboard,
 }: MobileCodeEditorToolbarProps) {
   const colors = usePalette()
   const [expanded, setExpanded] = useState(false)
@@ -103,24 +111,31 @@ export function MobileCodeEditorToolbar({
   </>
 
   return <View testID="code-editor-toolbar" style={[styles.root, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-    <ScrollView
-      horizontal
-      keyboardShouldPersistTaps="always"
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.row}
-    >
-      {historyAndSearch}
-      {compact ? <ToolButton
-        icon={Ellipsis}
-        label={expanded ? 'Hide editor tools' : 'Show more editor tools'}
-        testID="code-editor-more"
-        selected={expanded}
-        onPress={() => setExpanded(value => !value)}
-      /> : null}
-      {!compact ? folding : null}
-      {!compact ? appearanceControls : null}
-      <ToolButton icon={Keyboard} label="Focus editor keyboard" testID="code-editor-focus" disabled={disabled} onPress={onFocus} />
-    </ScrollView>
+    <View style={styles.primaryRow}>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="always"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.row}
+      >
+        {historyAndSearch}
+        {compact ? <ToolButton
+          icon={Ellipsis}
+          label={expanded ? 'Hide editor tools' : 'Show more editor tools'}
+          testID="code-editor-more"
+          selected={expanded}
+          onPress={() => setExpanded(value => !value)}
+        /> : null}
+        {!compact ? folding : null}
+        {!compact ? appearanceControls : null}
+      </ScrollView>
+      <EditorKeyboardButton
+        focused={focused}
+        disabled={disabled}
+        onFocus={onFocus}
+        onDismiss={onDismissKeyboard}
+      />
+    </View>
     {compact && expanded ? <ScrollView
       horizontal
       keyboardShouldPersistTaps="always"
@@ -131,6 +146,33 @@ export function MobileCodeEditorToolbar({
       {appearanceControls}
     </ScrollView> : null}
   </View>
+}
+
+export function EditorKeyboardButton({ focused, disabled = false, onFocus, onDismiss }: {
+  focused: boolean
+  disabled?: boolean
+  onFocus: () => void
+  onDismiss: () => void
+}) {
+  const colors = usePalette()
+  // The software keyboard can also belong to CodeMirror's Find/Replace inputs.
+  const keyboardVisible = useKeyboardState(state => state.isVisible)
+  const hide = focused || keyboardVisible
+  const locale = useLanguageStore(state => state.locale)
+  const label = translate(hide ? 'Hide keyboard' : 'Show keyboard', locale)
+  const Icon = hide ? KeyboardOff : Keyboard
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={label}
+    accessibilityState={{ disabled }}
+    testID={hide ? 'code-editor-hide-keyboard' : 'code-editor-focus'}
+    disabled={disabled}
+    onPress={hide ? onDismiss : onFocus}
+    style={({ pressed }) => [styles.keyboardButton, { borderColor: colors.border, opacity: disabled ? 0.32 : pressed ? 0.6 : 1 }]}
+  >
+    <Icon size={19} color={hide ? colors.blue : colors.muted} strokeWidth={1.8} />
+    {hide ? <Text style={[styles.keyboardLabel, { color: colors.blue }]}>{label}</Text> : null}
+  </Pressable>
 }
 
 function ToolButton({
@@ -175,6 +217,19 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  primaryRow: { flexDirection: 'row', alignItems: 'center' },
+  keyboardButton: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+  },
+  keyboardLabel: { fontSize: 12, fontWeight: '600' },
   row: {
     minHeight: 42,
     paddingHorizontal: 4,

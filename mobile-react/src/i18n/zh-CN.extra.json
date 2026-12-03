@@ -1,4 +1,6 @@
 {
+  "Hide keyboard": "收起键盘",
+  "Show keyboard": "显示键盘",
   "No selectable models.": "暂无可选模型。",
   "Default": "默认",
   "This model is not compatible with this Custom API connection.": "此模型与当前自定义 API 连接不兼容。",

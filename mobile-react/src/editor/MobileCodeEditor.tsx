@@ -19,6 +19,7 @@ import {
 } from 'react-native'
 import WebView, { type WebViewMessageEvent } from 'react-native-webview'
 import { Text } from '../components/AppText'
+import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { usePalette } from '../theme'
 import { CODE_EDITOR_HTML } from './codeEditorAssets'
 import { codeEditorLanguage, type CodeEditorLanguageDefinition } from './codeEditorLanguage'
@@ -118,6 +119,7 @@ export type SyntaxEditorController = MobileCodeEditorController
 export interface MobileCodeEditorProps {
   value: string
   path: string
+  documentPending?: boolean
   readOnly?: boolean
   maxBytes?: number
   initialViewState?: CodeEditorViewState
@@ -159,6 +161,7 @@ export class MobileCodeEditorAckError extends Error {
 export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCodeEditorProps>(function MobileCodeEditor({
   value,
   path,
+  documentPending = false,
   readOnly = false,
   maxBytes = 0,
   initialViewState,
@@ -203,6 +206,8 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
   const pendingRequestsRef = useRef(new Map<string, PendingSnapshotRequest>())
   const engineInitializedRef = useRef(false)
   const initializationSentRef = useRef(false)
+  const documentPendingRef = useRef(documentPending)
+  const engineLoadSignaledRef = useRef(false)
   const initializationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const recoveryAttemptsRef = useRef(0)
   const recoveryStabilityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -315,6 +320,7 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
     const nextGeneration = activeWebViewGenerationRef.current + 1
     // Fence the retiring WebView synchronously. Native callbacks can arrive
     // before React commits the keyed replacement.
+    engineLoadSignaledRef.current = false
     activeWebViewGenerationRef.current = nextGeneration
     setWebViewKey(nextGeneration)
   }, [])
@@ -356,7 +362,8 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
   recoveryHandlerRef.current = startRecovery
 
   const sendInitialize = useCallback((): boolean => {
-    if (disposedRef.current || fallbackReasonRef.current || engineInitializedRef.current || initializationSentRef.current) return false
+    engineLoadSignaledRef.current = true
+    if (documentPendingRef.current || disposedRef.current || fallbackReasonRef.current || engineInitializedRef.current || initializationSentRef.current) return false
     const sent = postCommand(documentCommand('initialize'), nextRequestId('initialize'))
     if (sent) initializationSentRef.current = true
     return sent
@@ -365,7 +372,7 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
   const armInitializationTimeout = useCallback((generation: number) => {
     if (generation !== activeWebViewGenerationRef.current) return
     clearInitializationTimeout()
-    if (disposedRef.current || fallbackReasonRef.current || engineInitializedRef.current) return
+    if (documentPendingRef.current || disposedRef.current || fallbackReasonRef.current || engineInitializedRef.current) return
     initializationTimerRef.current = setTimeout(() => {
       initializationTimerRef.current = null
       if (generation !== activeWebViewGenerationRef.current || disposedRef.current || engineInitializedRef.current) return
@@ -592,6 +599,15 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
     if (engineInitializedRef.current) postCommand(documentCommand('replaceDocument'))
   }, [commitMirror, documentCommand, initialViewState, path, postCommand, value])
 
+  // Install the authoritative document in the mirror above before releasing a
+  // waiting WebView. A slow file request must not start the WebKit watchdog.
+  useEffect(() => {
+    if (documentPendingRef.current === documentPending) return
+    documentPendingRef.current = documentPending
+    if (!documentPending && engineLoadSignaledRef.current) sendInitialize()
+    armInitializationTimeout(webViewKey)
+  }, [armInitializationTimeout, documentPending, sendInitialize, webViewKey])
+
   const previousReadOnlyRef = useRef(readOnly)
   useEffect(() => {
     if (previousReadOnlyRef.current === readOnly) return
@@ -669,7 +685,12 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
       appearance={appearance}
       onAppearanceChange={next => updateAppearance(next)}
       onExecute={action => execute(action)}
+      focused={status.focused}
       onFocus={focus}
+      onDismissKeyboard={() => {
+        blur()
+        dismissAppKeyboard()
+      }}
     /> : null}
     <View style={styles.webViewHost}>
       <WebView
@@ -690,6 +711,7 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
         style={[styles.webView, { backgroundColor: colors.background }]}
         onLoadStart={() => {
           if (webViewKey !== activeWebViewGenerationRef.current) return
+          engineLoadSignaledRef.current = false
           engineInitializedRef.current = false
           initializationSentRef.current = false
           armInitializationTimeout(webViewKey)
