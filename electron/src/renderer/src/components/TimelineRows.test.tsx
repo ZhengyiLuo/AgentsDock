@@ -1971,6 +1971,64 @@ describe('timeline pin state', () => {
     expect(screen.getByText('Codex completed automatic context compaction.')).toBeVisible()
   })
 
+  it.each([
+    ['interrupted', 'Context compaction interrupted'],
+    ['canceled', 'Context compaction canceled'],
+    ['cancelled', 'Context compaction canceled'],
+    ['unrecognized', 'Context compaction status unknown']
+  ])('renders a neutral standalone and inline marker for %s compaction', (status, title) => {
+    const event: Event = {
+      id: 'receipt', seq: 2, ts: '2026-07-10T14:31:00Z', session_id: 'chat-1',
+      type: 'codex_compaction_completed', status, operation_id: 'compact-1',
+      error: status === 'interrupted' ? 'Stopped by the user.' : null
+    }
+    const marker: SystemItem = { kind: 'system', key: 'compact-1', id: 'compact-1', seq: 2, event }
+    const rowProps = { sessionId: 'chat-1', onFindFile: vi.fn(), pinnedItemIds: new Set<string>() }
+    const { rerender } = render(<TimelineRowView {...rowProps} item={marker} />)
+    expect(screen.getByText(title).closest('[data-event-id]')).not.toHaveClass('error')
+
+    const progress: ProgressItem = {
+      kind: 'progress', key: 'turn', id: 'turn', seq: 2,
+      active: true, startedAt: event.ts, events: [], lifecycle: [marker]
+    }
+    rerender(<TimelineRowView {...rowProps} item={progress} />)
+    fireEvent.click(screen.getByRole('button', { name: '1 status update' }))
+    expect(screen.getByText(title).closest('[data-event-id]')).not.toHaveClass('error')
+    expect(screen.queryByText('Context compaction failed')).not.toBeInTheDocument()
+  })
+
+  it('opens the native compaction failure reason in the timeline and inside turn progress', () => {
+    const reason = 'The provider disconnected before returning the compacted context.'
+    const diagnostic: Event = {
+      id: 'diagnostic', seq: 2, ts: '2026-07-10T14:31:00Z', session_id: 'chat-1',
+      type: 'error', purpose: 'codex_compaction', run_id: 'compact-1', message: reason
+    }
+    const terminal: Event = {
+      ...diagnostic, id: 'terminal', seq: 3, type: 'codex_compaction_completed', status: 'failed',
+      operation_id: 'compact-1', message: 'Context compaction failed.'
+    }
+    const marker: SystemItem = { kind: 'system', id: 'compact-1', key: 'compact-1', seq: 2, event: diagnostic }
+    const rowProps = { sessionId: 'chat-1', onFindFile: vi.fn(), pinnedItemIds: new Set<string>() }
+    const { rerender } = render(<TimelineRowView {...rowProps} item={marker} />)
+    const diagnosticSummary = screen.getByLabelText('Context compaction failed')
+    expect(diagnosticSummary.closest('details')).toHaveClass('error')
+    expect(screen.getByText(reason)).not.toBeVisible()
+    fireEvent.click(diagnosticSummary)
+    expect(screen.getByText(reason)).toBeVisible()
+
+    const progress: ProgressItem = {
+      kind: 'progress', key: 'turn', id: 'turn', seq: 3, active: true, startedAt: diagnostic.ts, events: [],
+      lifecycle: [{ ...marker, event: terminal, events: [diagnostic, terminal] }]
+    }
+    rerender(<TimelineRowView {...rowProps} item={progress} />)
+    fireEvent.click(screen.getByRole('button', { name: '1 status update' }))
+    const terminalSummary = screen.getByLabelText('Context compaction failed')
+    expect(terminalSummary.closest('details')).toHaveClass('error')
+    expect(screen.getByText(reason)).not.toBeVisible()
+    fireEvent.click(terminalSummary)
+    expect(screen.getByText(reason)).toBeVisible()
+  })
+
   it('renders an in-progress compaction at its anchored timeline time', () => {
     const event: Event = {
       id: 'compact-start',

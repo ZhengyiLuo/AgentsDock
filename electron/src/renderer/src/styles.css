@@ -1256,7 +1256,8 @@ button.tool-event-toggle:hover { background: #242424; }
 .system-row.team-message-sent:hover { color: #c5eaff; background: #1d303a; border-color: #4a7892; }
 .system-row.team-message-sent .team-message-sent-label { overflow: hidden; font-size: var(--text-size-meta); font-weight: var(--text-weight-label); text-decoration: underline; text-overflow: ellipsis; white-space: nowrap; }
 .system-row.team-message-sent time { color: #7298ad; font-size: var(--text-size-meta); white-space: nowrap; }
-.system-row.codex-lifecycle { display: block; margin: 5px 0; padding: 0; color: var(--muted); background: transparent; border-color: #292929; }
+.system-row.codex-lifecycle { display: block; margin: 5px 0; padding: 0; }
+.system-row.codex-lifecycle:not(.error) { color: var(--muted); background: transparent; border-color: #292929; }
 .system-row.codex-lifecycle > summary,
 .codex-lifecycle-summary { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 5px 9px; font-size: var(--text-size-meta); list-style: none; user-select: none; }
 .system-row.codex-lifecycle > summary { cursor: pointer; }
@@ -2849,7 +2850,7 @@ button.tool-event-toggle:hover { background: #242424; }
 :root[data-theme="light"] .system-row.team-message-sent { color: #176c9f; background: #eef7fb; border-color: #bad8e7; }
 :root[data-theme="light"] .system-row.team-message-sent:hover { color: #0d537e; background: #e3f2f8; border-color: #80b4cf; }
 :root[data-theme="light"] .system-row.team-message-sent time { color: #66899d; }
-:root[data-theme="light"] .system-row.codex-lifecycle { color: var(--muted); background: transparent; border-color: var(--border); }
+:root[data-theme="light"] .system-row.codex-lifecycle:not(.error) { color: var(--muted); background: transparent; border-color: var(--border); }
 :root[data-theme="light"] .system-row.provider-interaction-audit { color: var(--muted); background: transparent; border-color: var(--border); }
 :root[data-theme="light"] .job-row { background: #fff4e7; border-color: #e1b67e; }
 :root[data-theme="light"] .job-row.historical { background: var(--surface-2); border-color: var(--border); }

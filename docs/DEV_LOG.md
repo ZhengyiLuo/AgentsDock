@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-02 — Show interrupted context compaction accurately on desktop
+
+When a Codex turn stops during compaction, the desktop timeline now marks the interruption with a pause icon. An actual failure shows a warning that expands to the provider’s reason when available. A manual compaction’s diagnostic and completion share a single timeline entry. The composer continues to show errors from the chat turn itself.
+
+Replayed an interrupted turn followed by successful compaction and a separate failed manual operation in isolated desktop Electron. The app showed the interrupt and success separately. Expanding the failure displayed the matching diagnostic from AgentsServer. The same replay passed against the signed Apple silicon preview from `00eae921`, which also includes the provider-history deletion changes. The local bundle passed strict signature verification.
+
 ## 2026-12-02 — Choose whether to delete provider history
 
 Deleting a main chat now offers to remove its recorded Codex and Claude sessions from the server. Leaving the option unchecked keeps the native history. Codex side chats offer the same choice for their own saved forks. Claude side chats share the parent session and can be removed individually from AgentsDock. Clear stays beside Send and keeps the selected side-chat tab open.

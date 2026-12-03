@@ -328,6 +328,45 @@ describe('latest chat error ownership', () => {
     event('turn_finished', 'old-run', 3, { exit_code: 1, is_error: true }),
   ]
 
+  const manualFailure = [
+    event('error', 'compact-op', 4, { purpose: 'codex_compaction', message: 'Compaction request timed out.' }),
+    event('codex_compaction_completed', 'compact-op', 5, {
+      operation_id: 'compact-op', status: 'failed', error: 'Compaction request timed out.',
+    }),
+  ]
+
+  it.each([
+    { page: 'only the diagnostic', events: manualFailure.slice(0, 1) },
+    { page: 'only the terminal result', events: manualFailure.slice(1) },
+    { page: 'both packets', events: manualFailure },
+  ])('keeps manual compaction out of the chat warning when history includes $page', ({ events }) => {
+    setup(events)
+    const { container } = render(<RuntimeHealthNotice backend="codex" sessionId="chat" />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('preserves the latest chat failure after a separate manual compaction operation', () => {
+    setup([...failedRun, ...manualFailure])
+    render(<RuntimeHealthNotice backend="codex" sessionId="chat" />)
+    expect(screen.getByText(oldError)).toBeInTheDocument()
+  })
+
+  it('keeps an automatic compaction interruption in the timeline when the chat recovers', () => {
+    setup([event('turn_started', 'running', 1), event('codex_compaction_completed', 'running', 2, {
+      status: 'interrupted', error: 'Compaction interrupted.',
+    }), event('turn_finished', 'running', 3, { exit_code: 0 })])
+    const { container } = render(<RuntimeHealthNotice backend="codex" sessionId="chat" />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows the provider error when automatic compaction fails the chat turn', () => {
+    const message = 'Codex context compaction failed with the selected model.'
+    setup([event('error', 'running', 1, { message }), event('turn_finished', 'running', 2, { exit_code: 1 }),
+      event('codex_compaction_completed', 'running', 3, { status: 'failed', error: 'Compaction failed.' })])
+    render(<RuntimeHealthNotice backend="codex" sessionId="chat" />)
+    expect(screen.getByText(message)).toBeInTheDocument()
+  })
+
   it('does not revive an old failure when subagent snapshots arrive after a successful reply', () => {
     setup([
       ...failedRun,
