@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-02 — Codex compaction history
+
+- Reopening a chat keeps the parent thread’s compaction result and diagnostic when a usage sample came from a child thread. Semantic history uses the provider thread recorded for that run and filters child-only compactions from the parent timeline.
+
 ## 2026-12-02 — Desktop message delivery during server outages
 
 - When Send receives an HTTP 503 without a more specific error, the desktop app shows one delivery notice beside the draft. Retrying an unchanged message uses the original request ID. Structured provider errors retain their own messages.
