@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-02 — Prepare paired beta.13
+
+The desktop and server candidate includes open side-chat deletion, optional provider-history deletion, force update while a paired install waits, accurate compaction outcomes, and one delivery notice for a temporary send failure.
+
 ## 2026-12-02 — Codex compaction history
 
 - Reopening a chat keeps the parent thread’s compaction result and diagnostic when a usage sample came from a child thread. Semantic history uses the provider thread recorded for that run and filters child-only compactions from the parent timeline.
