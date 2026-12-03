@@ -1,5 +1,21 @@
 # Public development log
 
+## 2026-12-02 — Faster iOS file editing and keyboard dismissal
+
+- Fixed a startup crash in the embedded syntax editor. Workspace files now load
+  while WebKit starts. Markdown source mode skips rendering the hidden preview.
+- The editor toolbar keeps **Hide keyboard** within reach while typing. Showing
+  the keyboard again preserves the cursor and unsaved edits.
+- On an iPhone 17 Pro simulator running iOS 27.0, the same TypeScript file
+  took 4.3 seconds to edit on the first open and 2.5 seconds on reopen.
+  Build 215 took about 17 seconds on both opens before falling back to plain text.
+  Both builds used the same server with 180 ms of added response latency.
+- Verified saving and reverting against server file contents and hiding the
+  keyboard from Find. The public main-branch changes and CI regression tests
+  are in [PR #201](https://github.com/ZhengyiLuo/AgentsDock/pull/201).
+- App Store Connect confirmed **0.1.4 (216)** from `a803ee89` is available
+  to the Zenith Tester group in TestFlight.
+
 ## 2026-12-02 — Compaction warnings follow the current chat turn
 
 - A successful compaction keeps its completed state when a server receipt also
