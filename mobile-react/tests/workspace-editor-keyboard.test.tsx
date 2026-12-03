@@ -10,6 +10,7 @@ const path = 'file.txt'
 let renderer!: ReturnType<typeof create>
 const commands: string[] = []
 const saved: string[] = []
+let webFocuses = 0
 let nativeFocuses = 0
 let nativeBlurs = 0
 let dismissals = 0
@@ -31,7 +32,10 @@ await act(async () => {
     saveText={async content => { saved.push(content); return { ...file, content } }}
     onDownload={() => {}}
   />, { createNodeMock(element) {
-    if (element.type === 'WebView') return { postMessage(raw: string) { commands.push(JSON.parse(raw).command.type) } }
+    if (element.type === 'WebView') return {
+      requestFocus() { webFocuses++ },
+      postMessage(raw: string) { commands.push(JSON.parse(raw).command.type) },
+    }
     if (element.type === 'TextInput') return {
       focus() { nativeFocuses++; element.props.onFocus() },
       blur() { nativeBlurs++; element.props.onBlur() },
@@ -54,6 +58,7 @@ await engine({ type: 'ready' })
 await engine({ type: 'initialized', snapshot })
 const originalEditor = host('WebView', 'code-editor-webview')
 await click('code-editor-focus')
+assert.equal(webFocuses, 1)
 assert.equal(commands.at(-1), 'focus')
 await engine({ type: 'focusChanged', focused: true })
 await engine({ type: 'changed', changes: [{ from: 2, to: 2, insert: 'c' }], utf8Bytes: 3, lines: 1, viewState: selection })

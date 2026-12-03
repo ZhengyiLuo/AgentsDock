@@ -438,7 +438,9 @@ export const MobileCodeEditor = forwardRef<MobileCodeEditorController, MobileCod
   }, [postCommand])
 
   const focus = useCallback(() => {
-    if (engineInitializedRef.current) postCommand({ type: 'focus' })
+    if (!engineInitializedRef.current) return
+    webViewRef.current?.requestFocus()
+    postCommand({ type: 'focus' })
   }, [postCommand])
 
   const blur = useCallback(() => {
