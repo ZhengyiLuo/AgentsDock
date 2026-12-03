@@ -745,13 +745,13 @@ test('beta.9 preserves beta subscription and incumbent server-first update order
 })
 
 
-test('beta.12 explicitly switches stable subscribers to Beta and retains existing beta subscriptions', () => {
-  assert.deepEqual(desktopJourney('1.0.12-beta.12', '1.0.11', 'stable111'),
+for (const version of ['1.0.12-beta.12', '1.0.12-beta.13']) test(`${version} explicitly switches stable subscribers to Beta and retains existing beta subscriptions`, () => {
+  assert.deepEqual(desktopJourney(version, '1.0.11', 'stable111'),
     {initialTrack: 'stable', installedTrack: 'beta', switchToBeta: true})
-  assert.deepEqual(desktopJourney('1.0.12-beta.12', '1.0.12-beta.6', 'beta1126'),
+  assert.deepEqual(desktopJourney(version, '1.0.12-beta.6', 'beta1126'),
     {initialTrack: 'beta', installedTrack: 'beta', switchToBeta: false})
-  assert.deepEqual(desktopJourney('1.0.12-beta.12', '1.0.6'),
+  assert.deepEqual(desktopJourney(version, '1.0.6'),
     {initialTrack: 'stable', installedTrack: 'beta', switchToBeta: true})
-  assert.equal(requiresServerBeforeApp('1.0.12-beta.12', '1.0.12-beta.6', 'beta1126'), true)
-  assert.throws(() => desktopJourney('1.0.12-beta.12', '1.0.12-beta.4', 'beta1124'))
+  assert.equal(requiresServerBeforeApp(version, '1.0.12-beta.6', 'beta1126'), true)
+  assert.throws(() => desktopJourney(version, '1.0.12-beta.4', 'beta1124'))
 })
