@@ -4,6 +4,7 @@ import { ChatHeader } from '../src/components/ChatHeader'
 import { ChatWorkspaceHeader } from '../src/components/ChatWorkspaceHeader'
 import { resetComponentStore, useAppStore } from './component-mocks/app-store'
 import { openedProviders } from './component-mocks/chat-header'
+import { ActionSheetIOS, Platform } from './component-mocks/react-native'
 import type { Session } from '../src/types'
 
 const chats = [{ id: 'two', title: 'Implementation', model: 'Model A', backend: 'codex' } as Session]
@@ -24,6 +25,7 @@ const render = (width: number, grouped: boolean, inlineInspectorAvailable = widt
   <ChatHeader {...base} inlineInspectorAvailable={inlineInspectorAvailable} compact={width < 600} workspace={grouped ? workspace : undefined} />
 const offsets: number[] = []
 let view!: ReturnType<typeof create>
+Platform.OS = 'android'
 await act(async () => { view = create(render(375, true), {
   createNodeMock: element => element.type === 'ScrollView' ? { scrollTo: ({ x }: { x: number }) => offsets.push(x) } : {},
 }) })
@@ -140,5 +142,49 @@ try {
     assert.equal(inspectorButton().length, 0)
     if (grouped) assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'inspector'), false)
   }
-} finally { await act(async () => view.unmount()) }
+
+  Platform.OS = 'ios'
+  await act(async () => useAppStore.setState({ sessions: chats }))
+  for (const width of [800, 375]) {
+    await act(async () => view.update(render(width, true)))
+    await measurePane(width)
+    assert.throws(menu, 'resizing a grouped iPhone never mounts an idle SwiftUI menu host')
+    assert.equal(node('workspace-header-actions').type, 'Pressable')
+  }
+  assert.equal(ActionSheetIOS.last, undefined, 'folding alone never presents a native action sheet')
+  const sheet = async () => {
+    await act(async () => node('workspace-header-actions').props.onPress())
+    return ActionSheetIOS.last!
+  }
+  const native = await sheet()
+  assert.equal(native.options.title, 'Chat actions')
+  assert.match(native.options.message!, /Model A/)
+  assert.equal(native.options.anchor, 73, 'the iPad popover is anchored to an actual mounted button')
+  assert.equal(native.options.userInterfaceStyle, 'dark')
+  assert.equal(native.options.options[native.options.cancelButtonIndex!], 'Cancel')
+  const error = native.options.options.indexOf('Request timed out')
+  assert.notEqual(error, -1)
+  assert.deepEqual(native.options.disabledButtonIndices, [error])
+  const beforeNative = calls.length
+  await act(async () => { native.select(native.options.cancelButtonIndex!); native.select(error) })
+  assert.equal(calls.length, beforeNative, 'cancel and disabled error text do not dispatch')
+  assert.equal(manageOpens, 1)
+  for (const [label, action] of [['Find in chat', 'search'], ['Browse workspace files', 'files'],
+    ['Retry chat sync · Sync paused', 'sync'], ['Chat details', 'details'], ['Codex controls and context · Idle', 'provider']]) {
+    const presented = await sheet()
+    const index = presented.options.options.indexOf(label)
+    assert.notEqual(index, -1, label)
+    await act(async () => presented.select(index))
+    if (action === 'provider') assert.deepEqual(openedProviders, ['codex', 'claude', 'codex'])
+    else assert.equal(calls.at(-1), action)
+  }
+  const managed = await sheet()
+  const manage = managed.options.options.indexOf('Manage workspace chats')
+  await act(async () => managed.select(manage))
+  assert.equal(manageOpens, 2)
+  const staleSheet = await sheet()
+  await act(async () => useAppStore.setState({ selectedSessionId: 'another' }))
+  await act(async () => staleSheet.select(manage))
+  assert.equal(manageOpens, 2, 'an iOS choice cannot act on a different chat')
+} finally { Platform.OS = 'ios'; await act(async () => view.unmount()) }
 console.log('Chat-local workspace controls, named tabs, selected tab visibility and ordinary-chat entry passed.')
