@@ -31,6 +31,12 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const active = useAppStore(state => state.activeSessionIds)
   const workspace = 'id' in page ? catalog.workspaces.find(item => item.id === page.id) : undefined
   const [input, setInput] = useState('')
+  const nameField = useRef<TextInput>(null)
+  // On iOS the focus command applies selectTextOnFocus. Mount-time autoFocus
+  // only opens the keyboard and leaves the caret at the end of the old name.
+  useEffect(() => {
+    if (page.kind === 'rename') nameField.current?.focus()
+  }, [page.kind])
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -197,8 +203,8 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
                 ? void navigation.openWorkspace(item) : navigate({ kind: 'members', id: item.id })} />)}
           </> : page.kind === 'create' || (page.kind === 'rename' && workspace) ? <>
             <Text style={[styles.fieldLabel, { color: colors.text }]}>{t('Workspace name')}</Text>
-            <TextInput testID="workspace-name-input" accessibilityLabel={t('Workspace name')} placeholder={automaticName ?? t('Workspace name')} placeholderTextColor={colors.muted}
-              value={input} onChangeText={setInput} editable={!busy} autoFocus selectTextOnFocus={page.kind === 'rename'} autoCorrect={false} returnKeyType="done"
+            <TextInput ref={nameField} testID="workspace-name-input" accessibilityLabel={t('Workspace name')} placeholder={automaticName ?? t('Workspace name')} placeholderTextColor={colors.muted}
+              value={input} onChangeText={setInput} editable={!busy} autoFocus={page.kind === 'create'} selectTextOnFocus={page.kind === 'rename'} autoCorrect={false} returnKeyType="done"
               onSubmitEditing={saveName} style={[styles.nameInput, { backgroundColor: colors.raised, color: colors.text }]} />
             {automaticName ? <Text style={[styles.count, { color: colors.muted }]}>
               {t('Leave blank to use “{name}”.', { name: automaticName })}
