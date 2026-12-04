@@ -1,6 +1,6 @@
 import { RailTool } from './RailTool'
 import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { Image } from 'expo-image'
 import { ArrowLeft, Ellipsis, FolderOpen, PanelLeft, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
@@ -16,6 +16,7 @@ import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSid
 
 export function ChatHeader({ sessionId, workspace, compact, contentWidth, sidebarVisible = true, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer, onInspectCodexControls }: { workspace?: WorkspaceHeaderActions; onInspectCodexControls: () => void; sessionId: string; compact: boolean; contentWidth?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
+  const { width: windowWidth } = useWindowDimensions()
   const inRail = Boolean(useWorkspaceChatActions())
   const dense = compact || (contentWidth != null && contentWidth < 600)
   const session = useAppStore(state => state.sessions.find(value => value.id === sessionId))
@@ -57,10 +58,12 @@ export function ChatHeader({ sessionId, workspace, compact, contentWidth, sideba
     if (status === 'live') onOptions()
     else void retryConnection()
   }
-  return <View style={[styles.root, { backgroundColor: colors.background, borderColor: colors.border }]}>
+  const navigation = <>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
     {!compact && onToggleSidebar ? <IconButton icon={PanelLeft} onPress={onToggleSidebar} label={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'} selected={sidebarVisible} testID="chat-toggle-sidebar" /> : null}
     {workspace ? <ChatWorkspaceHeader workspace={workspace} title={session.title} warning={visibleSyncError} /> : <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>}
+  </>
+  const actions = <>
     <WorkspaceChatActionSlot slot="tools">
       {inRail ? <>
         <RailTool icon={RefreshCw} label="Refresh" accessibilityLabel="Refresh" testID="chat-refresh" onPress={() => void retryConnection()} />
@@ -81,10 +84,21 @@ export function ChatHeader({ sessionId, workspace, compact, contentWidth, sideba
       <Text style={[styles.statusLabel, { color: colors.text }]} numberOfLines={1}>{visibleStatusLabel}</Text>
       {!dense && !inRail ? <Ellipsis size={14} color={colors.muted} /> : null}
     </Pressable></WorkspaceChatActionSlot>
-  </View>
+  </>
+  const surface = { backgroundColor: colors.background, borderColor: colors.border }
+  if (workspace && !inRail && (contentWidth ?? windowWidth) < 600) {
+    return <View style={[styles.stacked, surface]}>
+      <View testID="workspace-navigation-row" style={styles.navigationRow}>{navigation}</View>
+      <View testID="workspace-actions-row" style={[styles.actionsRow, { borderColor: colors.border }]}>{actions}</View>
+    </View>
+  }
+  return <View style={[styles.root, surface]}>{navigation}{actions}</View>
 }
 
 const styles = StyleSheet.create({
+  stacked: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm },
+  navigationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 50 },
+  actionsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth },
   root: { minHeight: 68, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   titleWrap: { flex: 1, minWidth: 0, paddingLeft: spacing.xs }, title: { ...typography.title, fontWeight: '600' }, subtitle: { ...typography.caption, marginTop: spacing.xs },
   online: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, flexShrink: 0 },
