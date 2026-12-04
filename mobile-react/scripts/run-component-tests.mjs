@@ -23,6 +23,10 @@ const aliases = new Map(Object.entries({
   '@expo/ui/community/menu': 'tests/component-mocks/expo-menu.ts',
 }).map(([name, path]) => [name, resolve(projectRoot, path)]))
 
+if (process.argv.includes('--mock-chat-header')) {
+  const header = resolve(projectRoot, 'tests/component-mocks/chat-header.tsx')
+  for (const item of ['expo-image', './CodexControls', './ClaudeContextIndicator', './WorkspaceSideChatRail', 'react-native-gesture-handler']) aliases.set(item, header)
+}
 if (process.argv.includes('--mock-file-editor')) {
   const editorMocks = resolve(projectRoot, 'tests/component-mocks/file-editor.ts')
   for (const name of ['react-native-webview', 'expo-image', '../FullscreenImageViewer', '../SelectableText']) aliases.set(name, editorMocks)
@@ -38,6 +42,7 @@ try {
     outfile,
     bundle: true,
     format: 'esm',
+    loader: { '.png': 'dataurl' },
     platform: 'node',
     jsx: 'automatic',
     logLevel: 'silent',

@@ -263,6 +263,7 @@ jobs:
           node scripts/run-history-tests.mjs src/lib/chat-workspaces.test.ts
           node scripts/run-history-tests.mjs src/api/AgentServerClient.workspace-layout.test.ts --native-mocks
           node scripts/run-component-tests.mjs tests/chat-workspace-ui.test.tsx --mock-preferences
+          node scripts/run-component-tests.mjs tests/chat-workspace-header.test.tsx --mock-chat-header --mock-preferences
           node scripts/run-history-tests.mjs src/lib/timeline-history-navigation.test.ts
           node --test tests/timeline-live-position.test.mjs
       - name: Verify the bundled file editor and keyboard controls
