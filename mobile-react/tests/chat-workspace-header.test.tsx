@@ -4,7 +4,7 @@ import { ChatHeader } from '../src/components/ChatHeader'
 import { ChatWorkspaceHeader } from '../src/components/ChatWorkspaceHeader'
 import { resetComponentStore, useAppStore } from './component-mocks/app-store'
 import { setHeaderRail } from './component-mocks/chat-header'
-import { ActionSheetIOS, Platform } from './component-mocks/react-native'
+import { ActionSheetIOS, Platform, StyleSheet } from './component-mocks/react-native'
 import type { Session } from '../src/types'
 
 const chats = [{ id: 'two', title: 'Implementation', model: 'Model A', backend: 'codex' } as Session]
@@ -35,6 +35,10 @@ const choose = (id: string) => act(async () => {
   assert.ok(menu().props.actions.some((action: { id: string }) => action.id === id))
   menu().props.onPressAction({ nativeEvent: { event: id } })
 })
+const renderedStyle = (id: string) => {
+  const style = node(id).props.style
+  return StyleSheet.flatten(typeof style === 'function' ? style({ pressed: false }) : style)!
+}
 const titles = () => view.root.findAll(n => n.type === 'Text').flatMap(n => n.children)
 try {
   assert.equal(titles().filter(title => title === 'Implementation').length, 1)
@@ -67,15 +71,53 @@ try {
   assert.deepEqual(offsets, [173], 'a narrow pane reveals its selected tab')
   const selectedTabText = node('workspace-tab-2').findAll(child => child.type === 'Text').flatMap(child => child.children)
   assert.deepEqual(selectedTabText, ['Implementation'], 'the active tab displays only its chat title')
-  assert.throws(() => node('workspace-next-chat'), 'an unusable boundary arrow yields space on a narrow phone')
-  assert.equal(node('workspace-previous-chat').props.accessibilityHint, 'Research')
-  await act(async () => node('workspace-previous-chat').props.onPress())
+  assert.throws(() => node('workspace-next-chat'))
+  assert.throws(() => node('workspace-previous-chat'))
+  assert.equal(menu().props.actions.find((action: { id: string }) => action.id === 'next-chat').attributes.disabled, true)
+  await choose('next-chat')
+  assert.deepEqual(steps, [], 'cannot open an unavailable neighbor')
+  await choose('previous-chat')
+  assert.deepEqual(steps, [-1])
+  for (const width of [382, 402, 519]) {
+    await act(async () => view.update(render(width, true)))
+    assert.equal(renderedStyle('workspace-tab-strip').minHeight, 56)
+    assert.equal(renderedStyle('workspace-tab-strip').alignItems, 'center')
+    for (const id of ['chat-back', 'workspace-header', 'workspace-tab-2', 'workspace-header-actions']) {
+      const style = renderedStyle(id)
+      assert.ok((style.height ?? style.minHeight) >= 44, id + ' keeps a full-height target')
+      assert.ok((style.width ?? style.minWidth) >= 44, id + ' keeps a full-width target')
+    }
+    assert.ok(titles().includes('Mobile release'))
+    assert.equal(node('workspace-header').findAll(child => child.type === 'Layers').length, 0)
+    assert.throws(() => node('workspace-previous-chat'))
+    assert.ok(menu().props.actions.some((action: { id: string }) => action.id === 'previous-chat'))
+  }
   const first = { ...workspace, index: 0, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 || index === 2 })) }
   await act(async () => view.update(<ChatWorkspaceHeader workspace={first} />))
   assert.equal(node('workspace-previous-chat').props.disabled, true)
   assert.equal(node('workspace-next-chat').props.accessibilityHint, 'Implementation', 'points to next available member')
   await act(async () => node('workspace-next-chat').props.onPress())
   assert.deepEqual(steps, [-1, 1])
+  const longTitle = 'Release engineering and the production rollout for the mobile application'
+  const longTabs = [{ ...tabs[0], title: longTitle }, { ...tabs[1], title: longTitle + ' follow-up' }]
+  const layout = (width: number, index: number) => <ChatWorkspaceHeader workspace={{ ...workspace, tabs: longTabs, count: 2, index }} width={width} />
+  for (const [paneWidth, tabWidth] of [[382, 215], [642, 320]]) {
+    await act(async () => view.update(layout(paneWidth, 0)))
+    await act(async () => node('workspace-tabs').props.onLayout({ nativeEvent: { layout: { width: tabWidth } } }))
+    assert.equal(renderedStyle('workspace-tab-0').maxWidth, tabWidth - 8, 'long active tab can use the complete viewport minus side padding')
+    assert.equal(node('workspace-tab-0').props.accessibilityLabel, longTitle)
+    await act(async () => {
+      node('workspace-tab-0').props.onLayout({ nativeEvent: { layout: { x: 4, width: 140 } } })
+      node('workspace-tab-1').props.onLayout({ nativeEvent: { layout: { x: 144, width: tabWidth - 8 } } })
+      node('workspace-tabs').props.onScroll({ nativeEvent: { contentOffset: { x: 0 } } })
+    })
+    assert.equal(node('workspace-tab-fade-right').props.pointerEvents, 'none')
+    await act(async () => view.update(layout(paneWidth, 1)))
+    assert.equal(node('workspace-tab-1').props.accessibilityState.selected, true)
+    assert.equal(offsets.at(-1), 136, 'reveal a long final tab completely')
+    assert.throws(() => node('workspace-tab-fade-right'), 'the selected title remains clear')
+    assert.equal(node('workspace-tab-1').props.accessibilityLabel, longTitle + ' follow-up')
+  }
   await act(async () => view.update(<ChatWorkspaceHeader workspace={{ ...first, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 })) }} />))
   assert.throws(() => node('workspace-previous-chat'))
   assert.throws(() => node('workspace-next-chat'))
@@ -103,6 +145,9 @@ try {
   assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'provider'), false)
   setHeaderRail(true)
   await act(async () => view.update(render(800, true)))
+  assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'previous-chat'), false)
+  assert.equal(renderedStyle('workspace-previous-chat').width, 44)
+  assert.ok(renderedStyle('workspace-next-chat').minHeight >= 44)
   assert.equal(titles().filter(title => title === 'Implementation').length, 1)
   assert.ok(node('chat-toggle-sidebar'))
   await act(async () => node('chat-toggle-sidebar').props.onPress())
@@ -158,7 +203,14 @@ try {
   assert.equal(native.options.options[native.options.cancelButtonIndex!], 'Cancel')
   const error = native.options.options.indexOf('Request timed out')
   assert.notEqual(error, -1)
-  assert.deepEqual(native.options.disabledButtonIndices, [error])
+  const nextChat = native.options.options.indexOf('Next chat')
+  const previousChat = native.options.options.indexOf('Previous chat')
+  assert.notEqual(nextChat, -1)
+  assert.notEqual(previousChat, -1)
+  assert.deepEqual(native.options.disabledButtonIndices, [nextChat, error])
+  const beforePaging = steps.length
+  await act(async () => { native.select(nextChat); native.select(previousChat) })
+  assert.deepEqual(steps.slice(beforePaging), [-1])
   const beforeNative = calls.length
   await act(async () => { native.select(native.options.cancelButtonIndex!); native.select(error) })
   assert.equal(calls.length, beforeNative, 'cancel and disabled error text do not dispatch')

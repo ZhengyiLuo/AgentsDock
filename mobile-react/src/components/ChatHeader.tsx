@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { RailTool } from './RailTool'
-import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import { ChatWorkspaceHeader, workspacePager, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 import { ChatWorkspaceMenu, type ProviderMenuTrigger, type WorkspaceMenuItem } from './ChatWorkspaceMenu'
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
@@ -110,6 +110,13 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
       const items: WorkspaceMenuItem[] = [
         { id: 'manage', title: t('Manage workspace chats'), image: 'square.stack.3d.up', run: workspace.onManage },
       ]
+      const pager = workspacePager(workspace, contentWidth)
+      if (pager.compact && pager.canPage) {
+        items.push(
+          { id: 'previous-chat', title: t('Previous chat'), image: 'chevron.left', attributes: { disabled: !pager.previous }, run: () => workspace.onStep(-1) },
+          { id: 'next-chat', title: t('Next chat'), image: 'chevron.right', attributes: { disabled: !pager.next }, run: () => workspace.onStep(1) },
+        )
+      }
       if (!inRail) {
         items.push(
           { id: 'search', title: t('Find in chat'), image: 'magnifyingglass', run: onSearch },
