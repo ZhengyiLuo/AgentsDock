@@ -496,11 +496,12 @@ function AppShellContent() {
   const chat = selected
     ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
         workspace={chatWorkspaces.active ? {
-          name: workspaceDisplayName(chatWorkspaces.active, useAppStore.getState().sessions),
+          name: workspaceDisplayName(chatWorkspaces.active, chatWorkspaces.catalog.workspaces.indexOf(chatWorkspaces.active)),
           tabs: chatWorkspaces.tabs,
           onSelect: id => { if (chatWorkspaces.active) chatWorkspaces.openMember(chatWorkspaces.active, id) },
           index: chatWorkspaces.index, count: chatWorkspaces.members.length, onStep: chatWorkspaces.step,
-          onOpen: () => { if (chatWorkspaces.active) { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'members', id: chatWorkspaces.active.id }) } },
+          onOpen: () => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'switcher' }) },
+          onManage: () => { if (chatWorkspaces.active) { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'members', id: chatWorkspaces.active.id }) } },
         } : undefined}
         onOpenChatWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'for-chat', sessionId: selected.id }) }}
         compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={toggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />

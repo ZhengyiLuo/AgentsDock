@@ -11,6 +11,7 @@ export interface WorkspaceHeaderActions {
   count: number
   tabs: { id: string; title: string; available: boolean }[]
   onOpen: () => void
+  onManage: () => void
   onSelect: (sessionId: string) => void
   onStep: (direction: number) => void
 }
@@ -41,8 +42,8 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
   useLayoutEffect(revealSelected, [selected?.id])
   return <View testID="workspace-tab-strip" style={[styles.strip, { borderColor: colors.border, backgroundColor: colors.background }]}>
     <Pressable testID="workspace-header" accessibilityRole="button" onPress={workspace.onOpen}
-      accessibilityLabel={t('{workspace}, {chat}, {position}', { workspace: workspace.name, chat: selected?.title || '', position })}
-      accessibilityHint={t('Manage workspace chats')}
+      accessibilityLabel={workspace.name}
+      accessibilityHint={t('Switch workspace')}
       style={({ pressed }) => [styles.workspace, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
       <Layers size={15} color={colors.muted} />
       <Text numberOfLines={1} style={[styles.workspaceName, { color: colors.text }]}>{workspace.name}</Text>
@@ -63,14 +64,12 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
         const current = index === workspace.index
         return <Pressable key={tab.id} testID={'workspace-tab-' + tab.id} accessibilityRole="tab"
           accessibilityState={{ selected: current, disabled: !tab.available }} accessibilityLabel={tab.title}
+          accessibilityValue={current ? { text: position } : undefined}
           accessibilityHint={current && canPage ? t('Swipe across messages to switch chats') : undefined}
           disabled={!tab.available} onPress={() => { if (!current) workspace.onSelect(tab.id) }}
           onLayout={event => { frames.current.set(tab.id, event.nativeEvent.layout); if (current) revealSelected() }}
           style={({ pressed }) => [styles.tab, { minWidth: Math.min(58, tabMaxWidth), maxWidth: tabMaxWidth, borderBottomColor: current ? colors.blue : 'transparent', opacity: !tab.available ? 0.45 : pressed ? 0.65 : 1 }]}>
           <Text numberOfLines={1} style={[styles.label, { color: current ? colors.blue : colors.muted, fontWeight: current ? '700' : '500' }]}>{tab.title}</Text>
-          {current && canPage ? <Text testID="workspace-swipe-cue" numberOfLines={1} style={[styles.cue, { color: colors.muted }]}>
-            {t('Swipe · {current}/{count}', { current: workspace.index + 1, count: workspace.count })}
-          </Text> : null}
         </Pressable>
       })}
     </ScrollView>
@@ -104,7 +103,6 @@ const styles = StyleSheet.create({
   tabList: { alignItems: 'stretch', paddingHorizontal: spacing.xs },
   pagerButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   pagerIcon: { width: 28, height: 28, borderRadius: radius.round, alignItems: 'center', justifyContent: 'center' },
-  cue: { ...typography.caption, fontVariant: ['tabular-nums'] },
   tab: { minHeight: 44, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, justifyContent: 'center', alignItems: 'center', borderBottomWidth: 2 },
   label: { ...typography.label },
 })
