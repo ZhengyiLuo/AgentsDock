@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Keyboard, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { Keyboard, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent, type ViewProps } from 'react-native'
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react-native'
 import { codexLifecycleSemanticKey, isHandoffDigestEvent, isTimelineError, projectPresentableHistory, projectTimeline, type TimelineRow } from '../lib/timeline'
@@ -70,6 +70,22 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
   const fontScale = useAppStore(state => state.fontScale)
   const canLoadOlder = Boolean(snapshot?.hasMore)
   const list = useRef<FlashListRef<TimelineRow>>(null)
+  const viewportNode = useRef<View>(null)
+  const cellNodes = useRef(new Map<number, View>())
+  // Use the existing FlashList cell host and preserve its measurement ref.
+  const renderCell = useCallback(({ index, ref, ...props }: ViewProps & { index: number; ref: RefObject<View | null> }) =>
+    <View {...props} ref={node => {
+      const cells = cellNodes.current
+      if (node) cells.set(index, node)
+      else if (cells.get(index) === ref.current) cells.delete(index)
+      ref.current = node
+    }} />, [])
+  const screenTopOfCell = useCallback((index: number, width: number) => {
+    const viewport = viewportNode.current?.getBoundingClientRect?.()
+    const cell = cellNodes.current.get(index)?.getBoundingClientRect?.()
+    if (!viewport || !cell || cell.height <= 0 || Math.abs(viewport.width - width) >= 2) return null
+    return cell.top - viewport.top
+  }, [])
   const timelineScope = activeHistoryWindow?.detached ? `${sessionId}:seek:${activeHistoryWindow.anchorRevision ?? 0}` : sessionId
   const activeProfileId = useAppStore(state => state.activeProfileId)
   const readingKey = JSON.stringify([activeProfileId, profileGeneration, sessionId])
@@ -125,13 +141,22 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
           offset - host.getFirstItemOffset(), size) ?? position
       }
     }
+    // UIKit can shift the scroll view while the recycler suppresses scroll
+    // events. Record the actual cell edge shown on screen at departure.
+    if (position?.kind === 'row' && position.nativePoint && host && !awaitingBookmark.current
+      && !covered.current && host.getLayout(0)) {
+      const point = position.nativePoint
+      const index = host.props.data?.findIndex(row => row.key === point.key) ?? -1
+      const top = screenTopOfCell(index, point.width)
+      if (top !== null) position = { ...position, nativePoint: { ...point, offset: -top } }
+    }
     if (!position || (position.kind === 'latest' && !atLiveEdge.current)) return
     recentReadingPositions.delete(readingKey)
     if (position.kind === 'row') {
       recentReadingPositions.set(readingKey, position)
       if (recentReadingPositions.size > 48) recentReadingPositions.delete(recentReadingPositions.keys().next().value!)
     }
-  }, [readingKey, sessionId, timelineScope])
+  }, [readingKey, screenTopOfCell, sessionId, timelineScope])
   const nativeContentSize = useRef<{ width: number; height: number } | null>(null)
   const previousTimelineScope = useRef(timelineScope)
   useLayoutEffect(() => {
@@ -466,14 +491,20 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     const bookmark = timelineBookmarkTarget(pending.position, data, size.width)
     const offset = timelineRestoredRowOffset(pending.position, data, host.getLayout, host.getFirstItemOffset(), bookmark)
     if (offset !== null) {
-      const target = Math.min(offset, maxOffset ?? Infinity)
-      if (Math.abs(current - target) > 2) host.scrollToOffset({ offset: target, animated: false })
+      const top = bookmark.pixelOffset === null ? null : screenTopOfCell(bookmark.index, size.width)
+      const nativeScroll = top === null ? undefined : host.getNativeScrollRef()?.getNativeScrollRef?.()?.scrollTop
+      const nativeOffset = typeof nativeScroll === 'number' && Number.isFinite(nativeScroll) ? nativeScroll : current
+      const actual = top !== null && bookmark.pixelOffset !== null
+        ? { offset: nativeOffset, target: nativeOffset + top + bookmark.pixelOffset }
+        : null
+      const target = Math.max(0, Math.min(actual?.target ?? offset, maxOffset ?? Infinity))
+      if (Math.abs((actual?.offset ?? current) - target) > 2) host.scrollToOffset({ offset: target, animated: false })
       if (awaitingBookmark.current && firstListLoad.current && maxOffset !== undefined
-        && Math.abs(observedOffset.current - target) <= 2) {
+        && Math.abs((actual?.offset ?? observedOffset.current) - target) <= 2) {
         if (host.getLayout(bookmark.index)?.isHeightMeasured) presentBookmark()
       }
     }
-  }, [presentBookmark, timelineScope])
+  }, [presentBookmark, screenTopOfCell, timelineScope])
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = Math.max(0, event.nativeEvent.contentOffset.y)
     observedOffset.current = offset
@@ -584,7 +615,7 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     return <Loading label={selectedSyncStatus === 'reconnecting' ? 'Reconnecting to this chat' : 'Loading latest messages'} />
   }
   return (
-    <View testID="chat-timeline" style={styles.root} onLayout={handleLayout} onTouchStart={waitingForBookmark ? cancelReadingRestore : undefined}>
+    <View ref={viewportNode} collapsable={false} testID="chat-timeline" style={styles.root} onLayout={handleLayout} onTouchStart={waitingForBookmark ? cancelReadingRestore : undefined}>
       <FlashList
         key={timelineScope}
         ref={list}
@@ -595,6 +626,7 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
         keyExtractor={timelineRowKey}
         getItemType={timelineRowType}
         renderItem={renderRow}
+        CellRendererComponent={renderCell}
         extraData={`${fontScale}:${viewportWidth}`}
         onContentSizeChange={(width, height) => {
           nativeContentSize.current = { width, height }
