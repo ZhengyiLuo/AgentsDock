@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-12-04 — One conversation header for mobile workspaces
+
+- A workspace chat shows the workspace picker, chat tabs, and chat actions
+  together in one row. The underlined tab identifies the open conversation.
+  Use the ellipsis for workspace management and chat details.
+- On Duo, Find, Files, and sync stay on the side rail. On a phone without the
+  rail, the same tools are in the chat actions menu. Narrow panes give the
+  selected tab more room, and swiping the conversation still changes chats.
+- TestFlight 0.1.4 (221) is available to the Zenith Tester internal group.
+  The archived header measured 44 points on the closed and fully open Duo
+  simulator. The same release source passed chat actions checks on an
+  iPhone 17 Pro simulator. The Duo also passed the upgrade from 220 and
+  fold tests with the notification prompt and chat details open.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/e06685a59def251e80cc6d97a07554781642db67)
+
 ## 2026-12-04 — Switch workspaces from the iOS conversation header
 
 - Tap the workspace name to see the workspaces on the current server. A
