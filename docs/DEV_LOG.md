@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-12-04 — Keep the chat in place when opening the workspace switcher
+
+- Opening the workspace dropdown keeps the chat at its current position,
+  including when the keyboard dismisses. Incoming messages leave older
+  passages in place and appear normally when you’re reading the latest message.
+- On both Duo simulator displays, the same message stayed in place through
+  Manage chats, dismissal, and switching to another workspace and back.
+- TestFlight 0.1.4 (226) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/5d2b13bfe84254f23e25c672665a5bc7b74e99f0)
+
 ## 2026-12-04 — Rename mobile workspaces and restore chat reading positions
 
 - Open the workspace dropdown, choose **Manage chats**, and tap **Rename**.
