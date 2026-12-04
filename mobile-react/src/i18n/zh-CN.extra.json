@@ -490,5 +490,13 @@
   "Untitled workspace": "未命名工作区",
   "Update AgentsServer to use chat workspaces.": "请更新 AgentsServer 以使用聊天工作区。",
   "Workspace name": "工作区名称",
-  "Workspaces": "工作区"
+  "Workspaces": "工作区",
+  "Add this chat": "添加当前聊天",
+  "Browse all workspaces": "浏览所有工作区",
+  "Chat workspaces": "聊天工作区",
+  "Chat workspaces, {chat}": "聊天工作区，{chat}",
+  "Manage workspace chats": "管理工作区聊天",
+  "New workspace with this chat": "用当前聊天新建工作区",
+  "Open with this chat": "在此工作区打开当前聊天",
+  "Workspace full": "工作区已满"
 }

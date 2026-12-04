@@ -43,7 +43,7 @@ export function availableWorkspaceSlot(workspace: SharedWorkspace): boolean {
 }
 
 export type WorkspaceEdit =
-  | { kind: 'create'; workspaceId: string; title: string }
+  | { kind: 'create'; workspaceId: string; title: string; sessionId?: string }
   | { kind: 'add'; workspaceId: string; sessionId: string }
 
 export function editWorkspaceDocument(document: WorkspaceDocument, edit: WorkspaceEdit): WorkspaceDocument {
@@ -54,7 +54,7 @@ export function editWorkspaceDocument(document: WorkspaceDocument, edit: Workspa
     if (!title) throw new Error('Enter a workspace name.')
     const workspace: SharedWorkspace = {
       id: edit.workspaceId, title, paneCount: 1, threePaneLayout: 'split',
-      panes: { primary: null, secondary: null, tertiary: null, quaternary: null },
+      panes: { primary: edit.sessionId ?? null, secondary: null, tertiary: null, quaternary: null },
     }
     return { ...document, workspaces: [...document.workspaces, workspace] }
   }

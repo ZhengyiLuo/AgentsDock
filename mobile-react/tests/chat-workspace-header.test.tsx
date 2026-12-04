@@ -1,34 +1,50 @@
 import assert from 'node:assert/strict'
 import { act, create } from 'react-test-renderer'
 import { ChatHeader } from '../src/components/ChatHeader'
+import { ChatWorkspaceTabs } from '../src/components/ChatWorkspaceHeader'
 import { resetComponentStore } from './component-mocks/app-store'
 import { setHeaderRail } from './component-mocks/chat-header'
 import type { Session } from '../src/types'
 
-resetComponentStore({ sessions: [{ id: 'one', title: 'Release check', backend: 'codex' } as Session] })
+resetComponentStore({ sessions: [{ id: 'two', title: 'Research', backend: 'codex' } as Session] })
 const noop = () => {}
-const group = { name: 'Mobile release', index: 2, count: 4, onOpen: noop, onStep: noop }
-const base = { sessionId: 'one', compact: true, inlineInspectorAvailable: false, onBack: noop,
-  onOptions: noop, onSearch: noop, onFiles: noop, onToggleInspector: noop, onSetupServer: noop, onInspectCodexControls: noop }
-
+const tabs = ['Design', 'Research', 'Implementation', 'Unavailable chat'].map((title, index) => ({ id: String(index), title, available: index < 3 }))
+const selected: string[] = []
+let groupOpens = 0, ordinaryOpens = 0
+const workspace = { name: 'Mobile release', index: 2, count: 4, tabs, onOpen: () => groupOpens++, onStep: noop, onSelect: (id: string) => selected.push(id) }
+const base = { sessionId: 'two', compact: true, inlineInspectorAvailable: false, onBack: noop,
+  onOptions: noop, onSearch: noop, onFiles: noop, onToggleInspector: noop, onSetupServer: noop, onInspectCodexControls: noop,
+  onOpenChatWorkspaces: () => ordinaryOpens++ }
+const render = (width: number, grouped: boolean) => <>
+  <ChatHeader {...base} contentWidth={width} workspace={grouped ? workspace : undefined} />
+  {grouped ? <ChatWorkspaceTabs workspace={workspace} /> : null}
+</>
+const offsets: number[] = []
 let view!: ReturnType<typeof create>
-const render = (width: number, grouped: boolean) => <ChatHeader {...base} contentWidth={width} workspace={grouped ? group : undefined} />
-await act(async () => { view = create(render(393, true)) })
-const rows = () => view.root.findAll(node => node.type === 'View' && node.props.testID === 'workspace-navigation-row')
+await act(async () => { view = create(render(375, true), {
+  createNodeMock: element => element.type === 'ScrollView' ? { scrollTo: ({ x }: { x: number }) => offsets.push(x) } : {},
+}) })
+const node = (id: string) => view.root.find(n => typeof n.type === 'string' && n.props.testID === id)
 try {
-  const [navigation] = rows()
-  const actions = view.root.find(node => node.type === 'View' && node.props.testID === 'workspace-actions-row')
-  assert.ok(navigation.findByProps({ testID: 'workspace-header' }))
-  assert.equal(navigation.findAllByProps({ testID: 'chat-search' }).length, 0)
-  assert.ok(actions.findByProps({ testID: 'chat-search' }))
-  assert.ok(actions.findByProps({ testID: 'chat-workspace-files' }))
-  assert.equal(actions.findAllByProps({ testID: 'workspace-header' }).length, 0)
-  await act(async () => view.update(render(800, true)))
-  assert.equal(rows().length, 0, 'a spacious grouped header stays in one row')
-  await act(async () => view.update(render(393, false)))
-  assert.equal(rows().length, 0, 'ordinary chats keep their original header')
+  assert.ok(node('chat-workspace-files'))
+  assert.ok(node('chat-search'))
+  assert.throws(() => node('chat-workspaces-open'))
+  assert.match(node('workspace-header').props.accessibilityLabel, /Mobile release, Implementation, 3 of 4/)
+  await act(async () => node('workspace-header').props.onPress())
+  assert.equal(groupOpens, 1)
+  assert.equal(node('workspace-tab-2').props.accessibilityState.selected, true)
+  assert.equal(node('workspace-tab-3').props.disabled, true)
+  await act(async () => node('workspace-tab-1').props.onPress())
+  assert.deepEqual(selected, ['1'])
+  await act(async () => node('workspace-tabs').props.onLayout({ nativeEvent: { layout: { width: 175 } } }))
+  await act(async () => node('workspace-tab-2').props.onLayout({ nativeEvent: { layout: { x: 240, width: 108 } } }))
+  assert.deepEqual(offsets, [173], 'a narrow pane reveals its selected tab')
   setHeaderRail(true)
-  await act(async () => view.update(render(393, true)))
-  assert.equal(rows().length, 0, 'wide reach remains available when tools move to the Duo rail')
+  await act(async () => view.update(render(800, false)))
+  assert.throws(() => node('workspace-header'))
+  assert.throws(() => node('workspace-tab-1'))
+  assert.match(node('chat-workspaces-open').props.accessibilityLabel, /Research/)
+  await act(async () => node('chat-workspaces-open').props.onPress())
+  assert.equal(ordinaryOpens, 1)
 } finally { setHeaderRail(false); await act(async () => view.unmount()) }
-console.log('Narrow workspace title, position and swipe area have a dedicated row with directly accessible chat tools.')
+console.log('Chat-local workspace controls, named tabs, selected tab visibility and ordinary-chat entry passed.')
