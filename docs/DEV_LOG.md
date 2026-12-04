@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-03 — Mobile chat workspaces
+
+- Create named workspaces and add up to four chats from the active server. Mobile uses the existing synced workspace document and preserves Mac pane assignments and ordering when other clients edit it.
+- Open one workspace chat at a time, swipe its title or tap to switch members, and resume the last member selected on this device. Compact portrait headers dedicate a row to the workspace title and swipe target.
+- Preserve the visible message across workspace navigation and panel resizing. Tests cover revision conflicts, reconnects, capacity limits, server isolation, and timeline restoration.
+
 ## 2026-12-02 — Accept the paired beta.13 desktop and server build
 
 - Accepted `1.0.12-beta.13`, desktop build 1285, from [the release integration](https://github.com/ZhengyiLuo/AgentsDock/pull/199), source `da1e6da5c09e524354cf6ab24ee3c934883f9d52`. [Desktop preparation](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47020654971) verified universal macOS, Windows x64, and Linux x64 and ARM64. The Mac app is Developer ID signed and notarized. Windows installers are unsigned. The 16-asset checksum inventory is `a7d4e22db2013ae6fd4f44559c598868e5dfba91d1f36fbc761da4ce403c5f43`.

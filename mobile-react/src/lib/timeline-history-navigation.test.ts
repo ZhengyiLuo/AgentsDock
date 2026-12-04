@@ -12,6 +12,8 @@ import {
   timelineMaintainVisiblePosition,
   timelineRowSequenceRange,
   timelineTargetIsRepresented,
+  timelineReadingPosition,
+  timelineRestoredOffset,
   timelineTargetRowIndex,
 } from './timeline-history-navigation'
 
@@ -121,5 +123,21 @@ assert.equal(
   SEARCH_TIMELINE_MAINTAIN_VISIBLE_POSITION,
   'detached search windows must not let bottom anchoring displace the selected result',
 )
+
+const resizedRows = ['first', 'long', 'last'].map(key => ({ key }))
+const originalLayouts = [{ y: 0, height: 100 }, { y: 100, height: 800 }, { y: 900, height: 100 }]
+const reading = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 2 }, i => originalLayouts[i], 700)
+assert.deepEqual(reading, { kind: 'row', key: 'long', fraction: 0.75, offsetInRow: 600 })
+const prepended = [{ key: 'older' }, ...resizedRows]
+const resized = [{ y: 0, height: 110 }, { y: 110, height: 110 }, { y: 220, height: 500 }, { y: 720, height: 100 }]
+const layoutAt = (index: number) => resized[index]
+assert.equal(timelineRestoredOffset(reading!, prepended, layoutAt, 12, 400, 68), 607,
+  'keep the same portion of the top message when it rewraps and earlier messages are inserted')
+assert.equal(timelineRestoredOffset({ kind: 'latest' }, prepended, layoutAt, 12, 600, 68), 300,
+  'keep the last message and bottom padding visible')
+assert.equal(timelineRestoredOffset(reading!, [{ key: 'other' }], layoutAt, 0, 400, 68), null)
+const belowHeader = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 1 }, i => originalLayouts[i], -12)!
+assert.equal(timelineRestoredOffset(belowHeader, resizedRows, i => originalLayouts[i], 12, 400, 68), 0)
+assert.equal(timelineReadingPosition([], { startIndex: 0, endIndex: 0 }, () => undefined, 0), null)
 
 console.log('timeline history navigation tests passed')

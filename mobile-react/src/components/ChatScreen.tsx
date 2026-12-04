@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { initialIOSKeyboardLifecycle, IOS_KEYBOARD_HIDE_FALLBACK_MS, reduceIOSKeyboardLifecycle } from '../lib/keyboard-lifecycle'
 import { usePalette } from '../theme'
 import { ChatHeader } from './ChatHeader'
+import type { WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 import { ClaudeInteractionShelf } from './ClaudeInteractionShelf'
 import { GeminiInteractionShelf } from './GeminiInteractionShelf'
 import { ClaudeRuntimeProvider } from './ClaudeRuntimeContext'
@@ -20,7 +21,7 @@ import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { isWelcomeSession } from '../lib/welcome-session'
 import { useFileViewer } from './file-viewer/FileViewerContext'
 
-export function ChatScreen({ sessionId, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
+export function ChatScreen({ sessionId, workspace, panelLayout, panelCovered, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; workspace?: WorkspaceHeaderActions; panelLayout?: string; panelCovered?: boolean; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { openWorkspace } = useFileViewer()
@@ -112,7 +113,7 @@ export function ChatScreen({ sessionId, compact, inlineInspectorAvailable, onBac
   }, [])
   const content = (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ChatHeader sessionId={sessionId} compact={compact} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
+      <ChatHeader workspace={workspace} sessionId={sessionId} compact={compact} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
       <KeyboardAvoidingView
             style={styles.body}
@@ -131,7 +132,7 @@ export function ChatScreen({ sessionId, compact, inlineInspectorAvailable, onBac
             keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
           >
             <View style={styles.timeline}>
-              <Timeline sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
+              <Timeline panelLayout={panelLayout} panelCovered={panelCovered} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
             </View>
             {!welcome ? <CodexInteractionShelf /> : null}
             {!welcome ? <ClaudeInteractionShelf /> : null}

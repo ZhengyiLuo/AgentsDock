@@ -25,6 +25,40 @@ export function timelineMaintainVisiblePosition(searchTargetAlignmentLocked: boo
     : LIVE_TIMELINE_MAINTAIN_VISIBLE_POSITION
 }
 
+export type TimelineReadingPosition =
+  | { kind: 'latest' }
+  | { kind: 'row'; key: string; fraction: number; offsetInRow: number }
+
+// Anchor the text at the top of the viewport. A negative offset preserves the
+// visible part of the list header or the gap before the next row.
+export function timelineReadingPosition(
+  rows: readonly { key: string }[],
+  visible: { startIndex: number; endIndex: number },
+  layoutAt: (index: number) => { y: number; height: number } | undefined,
+  viewportTop: number,
+): TimelineReadingPosition | null {
+  for (let index = Math.max(0, visible.startIndex); index <= Math.min(rows.length - 1, visible.endIndex); index++) {
+    const layout = layoutAt(index)
+    if (!layout || layout.height <= 0 || viewportTop >= layout.y + layout.height) continue
+    const offsetInRow = viewportTop - layout.y
+    return { kind: 'row', key: rows[index]!.key, fraction: Math.max(0, offsetInRow / layout.height), offsetInRow }
+  }
+  return null
+}
+
+export function timelineRestoredOffset(position: TimelineReadingPosition, rows: readonly { key: string }[],
+  layoutAt: (index: number) => { y: number; height: number } | undefined,
+  firstItemOffset: number, viewportHeight: number, bottomPadding: number) {
+  if (rows.length === 0 || viewportHeight <= 0) return null
+  const index = position.kind === 'latest' ? rows.length - 1 : rows.findIndex(row => row.key === position.key)
+  if (index < 0) return null
+  const layout = layoutAt(index)
+  if (!layout || layout.height <= 0) return null
+  const delta = position.kind === 'latest' ? layout.height + bottomPadding - viewportHeight
+    : position.offsetInRow < 0 ? position.offsetInRow : position.fraction * layout.height
+  return Math.max(0, firstItemOffset + layout.y + delta)
+}
+
 /**
  * Locate a search result in a projected semantic timeline. Exact event/file
  * identity wins; compact history can replace that packet with another event

@@ -1,4 +1,5 @@
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
+import { useState } from 'react'
+import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native'
 import { Image } from 'expo-image'
 import { ArrowLeft, Ellipsis, FolderOpen, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
@@ -10,9 +11,13 @@ import { Text } from './AppText'
 import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
+import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 
-export function ChatHeader({ sessionId, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
+export function ChatHeader({ sessionId, workspace, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { workspace?: WorkspaceHeaderActions; sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
+  const { width: windowWidth } = useWindowDimensions()
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null)
+  const measureHeader = (event: LayoutChangeEvent) => setMeasuredWidth(event.nativeEvent.layout.width)
   const session = useAppStore(state => state.sessions.find(value => value.id === sessionId))
   const connected = useAppStore(state => state.connected)
   const connecting = useAppStore(state => state.connecting)
@@ -51,9 +56,11 @@ export function ChatHeader({ sessionId, compact, inlineInspectorAvailable, onBac
     if (status === 'live') onOptions()
     else void retryConnection()
   }
-  return <View style={[styles.root, { backgroundColor: colors.background, borderColor: colors.border }]}>
+  const navigation = <>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
-    <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>
+    {workspace ? <ChatWorkspaceHeader workspace={workspace} title={session.title} warning={visibleSyncError} /> : <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>}
+  </>
+  const actions = <>
     {!compact ? <IconButton icon={RefreshCw} onPress={() => void retryConnection()} label="Refresh" /> : null}
     <IconButton icon={Search} onPress={onSearch} label="Find in chat" />
     <IconButton icon={FolderOpen} onPress={onFiles} label="Browse workspace files" testID="chat-workspace-files" />
@@ -66,10 +73,21 @@ export function ChatHeader({ sessionId, compact, inlineInspectorAvailable, onBac
       <Text style={[styles.statusLabel, { color: colors.text }]} numberOfLines={1}>{visibleStatusLabel}</Text>
       {!compact ? <Ellipsis size={14} color={colors.muted} /> : null}
     </Pressable>
-  </View>
+  </>
+  const surface = { backgroundColor: colors.background, borderColor: colors.border }
+  if (workspace && (measuredWidth ?? windowWidth) < 600) {
+    return <View onLayout={measureHeader} style={[styles.stacked, surface]}>
+      <View testID="workspace-navigation-row" style={styles.navigationRow}>{navigation}</View>
+      <View testID="workspace-actions-row" style={[styles.actionsRow, { borderColor: colors.border }]}>{actions}</View>
+    </View>
+  }
+  return <View onLayout={workspace ? measureHeader : undefined} style={[styles.root, surface]}>{navigation}{actions}</View>
 }
 
 const styles = StyleSheet.create({
+  stacked: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm },
+  navigationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 50 },
+  actionsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth },
   root: { minHeight: 68, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   titleWrap: { flex: 1, minWidth: 0, paddingLeft: spacing.xs }, title: { ...typography.title, fontWeight: '600' }, subtitle: { ...typography.caption, marginTop: spacing.xs },
   online: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, flexShrink: 0 },
