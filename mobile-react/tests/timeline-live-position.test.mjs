@@ -72,7 +72,7 @@ test('workspace navigation and panel reflow keep the same message and reading of
     computeVisibleIndices: () => ({ startIndex: Math.floor(nativeOffset / cellHeight), endIndex: Math.floor(nativeOffset / cellHeight) + 4 }),
     getFirstItemOffset: () => 0,
     getWindowSize: () => ({ width: viewportWidth, height: 400 }),
-    getLayout: index => measured ? { y: index * cellHeight, height: cellHeight } : undefined,
+    getLayout: index => measured ? { y: index * cellHeight, height: cellHeight, isHeightMeasured: true } : undefined,
   }
   await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
   const update = () => act(async () => tree.update(render()))
@@ -131,11 +131,16 @@ test('workspace navigation and panel reflow keep the same message and reading of
   await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
   const reopened = tree.root.findByType('List')
   assert.equal(reopened.props.initialScrollIndex, undefined, 'a middle initial index creates overlapping FlashList layout estimates')
-  assert.equal(reopened.props.maintainVisibleContentPosition.startRenderingFromBottom, true)
+  assert.equal(reopened.props.maintainVisibleContentPosition.startRenderingFromBottom, undefined, 'FlashList cannot race the saved position with its initial tail scroll')
+  assert.equal(reopened.props.accessibilityElementsHidden, true, 'the wrong initial rows are not presented')
   nativeOffset = 0
   await layout(500)
   await act(async () => reopened.props.onLoad())
   assert.equal(nativeOffset, 185, 'reopening restores the same point in the second message')
+  await scroll(0)
+  assert.equal(reopened.props.accessibilityElementsHidden, true, 'a transient native tail acknowledgment must stay hidden')
+  await scroll(415)
+  assert.equal(reopened.props.accessibilityElementsHidden, false, 'present the measured row when native confirms its offset')
   await act(async () => reopened.props.onTouchStart())
   await scroll(0)
   props.panelLayout = 'sidebar-open'
@@ -179,6 +184,8 @@ test('workspace navigation and panel reflow keep the same message and reading of
   await update()
   await drain()
   assert.equal(nativeOffset, 185, 'a row captured from the live viewport restores after the first native load')
+  await scroll(415)
+  assert.equal(tree.root.findByType('List').props.accessibilityElementsHidden, false)
   assert.equal(tree.root.findByType('List').props.initialScrollIndex, undefined)
 
   await act(async () => tree.unmount())
@@ -191,7 +198,23 @@ test('workspace navigation and panel reflow keep the same message and reading of
   await update()
   await drain()
   assert.equal(nativeOffset, 0, 'an explicit drag cancels delayed bookmark restoration')
+  assert.equal(tree.root.findByType('List').props.accessibilityElementsHidden, false)
   assert.equal(tree.root.findByType('List').props.initialScrollIndex, undefined)
+
+  // An evicted row must not leave cached or offline content hidden forever.
+  await scroll(415)
+  await act(async () => tree.unmount())
+  snapshot.events = tailOnly
+  await mount()
+  await layout(402)
+  await act(async () => tree.root.findByType('List').props.onLoad())
+  const beforeFallback = nativeBottomRequests
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)) })
+  assert.equal(tree.root.findByType('List').props.accessibilityElementsHidden, false)
+  assert.ok(nativeBottomRequests > beforeFallback, 'when a stalled sync omits the bookmark, open the latest available messages')
+  await act(async () => tree.root.findByType('List').props.onTouchStart())
+  snapshot.events = fullHistory
+  await update()
 
   // A search may replace the live window before its saved row is restored.
   await scroll(415)

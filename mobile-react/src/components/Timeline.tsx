@@ -22,6 +22,7 @@ const TIMELINE_DRAW_DISTANCE = 250
 const MAX_RECYCLED_TIMELINE_ITEMS = 18
 
 const TIMELINE_BOTTOM_PADDING = 68
+const BOOKMARK_REVEAL_LIMIT_MS = 900
 
 // Keep only the user's reading location when compact navigation releases a
 // chat or a workspace switches members. No messages or view instances are held.
@@ -62,6 +63,8 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
   const loadOlder = useAppStore(state => state.loadOlder)
   const syncSessionId = useAppStore(state => state.syncSessionId)
   const syncStatus = useAppStore(state => state.syncStatus)
+  const connected = useAppStore(state => state.connected)
+  const selectedSyncStatus = syncSessionId === sessionId ? syncStatus : 'cached'
   const syncError = useAppStore(state => state.syncError)
   const retryConnection = useAppStore(state => state.retryConnection)
   const fontScale = useAppStore(state => state.fontScale)
@@ -71,6 +74,15 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
   const activeProfileId = useAppStore(state => state.activeProfileId)
   const readingKey = JSON.stringify([activeProfileId, profileGeneration, sessionId])
   const [reopenPosition] = useState(() => timelineScope === sessionId ? recentReadingPositions.get(readingKey) : undefined)
+  const [bookmarkPresented, setBookmarkPresented] = useState(!reopenPosition)
+  const awaitingBookmark = useRef(Boolean(reopenPosition))
+  const firstListLoad = useRef(false)
+  const observedOffset = useRef(0)
+  const presentBookmark = useCallback(() => {
+    if (!awaitingBookmark.current) return
+    awaitingBookmark.current = false
+    setBookmarkPresented(true)
+  }, [])
   const [nearBottom, setNearBottom] = useState(!reopenPosition)
   const [searchTargetAlignmentLocked, setSearchTargetAlignmentLocked] = useState(false)
   const nearBottomRef = useRef(!reopenPosition)
@@ -88,7 +100,8 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     reopenPosition ? { scope: timelineScope, width: 0, position: reopenPosition } : null)
   const cancelReadingRestore = useCallback(() => {
     pendingResize.current = null
-  }, [])
+    presentBookmark()
+  }, [presentBookmark])
   const lastPanel = useRef({ layout: panelLayout, covered: panelCovered })
   const covered = useRef(panelCovered)
   covered.current = panelCovered
@@ -442,6 +455,8 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
       // still has an estimate. Reassert it if a later native layout displaces it.
       if (maxOffset === undefined || Math.abs(current - maxOffset) > 2) {
         host.getNativeScrollRef()?.scrollToEnd({ animated: false })
+      } else if (firstListLoad.current && Math.abs(observedOffset.current - maxOffset) <= 2) {
+        presentBookmark()
       }
       return
     }
@@ -450,10 +465,17 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     if (offset !== null) {
       const target = Math.min(offset, maxOffset ?? Infinity)
       if (Math.abs(current - target) > 2) host.scrollToOffset({ offset: target, animated: false })
+      if (awaitingBookmark.current && firstListLoad.current && maxOffset !== undefined
+        && Math.abs(observedOffset.current - target) <= 2) {
+        const key = pending.position.key
+        const index = host.props.data?.findIndex(row => row.key === key) ?? -1
+        if (index >= 0 && host.getLayout(index)?.isHeightMeasured) presentBookmark()
+      }
     }
-  }, [timelineScope])
+  }, [presentBookmark, timelineScope])
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offset = Math.max(0, event.nativeEvent.contentOffset.y)
+    observedOffset.current = offset
     if (userScrolling.current && offset <= TOP_LOAD_TRIGGER && topLoadArmed.current && canLoadOlder && !loadingOlder) {
       pendingAutomaticOlder.current = true
     }
@@ -514,6 +536,35 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     const frame = requestAnimationFrame(() => restoreReadingPosition())
     return () => cancelAnimationFrame(frame)
   }, [restoreReadingPosition, viewportWidth, rows])
+  // A bounded cache can initially omit the saved row, or the server may have
+  // removed it entirely. Wait for the active sync, but always leave cached
+  // messages usable if native measurement or the network stalls.
+  const waitingForBookmark = !bookmarkPresented && !activeHistoryWindow?.detached && hasRows
+  const bookmarkMissing = waitingForBookmark && !rows.some(row => row.key === reopenPosition?.key)
+  const useLatestIfMissing = useCallback(() => {
+    const pending = pendingResize.current
+    const host = list.current
+    if (!host || !pending || pending.position.kind !== 'row') return
+    const key = pending.position.key
+    if (host.props.data?.some(row => row.key === key)) return
+    pendingResize.current = { ...pending, position: { kind: 'latest' } }
+    atLiveEdge.current = true
+    nearBottomRef.current = true
+    setNearBottom(true)
+    host.getNativeScrollRef()?.scrollToEnd({ animated: false })
+  }, [])
+  useEffect(() => {
+    if (bookmarkMissing && (selectedSyncStatus === 'live' || selectedSyncStatus === 'offline'
+      || selectedSyncStatus === 'error' || connected === false)) useLatestIfMissing()
+  }, [bookmarkMissing, connected, selectedSyncStatus, useLatestIfMissing])
+  useEffect(() => {
+    if (!waitingForBookmark) return
+    const timer = setTimeout(() => {
+      useLatestIfMissing()
+      presentBookmark()
+    }, BOOKMARK_REVEAL_LIMIT_MS)
+    return () => clearTimeout(timer)
+  }, [presentBookmark, useLatestIfMissing, waitingForBookmark])
   const renderRow = useCallback(
     ({ item }: { item: TimelineRow }) => <TimelineRowView row={item} sessionId={sessionId} onReview={onReview} fontScale={fontScale} layoutWidth={viewportWidth} />,
     [fontScale, onReview, sessionId, viewportWidth],
@@ -523,7 +574,6 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     [bottomInset],
   )
 
-  const selectedSyncStatus = syncSessionId === sessionId ? syncStatus : 'cached'
   const hasKnownHistory = Math.max(
     snapshot?.total ?? 0,
     snapshot?.latestSeq ?? 0,
@@ -534,10 +584,13 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
     return <Loading label={selectedSyncStatus === 'reconnecting' ? 'Reconnecting to this chat' : 'Loading latest messages'} />
   }
   return (
-    <View testID="chat-timeline" style={styles.root} onLayout={handleLayout}>
+    <View testID="chat-timeline" style={styles.root} onLayout={handleLayout} onTouchStart={waitingForBookmark ? cancelReadingRestore : undefined}>
       <FlashList
         key={timelineScope}
         ref={list}
+        style={waitingForBookmark ? styles.positioning : undefined}
+        accessibilityElementsHidden={waitingForBookmark}
+        importantForAccessibility={waitingForBookmark ? 'no-hide-descendants' : 'auto'}
         data={rows}
         keyExtractor={timelineRowKey}
         getItemType={timelineRowType}
@@ -558,10 +611,11 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
         onMomentumScrollBegin={handleMomentumScrollBegin}
         onMomentumScrollEnd={handleMomentumScrollEnd}
         // FlashList re-estimates only the prefix on a middle initial index.
-        // Keep ordinary live initialization and restore the row after layout.
+        // The saved row owns opening offsets until the user touches the list.
         initialScrollIndex={activeHistoryWindow?.detached && seekTargetIndex >= 0 ? seekTargetIndex : undefined}
-        maintainVisibleContentPosition={timelineMaintainVisiblePosition(Boolean(activeHistoryWindow?.detached && searchTargetAlignmentLocked))}
+        maintainVisibleContentPosition={timelineMaintainVisiblePosition(Boolean(activeHistoryWindow?.detached && searchTargetAlignmentLocked), Boolean(reopenPosition && !activeHistoryWindow?.detached))}
         onLoad={() => {
+          firstListLoad.current = true
           restoreReadingPosition()
           const revision = activeHistoryWindow?.detached ? activeHistoryWindow.anchorRevision : null
           if (revision != null && seekTargetIndex >= 0 && !userScrolling.current) {
@@ -592,7 +646,8 @@ export function Timeline({ sessionId, panelLayout, panelCovered = false, scrollR
           </View>
           : <View style={styles.empty}><Text style={{ color: colors.muted }} localize>No messages yet.</Text></View>}
       />
-      {shouldShowTimelineLatest(rows.length, nearBottom, Boolean(activeHistoryWindow?.detached)) ? <Pressable accessibilityRole="button" accessibilityLabel={activeHistoryWindow ? 'Return to latest message' : 'Scroll to latest message'} onPress={scrollToLatest} style={[styles.bottom, activeHistoryWindow ? styles.bottomLatest : styles.bottomIcon, { bottom: bottomInset + 12, backgroundColor: colors.raised, borderColor: colors.border }]}><ArrowDown size={17} color={colors.text} />{activeHistoryWindow ? <Text style={[styles.bottomLabel, { color: colors.text }]} localize>Latest</Text> : null}</Pressable> : null}
+      {bookmarkMissing ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><Loading label="Loading latest messages" /></View> : null}
+      {!waitingForBookmark && shouldShowTimelineLatest(rows.length, nearBottom, Boolean(activeHistoryWindow?.detached)) ? <Pressable accessibilityRole="button" accessibilityLabel={activeHistoryWindow ? 'Return to latest message' : 'Scroll to latest message'} onPress={scrollToLatest} style={[styles.bottom, activeHistoryWindow ? styles.bottomLatest : styles.bottomIcon, { bottom: bottomInset + 12, backgroundColor: colors.raised, borderColor: colors.border }]}><ArrowDown size={17} color={colors.text} />{activeHistoryWindow ? <Text style={[styles.bottomLabel, { color: colors.text }]} localize>Latest</Text> : null}</Pressable> : null}
     </View>
   )
 }
@@ -617,6 +672,7 @@ function timelineRowType(row: TimelineRow): string {
 function Separator() { return <View style={{ height: 10 }} /> }
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  positioning: { opacity: 0 },
   older: { minHeight: 44, marginHorizontal: 14, marginBottom: 10, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   empty: { minHeight: 220, paddingHorizontal: 28, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { fontSize: 15, fontWeight: '800', marginBottom: 7 },

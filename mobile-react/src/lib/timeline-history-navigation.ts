@@ -19,10 +19,12 @@ export const SEARCH_TIMELINE_MAINTAIN_VISIBLE_POSITION = {
   disabled: true,
 } as const
 
-export function timelineMaintainVisiblePosition(searchTargetAlignmentLocked: boolean) {
+const BOOKMARK_TIMELINE_MAINTAIN_VISIBLE_POSITION = { autoscrollToBottomThreshold: -1 } as const
+
+export function timelineMaintainVisiblePosition(searchTargetAlignmentLocked: boolean, reopeningBookmark = false) {
   return searchTargetAlignmentLocked
     ? SEARCH_TIMELINE_MAINTAIN_VISIBLE_POSITION
-    : LIVE_TIMELINE_MAINTAIN_VISIBLE_POSITION
+    : reopeningBookmark ? BOOKMARK_TIMELINE_MAINTAIN_VISIBLE_POSITION : LIVE_TIMELINE_MAINTAIN_VISIBLE_POSITION
 }
 
 export type TimelineReadingPosition =
