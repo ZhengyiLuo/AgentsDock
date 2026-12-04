@@ -4,7 +4,7 @@ import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react-native'
 import { codexLifecycleSemanticKey, isHandoffDigestEvent, isTimelineError, projectPresentableHistory, projectTimeline, type TimelineRow } from '../lib/timeline'
 import { shouldFinishTimelineKeyboardDismissal } from '../lib/keyboard-gesture'
-import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimelineLatest, timelineMaintainVisiblePosition, timelineReadingPosition, timelineRestoredRowOffset, timelineTargetRowIndex, type TimelineReadingPosition } from '../lib/timeline-history-navigation'
+import { liveTimelineAdvanced, shouldShowInitialTimelineLoading, shouldShowTimelineLatest, timelineMaintainVisiblePosition, timelineBookmarkTarget, timelineReadingPosition, timelineRestoredRowOffset, timelineTargetRowIndex, type TimelineReadingPosition } from '../lib/timeline-history-navigation'
 import { mergeHistoryWithLiveSnapshot } from '../lib/timeline-memory'
 import { reuseStableTimelineRows } from '../lib/timeline-row-reuse'
 import { useAppStore } from '../store/useAppStore'
@@ -111,12 +111,14 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
     } else if ((saved && saved.scope !== timelineScope) || timelineScope !== sessionId) {
       return
     } else if (host && !covered.current && !holdPosition.current && !nearBottomRef.current && host.getLayout(0)) {
-      const { width } = host.getWindowSize()
+      const size = host.getWindowSize()
+      const { width } = size
       // The last native scroll can precede React's layout callback during
       // rotation. Use the list's own offset, indices and geometry together.
       if (width > 0 && (Math.abs(width - measuredWidth.current) < 2 || Math.abs(width - lastScrollWidth.current) < 2)) {
+        const offset = Math.abs(width - lastScrollWidth.current) < 2 ? observedOffset.current : host.getAbsoluteLastScrollOffset()
         position = timelineReadingPosition(host.props.data ?? [], host.computeVisibleIndices(), host.getLayout,
-          host.getAbsoluteLastScrollOffset() - host.getFirstItemOffset()) ?? position
+          offset - host.getFirstItemOffset(), size) ?? position
       }
     }
     if (!position || (position.kind === 'latest' && !nearBottomRef.current)) return
@@ -509,16 +511,15 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
       }
       return
     }
-    const offset = timelineRestoredRowOffset(pending.position, host.props.data ?? [], host.getLayout,
-      host.getFirstItemOffset())
+    const data = host.props.data ?? []
+    const bookmark = timelineBookmarkTarget(pending.position, data, size.width)
+    const offset = timelineRestoredRowOffset(pending.position, data, host.getLayout, host.getFirstItemOffset(), bookmark)
     if (offset !== null) {
       const target = Math.min(offset, maxOffset ?? Infinity)
       if (Math.abs(current - target) > 2) host.scrollToOffset({ offset: target, animated: false })
       if (awaitingBookmark.current && firstListLoad.current && maxOffset !== undefined
         && Math.abs(observedOffset.current - target) <= 2) {
-        const key = pending.position.key
-        const index = host.props.data?.findIndex(row => row.key === key) ?? -1
-        if (index >= 0 && host.getLayout(index)?.isHeightMeasured) presentBookmark()
+        if (host.getLayout(bookmark.index)?.isHeightMeasured) presentBookmark()
       }
     }
   }, [presentBookmark, timelineScope])
@@ -588,13 +589,12 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
   // removed it entirely. Wait for the active sync, but always leave cached
   // messages usable if native measurement or the network stalls.
   const waitingForBookmark = !bookmarkPresented && !activeHistoryWindow?.detached && hasRows
-  const bookmarkMissing = waitingForBookmark && !rows.some(row => row.key === reopenPosition?.key)
+  const bookmarkMissing = waitingForBookmark && viewportWidth > 0 && reopenPosition && timelineBookmarkTarget(reopenPosition, rows, viewportWidth).index < 0
   const useLatestIfMissing = useCallback(() => {
     const pending = pendingResize.current
     const host = list.current
     if (!host || !pending || pending.position.kind !== 'row') return
-    const key = pending.position.key
-    if (host.props.data?.some(row => row.key === key)) return
+    if (timelineBookmarkTarget(pending.position, host.props.data ?? [], pending.width).index >= 0) return
     pendingResize.current = { ...pending, position: { kind: 'latest' } }
     nearBottomRef.current = true
     setNearBottom(true)

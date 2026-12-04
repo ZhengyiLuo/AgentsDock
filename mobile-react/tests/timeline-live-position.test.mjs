@@ -200,6 +200,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await scroll(0)
   viewportWidth = 402
   await scroll(415)
+  nativeOffset += 10 // The recycler model advanced after the last actual native scroll.
   const fullHistory = snapshot.events
   const tailOnly = fullHistory.filter(event => event.run_id === 'five')
   await act(async () => tree.unmount())
