@@ -10,10 +10,10 @@ import { t } from '../i18n'
 type Workspace = ReturnType<typeof useChatWorkspaces>['workspaces'][number]
 export type WorkspacePage = { kind: 'list' } | { kind: 'switcher'; sessionId?: string } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string }
 
-export function workspaceDisplayName(workspace: Workspace, index: number) {
+export function workspaceDisplayName(workspace: Workspace, primaryChatTitle?: string) {
   if (workspace.title?.trim()) return workspace.title.trim()
   if (workspace.id === 'workspace-main' || workspace.id.startsWith('workspace-main:')) return t('Default workspace')
-  return t('Workspace {number}', { number: index + 1 })
+  return primaryChatTitle?.trim() || t('Workspace')
 }
 
 export function useChatWorkspaceNavigation(onOpenChat: () => void) {
@@ -85,6 +85,7 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
   }, [activeId, choiceKey, lastChatKey, rememberedWorkspaces, resolvingChoice, selectedId, sharedChat])
   const members = active ? workspaceChatIds(active) : []
   const titles = useAppStore(useShallow(state => members.map(id => state.sessions.find(session => session.id === id)?.title)))
+  const activeName = active ? workspaceDisplayName(active, titles[members.indexOf(active.panes.primary ?? '')]) : ''
   const tabs = members.map((id, slot) => ({ id, title: titles[slot] || t('Unavailable chat'), available: titles[slot] !== undefined }))
   const index = selectedId ? members.indexOf(selectedId) : -1
 
@@ -147,7 +148,7 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     }
   }
 
-  return { catalog, active, members, tabs, index, page, setPage, openWorkspace, openMember, step }
+  return { catalog, active, activeName, members, tabs, index, page, setPage, openWorkspace, openMember, step }
 }
 
 export type ChatWorkspaceNavigation = ReturnType<typeof useChatWorkspaceNavigation>

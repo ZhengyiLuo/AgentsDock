@@ -175,27 +175,45 @@ try {
   const unnamed = { ...ship, id: 'unnamed', title: ' ', panes: { primary: 'A' } }
   const main = { ...ship, id: 'workspace-main', title: null, panes: { primary: 'C' } }
   const anotherUnnamed = { ...ship, id: 'another-unnamed', title: null, panes: { primary: 'D' } }
-  const groups = [ship, research, empty, missing, unnamed, main, anotherUnnamed]
+  const secondaryOnly = { ...ship, id: 'secondary-only', title: null, panes: { secondary: 'C' } }
+  const numbered = { ...ship, id: 'numbered', title: 'Workspace 4', panes: { primary: 'A' } }
+  const groups = [ship, research, empty, missing, unnamed, main, anotherUnnamed, secondaryOnly, numbered]
   await move(groups)
   await act(async () => nav.openMember(ship, 'D'))
   await act(async () => nav.openMember(research, 'E'))
   await act(async () => nav.setPage({ kind: 'switcher' }))
-  assert.deepEqual(groups.map(item => host('workspace-switch-' + item.id).props.accessibilityLabel),
-    ['Ship', 'Research', 'Empty', 'Missing', 'Workspace 5', 'Default workspace', 'Workspace 7'])
+  const destinations = [ship, research, unnamed, main, anotherUnnamed, secondaryOnly, numbered]
+  const names = ['Ship', 'Research', 'Chat A', 'Default workspace', 'Chat D', 'Workspace', 'Workspace 4']
+  assert.deepEqual(destinations.map(item => host('workspace-switch-' + item.id).props.accessibilityLabel), names)
   assert.equal(host('workspace-switch-' + research.id).props.accessibilityState.selected, true)
   assert.equal(host('workspace-switch-' + ship.id).props.accessibilityState.selected, false)
-  assert.equal(host('workspace-switch-empty').props.disabled, true)
-  assert.equal(host('workspace-switch-missing').props.disabled, true)
+  assert.throws(() => host('workspace-switch-empty'))
+  assert.throws(() => host('workspace-switch-missing'))
   assert.equal(host('workspace-switch-unnamed').props.disabled, false)
   for (const absent of ['workspace-member-E', 'workspace-member-D', 'workspaces-new', 'workspace-add-chat', 'workspace-chat-options', 'workspace-sheet-back']) {
     assert.throws(() => host(absent), absent)
   }
   const renderedLabels = tree.root.findAll(node => node.type === 'Text').map(node => node.children.join(''))
-  assert.deepEqual(renderedLabels, ['Switch workspace', 'Ship', 'Research', 'Empty', 'Missing', 'Workspace 5', 'Default workspace', 'Workspace 7'])
+  assert.deepEqual(renderedLabels, ['Switch workspace', ...names])
+  await move([...groups].reverse())
+  assert.equal(host('workspace-switch-unnamed').props.accessibilityLabel, 'Chat A')
+  await press('workspace-switch-unnamed')
+  assert.equal(nav.activeName, 'Chat A')
+  await act(async () => useAppStore.setState({ sessions: sessions.map(item => item.id === 'A' ? { ...item, title: 'Renamed A' } : item) }))
+  assert.equal(nav.activeName, 'Renamed A')
+  await act(async () => nav.setPage({ kind: 'for-chat', sessionId: 'A' }))
+  assert.match(host('workspace-for-chat-unnamed').props.accessibilityLabel, /^Renamed A,/)
+  assert.ok(host('workspace-for-chat-empty'), 'empty workspace remains available to add a chat')
+  await press('workspace-sheet-close')
+  await act(async () => nav.setPage({ kind: 'list' }))
+  assert.match(host('workspace-row-unnamed').props.accessibilityLabel, /^Renamed A,/)
+  await press('workspace-row-empty')
+  assert.ok(host('workspace-add-chat'), 'empty workspace remains manageable')
   await press('workspace-sheet-close')
   await act(async () => nav.setPage({ kind: 'members', id: anotherUnnamed.id }))
-  assert.ok(tree.root.find(node => node.type === 'Text' && node.props.accessibilityRole === 'header' && node.children[0] === 'Workspace 7'))
+  assert.ok(tree.root.find(node => node.type === 'Text' && node.props.accessibilityRole === 'header' && node.children[0] === 'Chat D'))
   await press('workspace-sheet-close')
+  await act(async () => nav.openMember(research, 'E'))
   await act(async () => nav.setPage({ kind: 'switcher' }))
   const beforeSame = chatOpens
   await press('workspace-switch-' + research.id)
@@ -229,8 +247,10 @@ try {
   await act(async () => finishSwitch('E'))
   lastChatRead = undefined
   assert.equal(nav.page?.kind, 'switcher', 'a workspace emptied during selection does not open its membership manager')
-  assert.equal(host('workspace-switch-' + research.id).props.disabled, true)
+  assert.throws(() => host('workspace-switch-' + research.id))
   assert.equal(useAppStore.getState().selectedSessionId, 'B')
+  await move([empty, missing])
+  assert.ok(tree.root.find(node => node.type === 'Text' && node.children[0] === 'No workspaces with available chats'))
   assert.equal(saves, previousSaves, 'switching workspaces never changes the shared layout')
 } finally { await act(async () => tree.unmount()) }
 console.log('Workspace creation, duplicate/capacity limits, member navigation and local focus passed.')

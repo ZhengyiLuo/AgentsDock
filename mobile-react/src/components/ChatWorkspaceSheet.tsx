@@ -18,10 +18,11 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const colors = usePalette()
   const { catalog, setPage } = navigation
   const sessions = useAppStore(state => state.sessions)
-  const sessionIds = useMemo(() => new Set(sessions.map(session => session.id)), [sessions])
+  const sessionsById = useMemo(() => new Map(sessions.map(session => [session.id, session])), [sessions])
+  const switchable = useMemo(() => catalog.workspaces.filter(item =>
+    workspaceChatIds(item).some(id => sessionsById.has(id))), [catalog.workspaces, sessionsById])
   const active = useAppStore(state => state.activeSessionIds)
-  const workspaceIndex = 'id' in page ? catalog.workspaces.findIndex(item => item.id === page.id) : -1
-  const workspace = catalog.workspaces[workspaceIndex]
+  const workspace = 'id' in page ? catalog.workspaces.find(item => item.id === page.id) : undefined
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -76,9 +77,13 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
     void submit(() => catalog.createWorkspace(input.trim(), page.sessionId), page.sessionId)
   }
 
+  function displayName(item: SharedWorkspace) {
+    return workspaceDisplayName(item, sessionsById.get(item.panes.primary ?? '')?.title)
+  }
+
   const rootPage = page.kind === 'list' || page.kind === 'for-chat' || (page.kind === 'switcher' && !page.sessionId)
   const title = page.kind === 'switcher' ? t('Switch workspace') : page.kind === 'for-chat' ? t('Chat workspaces') : page.kind === 'create' ? t('New workspace') : page.kind === 'add' ? t('Add chat') :
-    workspace ? workspaceDisplayName(workspace, workspaceIndex) : t('Workspaces')
+    workspace ? displayName(workspace) : t('Workspaces')
   const writable = catalog.status === 'ready' && !busy
   const notice = catalog.status === 'unsupported' ? t('Update AgentsServer to use chat workspaces.')
     : catalog.status === 'offline' ? t('Reconnect to change workspaces.')
@@ -112,22 +117,24 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
         </> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           {page.kind === 'switcher' ? <>
             {catalog.status === 'loading' ? <ActivityIndicator color={colors.blue} /> : null}
-            {catalog.workspaces.map((item, index) => {
+            {switchable.map(item => {
               const selected = navigation.active?.id === item.id
-              return <WorkspaceRow key={item.id} testID={'workspace-switch-' + item.id} icon={Layers} title={workspaceDisplayName(item, index)}
-                trailing={selected ? Check : undefined} selected={selected} disabled={!workspaceChatIds(item).some(id => sessionIds.has(id))}
+              return <WorkspaceRow key={item.id} testID={'workspace-switch-' + item.id} icon={Layers} title={displayName(item)}
+                trailing={selected ? Check : undefined} selected={selected}
                 onPress={() => void navigation.openWorkspace(item)} />
             })}
-            {catalog.status === 'ready' && !catalog.workspaces.length ? <Text style={[styles.count, { color: colors.muted }]}>{t('No workspaces')}</Text> : null}
+            {catalog.status === 'ready' && !switchable.length ? <Text style={[styles.count, { color: colors.muted }]}>
+              {catalog.workspaces.length ? t('No workspaces with available chats') : t('No workspaces')}
+            </Text> : null}
           </> : page.kind === 'for-chat' ? <>
             <WorkspaceRow testID="workspaces-new" title={t('New workspace with this chat')} icon={Plus} action disabled={!writable}
               onPress={() => navigate({ kind: 'create', sessionId: page.sessionId })} />
             {catalog.status === 'loading' ? <ActivityIndicator color={colors.blue} /> : null}
-            {catalog.workspaces.map((item, index) => {
+            {catalog.workspaces.map(item => {
               const included = workspaceChatIds(item).includes(page.sessionId)
               const full = !availableWorkspaceSlot(item)
               return <WorkspaceRow key={item.id} testID={'workspace-for-chat-' + item.id} icon={Layers}
-                title={workspaceDisplayName(item, index)} trailing={included ? ChevronRight : full ? undefined : Plus}
+                title={displayName(item)} trailing={included ? ChevronRight : full ? undefined : Plus}
                 subtitle={included ? t('Open with this chat') : full ? t('Workspace full') : t('Add this chat')}
                 disabled={busy || (!included && (!writable || full))}
                 onPress={() => {
@@ -140,9 +147,9 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
           </> : page.kind === 'list' ? <>
             <WorkspaceRow testID="workspaces-new" title={t('New workspace')} icon={Plus} action disabled={!writable} onPress={() => navigate({ kind: 'create' })} />
             {catalog.status === 'loading' ? <ActivityIndicator color={colors.blue} /> : null}
-            {catalog.workspaces.map((item, index) => <WorkspaceRow key={item.id} testID={'workspace-row-' + item.id}
-              icon={Layers} title={workspaceDisplayName(item, index)} subtitle={chatCount(workspaceChatIds(item).length)}
-              trailing={ChevronRight} onPress={() => workspaceChatIds(item).some(id => sessionIds.has(id))
+            {catalog.workspaces.map(item => <WorkspaceRow key={item.id} testID={'workspace-row-' + item.id}
+              icon={Layers} title={displayName(item)} subtitle={chatCount(workspaceChatIds(item).length)}
+              trailing={ChevronRight} onPress={() => workspaceChatIds(item).some(id => sessionsById.has(id))
                 ? void navigation.openWorkspace(item) : navigate({ kind: 'members', id: item.id })} />)}
           </> : page.kind === 'create' ? <>
             <Text style={[styles.fieldLabel, { color: colors.text }]}>{t('Workspace name')}</Text>
@@ -153,7 +160,7 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
           </> : workspace ? <>
             <Text style={[styles.count, { color: colors.muted }]}>{t('{count} of 4 chats', { count: memberIds.length })}</Text>
             {memberIds.map(id => {
-              const session = sessions.find(item => item.id === id)
+              const session = sessionsById.get(id)
               const current = navigation.active?.id === workspace.id && navigation.members[navigation.index] === id
               const status = session ? [active.has(id) ? t('Running') : '', isUnread(session) ? t('Unread') : ''].filter(Boolean).join(' · ') : ''
               return <WorkspaceRow key={id} testID={'workspace-member-' + id} title={session?.title || t('Unavailable chat')} subtitle={status || session?.backend}
