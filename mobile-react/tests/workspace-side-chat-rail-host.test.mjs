@@ -27,7 +27,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
   const outfile = path.resolve('build/tmp', `workspace-side-chat-rail-${process.pid}.mjs`)
   await mkdir(path.dirname(outfile), { recursive: true })
   const mocks = {
-    'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},ActionSheetIOS={},Alert={},FlatList='SessionList',Image='Image',Pressable='Button',View='View',ScrollView='Scroll',ActivityIndicator='Activity',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>globalThis.railViewport;",
+    'react-native': "export const AppState={addEventListener:()=>({remove(){}})},Keyboard={metrics:()=>undefined,addListener:(name,cb)=>{globalThis.railKeyboard[name]=cb;return {remove(){delete globalThis.railKeyboard[name]}}}},Platform={OS:'ios',isPad:false},ActionSheetIOS={},findNodeHandle=()=>73,Alert={},FlatList='SessionList',Image='Image',Pressable='Button',View='View',ScrollView='Scroll',ActivityIndicator='Activity',StyleSheet={create:x=>x,hairlineWidth:1},useWindowDimensions=()=>globalThis.railViewport;",
     'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>globalThis.railInsets;',
     '../../modules/agentsdock-layout-geometry/src': "export const LayoutGeometryObserver='Geometry';",
     '../lib/app-keyboard': 'export const dismissAppKeyboard=()=>{globalThis.railKeyboard.dismissals++};',
@@ -39,7 +39,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     './ServerProfiles': "export const ServerProfileSelector='ServerSelector';",
     './BackendMark': "export const BackendMark='BackendMark';",
     './TextPromptDialog': "export const useTextPrompt=()=>({promptText:async opts=>opts.title==='New folder'?'QA folder':null,textPromptDialog:null});",
-    '../theme': 'export const fontWeight={semibold:600,regular:400},spacing={xs:4,sm:8,md:12},typography={title:{},caption:{}},radius={md:8,sheet:16},usePalette=()=>({});',
+    '../theme': 'export const fontWeight={semibold:600,regular:400},spacing={xs:4,sm:8,md:12},typography={title:{},caption:{}},radius={md:8,sheet:16},useAppearanceScheme=()=>"dark",usePalette=()=>({});',
     './ui': "import React from 'react'; export const IconButton = ({label,...props}) => React.createElement('Button',{...props,accessibilityLabel:label})",
     './CodexControls': "export const CodexStatusButton=()=>null,CodexContextIndicator=()=>null",
     './ClaudeContextIndicator': "export const ClaudeContextIndicator=()=>null",

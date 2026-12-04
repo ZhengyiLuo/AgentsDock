@@ -43,6 +43,13 @@ export const StyleSheet = {
 export const useColorScheme = () => 'dark'
 export const useWindowDimensions = () => ({ width: 390, height: 844, scale: 3, fontScale: 1 })
 export const Keyboard = { dismiss() {} }
+
+type SheetCall = { options: import('react-native').ActionSheetIOSOptions; select: (index: number) => void }
+export const ActionSheetIOS = {
+  last: undefined as SheetCall | undefined,
+  showActionSheetWithOptions(options: SheetCall['options'], select: SheetCall['select']) { this.last = { options, select } },
+}
+export const findNodeHandle = (node: unknown) => node ? 73 : null
 export const Linking = { async openURL(_url: string) {} }
 export const Appearance = { setColorScheme(_scheme: string) {}, getColorScheme() { return 'dark' } }
 export const TurboModuleRegistry = { get(_name: string) { return null }, getEnforcing(_name: string) { return {} } }
