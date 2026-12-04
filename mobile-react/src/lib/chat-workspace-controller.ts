@@ -96,6 +96,7 @@ export class ChatWorkspaceController {
   }
 
   addChat = (workspaceId: string, sessionId: string) => this.apply({ kind: 'add', workspaceId, sessionId })
+  renameWorkspace = (workspaceId: string, title: string) => this.apply({ kind: 'rename', workspaceId, title })
   removeChat = (workspaceId: string, sessionId: string) => this.apply({ kind: 'remove', workspaceId, sessionId })
 
   private async apply(edit: WorkspaceEdit): Promise<SharedWorkspace> {

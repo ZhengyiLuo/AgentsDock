@@ -50,13 +50,13 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
     inFlight.current = false
     setBusy(false)
     setError('')
-    setInput('')
+    setInput(next?.kind === 'rename' ? next.initialTitle : '')
     setQuery('')
     dismissAppKeyboard()
     setPage(next)
   }
   function back() {
-    if (page.kind === 'add') navigate({ kind: 'members', id: page.id, fromChat })
+    if (page.kind === 'add' || page.kind === 'rename') navigate({ kind: 'members', id: page.id, fromChat })
     else if (page.kind === 'members' && fromChat && navigation.active) navigate({ kind: 'switcher', fromChat })
     else if ((page.kind === 'switcher' || page.kind === 'create') && page.sessionId) navigate({ kind: 'for-chat', sessionId: page.sessionId })
     else if (page.kind === 'list' || page.kind === 'for-chat' || page.kind === 'switcher') navigate(null)
@@ -97,18 +97,21 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
     else finishTool()
   }
 
-  function createWorkspace() {
-    if (page.kind !== 'create' || !input.trim()) return
-    void submit(() => catalog.createWorkspace(input.trim(), page.sessionId), page.sessionId)
+  const nameChanged = page.kind === 'rename' ? !!workspace && input.trim() !== page.initialTitle : !!input.trim()
+  function saveName() {
+    if (!nameChanged) return
+    if (page.kind === 'rename') void submit(() => catalog.renameWorkspace(page.id, input))
+    if (page.kind === 'create') void submit(() => catalog.createWorkspace(input.trim(), page.sessionId), page.sessionId)
   }
 
   function displayName(item: SharedWorkspace) {
     return workspaceDisplayName(item, sessionsById.get(item.panes.primary ?? '')?.title)
   }
 
+  const automaticName = page.kind === 'rename' && workspace ? displayName({ ...workspace, title: null }) : undefined
   const rootPage = page.kind === 'list' || page.kind === 'for-chat' || (page.kind === 'switcher' && !page.sessionId)
   const title = page.kind === 'switcher' ? t('Switch workspace') : page.kind === 'for-chat' ? t('Chat workspaces') : page.kind === 'create' ? t('New workspace') : page.kind === 'add' ? t('Add chat') :
-    workspace ? displayName(workspace) : t('Workspaces')
+    page.kind === 'rename' ? t('Rename workspace') : workspace ? displayName(workspace) : t('Workspaces')
   const writable = catalog.status === 'ready' && !busy
   const notice = catalog.status === 'unsupported' ? t('Update AgentsServer to use chat workspaces.')
     : catalog.status === 'offline' ? t('Reconnect to change workspaces.')
@@ -124,6 +127,12 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
             onPress={() => navigation.active && navigate({ kind: 'members', id: navigation.active.id, fromChat })}
             style={({ pressed }) => [styles.textButton, { opacity: pressed ? 0.65 : 1 }]}>
             <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Manage chats')}</Text>
+          </Pressable> : null}
+          {page.kind === 'members' && workspace ? <Pressable testID="workspace-rename" accessibilityRole="button"
+            accessibilityLabel={t('Rename workspace')} disabled={!writable} accessibilityState={{ disabled: !writable }}
+            onPress={() => navigate({ kind: 'rename', id: workspace.id, initialTitle: workspace.title?.trim() || '', fromChat })}
+            style={({ pressed }) => [styles.textButton, { opacity: !writable ? 0.48 : pressed ? 0.65 : 1 }]}>
+            <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Rename')}</Text>
           </Pressable> : null}
           <SheetCloseButton testID="workspace-sheet-close" onPress={() => navigate(null)} />
         </View>
@@ -186,12 +195,17 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
               icon={Layers} title={displayName(item)} subtitle={chatCount(workspaceChatIds(item).length)}
               trailing={ChevronRight} onPress={() => workspaceChatIds(item).some(id => sessionsById.has(id))
                 ? void navigation.openWorkspace(item) : navigate({ kind: 'members', id: item.id })} />)}
-          </> : page.kind === 'create' ? <>
+          </> : page.kind === 'create' || (page.kind === 'rename' && workspace) ? <>
             <Text style={[styles.fieldLabel, { color: colors.text }]}>{t('Workspace name')}</Text>
-            <TextInput testID="workspace-name-input" accessibilityLabel={t('Workspace name')} placeholder={t('Workspace name')} placeholderTextColor={colors.muted}
-              value={input} onChangeText={setInput} editable={!busy} autoFocus autoCorrect={false} returnKeyType="done"
-              onSubmitEditing={createWorkspace} style={[styles.nameInput, { backgroundColor: colors.raised, color: colors.text }]} />
-            <WorkspaceRow testID="workspace-create" title={t('Create workspace')} icon={Plus} action disabled={!writable || !input.trim()} onPress={createWorkspace} />
+            <TextInput testID="workspace-name-input" accessibilityLabel={t('Workspace name')} placeholder={automaticName ?? t('Workspace name')} placeholderTextColor={colors.muted}
+              value={input} onChangeText={setInput} editable={!busy} autoFocus selectTextOnFocus={page.kind === 'rename'} autoCorrect={false} returnKeyType="done"
+              onSubmitEditing={saveName} style={[styles.nameInput, { backgroundColor: colors.raised, color: colors.text }]} />
+            {automaticName ? <Text style={[styles.count, { color: colors.muted }]}>
+              {t('Leave blank to use “{name}”.', { name: automaticName })}
+            </Text> : null}
+            <WorkspaceRow testID={page.kind === 'rename' ? 'workspace-rename-save' : 'workspace-create'}
+              title={page.kind === 'rename' ? t('Save') : t('Create workspace')} icon={page.kind === 'rename' ? Check : Plus}
+              action disabled={!writable || !nameChanged} onPress={saveName} />
           </> : workspace ? <>
             <Text style={[styles.count, { color: colors.muted }]}>{t('{count} of 4 chats', { count: memberIds.length })}</Text>
             {memberIds.map(id => {

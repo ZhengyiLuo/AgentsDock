@@ -51,6 +51,26 @@ async function connect(server: Server) {
   return controller
 }
 
+test('renaming after a peer edit preserves pane assignments and order, and clearing restores the automatic name', async () => {
+  const server = new Server()
+  const controller = await connect(server)
+  const other = { ...remote, id: 'other' }
+  const moved = { ...remote, panes: { secondary: 'c', tertiary: 'b' } }
+  server.beforeWrite = () => {
+    server.beforeWrite = undefined
+    server.current = snap(2, { workspaces: [other, moved] })
+  }
+  const renamed = await controller.renameWorkspace(remote.id, '  Launch  ')
+  assert.deepEqual(renamed, { ...moved, title: 'Launch' })
+  assert.deepEqual(server.current.document.workspaces, [other, renamed])
+  server.loseReceipt = true
+  await assert.rejects(controller.renameWorkspace(remote.id, '   '), /Timed out/)
+  assert.equal((await controller.renameWorkspace(remote.id, '')).title, null)
+  assert.equal(server.writes, 2)
+  await assert.rejects(controller.renameWorkspace('gone', 'Name'), /no longer available/)
+  controller.stop()
+})
+
 test('lost receipts and simultaneous requests leave one creation and four distinct assignments', async () => {
   const server = new Server()
   const controller = await connect(server)

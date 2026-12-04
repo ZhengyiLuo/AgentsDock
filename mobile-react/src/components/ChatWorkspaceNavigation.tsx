@@ -8,7 +8,13 @@ import { useAppStore } from '../store/useAppStore'
 import { t } from '../i18n'
 
 type Workspace = ReturnType<typeof useChatWorkspaces>['workspaces'][number]
-export type WorkspacePage = { kind: 'list' } | { kind: 'switcher'; sessionId?: string; fromChat?: string } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string; fromChat?: string }
+export type WorkspacePage =
+  | { kind: 'list' }
+  | { kind: 'switcher'; sessionId?: string; fromChat?: string }
+  | { kind: 'for-chat'; sessionId: string }
+  | { kind: 'create'; sessionId?: string }
+  | { kind: 'members' | 'add'; id: string; fromChat?: string }
+  | { kind: 'rename'; id: string; initialTitle: string; fromChat?: string }
 
 export function workspaceDisplayName(workspace: Workspace, primaryChatTitle?: string) {
   if (workspace.title?.trim()) return workspace.title.trim()
