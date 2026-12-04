@@ -3,7 +3,7 @@
 ## 2026-12-03 — Mobile chat workspaces
 
 - Create named workspaces and add up to four chats from the active server. Mobile uses the existing synced workspace document and preserves Mac pane assignments and ordering when other clients edit it.
-- Open one workspace chat at a time, swipe its title or tap to switch members, and resume the last member selected on this device. Compact portrait headers dedicate a row to the workspace title and swipe target.
+- Swipe across messages to open the adjacent workspace chat, or tap a named tab directly above the conversation. The workspace name opens its member list. An ordinary chat has a Workspaces action beside its title to create a group with that chat or add it to an existing group.
 - Preserve the visible message across workspace navigation and panel resizing. Tests cover revision conflicts, reconnects, capacity limits, server isolation, and timeline restoration.
 
 ## 2026-12-02 — Accept the paired beta.13 desktop and server build
