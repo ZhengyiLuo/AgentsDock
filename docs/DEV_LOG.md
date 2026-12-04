@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-12-04 — Give workspace chat names more room on mobile
+
+- Workspace chats keep a single header with more space above and below the
+  labels. On compact screens the workspace picker and chat names have more
+  horizontal room. Tap a tab or swipe across the conversation to switch chats.
+  Previous and Next are in the ellipsis menu on compact screens and appear
+  beside the tabs in wider panes.
+- TestFlight 0.1.4 (222) is available to the Zenith Tester internal group.
+  The header measured 56 points on both Duo simulator displays. On the
+  382-point front display, the selected long tab grew from 100 to 198 points.
+  Simulator checks verified that VoiceOver identifies the selected tab after
+  unfolding and switching chats, and that Previous and Next open the expected
+  chats on iPhone.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/fb2b48b67f1cb3ed064cacba31dc303239e407ee)
+
 ## 2026-12-04 — One conversation header for mobile workspaces
 
 - A workspace chat shows the workspace picker, chat tabs, and chat actions
