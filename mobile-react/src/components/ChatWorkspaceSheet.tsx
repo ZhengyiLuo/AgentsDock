@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Check, ChevronLeft, ChevronRight, Layers, MessageSquare, Plus, RefreshCw, Search, type LucideIcon } from 'lucide-react-native'
-import { availableWorkspaceSlot, workspaceChatIds } from '../lib/chat-workspaces'
+import { availableWorkspaceSlot, workspaceChatIds, type SharedWorkspace } from '../lib/chat-workspaces'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { isWelcomeSession } from '../lib/welcome-session'
 import { isUnread } from '../lib/format'
@@ -46,19 +46,21 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   }
   function back() {
     if (page.kind === 'add') navigate({ kind: 'members', id: page.id })
-    else if (page.kind === 'list') navigate(null)
+    else if (page.kind === 'list' || page.kind === 'for-chat') navigate(null)
+    else if (page.kind === 'create' && page.sessionId) navigate({ kind: 'for-chat', sessionId: page.sessionId })
     else navigate({ kind: 'list' })
   }
-  async function save(sessionId?: string) {
+  async function submit(write: () => Promise<SharedWorkspace>, focusChat?: string) {
     if (inFlight.current || catalog.status !== 'ready') return
-    if (sessionId ? !workspace || !availableWorkspaceSlot(workspace) || memberIds.includes(sessionId) : !input.trim()) return
     inFlight.current = true
     const request = ++operation.current
     setBusy(true)
     setError('')
     try {
-      const item = sessionId && workspace ? await catalog.addChat(workspace.id, sessionId) : await catalog.createWorkspace(input.trim())
-      if (request === operation.current) navigate({ kind: 'members', id: item.id })
+      const item = await write()
+      if (request !== operation.current || (focusChat && useAppStore.getState().selectedSessionId !== focusChat)) return
+      if (focusChat && workspaceChatIds(item).includes(focusChat)) navigation.openMember(item, focusChat)
+      else navigate({ kind: 'members', id: item.id })
     } catch (cause) {
       if (request === operation.current) setError(cause instanceof Error ? t(cause.message) : t('Could not save workspace.'))
     } finally {
@@ -66,7 +68,12 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
     }
   }
 
-  const title = page.kind === 'create' ? t('New workspace') : page.kind === 'add' ? t('Add chat') :
+  function createWorkspace() {
+    if (page.kind !== 'create' || !input.trim()) return
+    void submit(() => catalog.createWorkspace(input.trim(), page.sessionId), page.sessionId)
+  }
+
+  const title = page.kind === 'for-chat' ? t('Chat workspaces') : page.kind === 'create' ? t('New workspace') : page.kind === 'add' ? t('Add chat') :
     workspace ? workspaceDisplayName(workspace, sessions) : t('Workspaces')
   const writable = catalog.status === 'ready' && !busy
   const notice = catalog.status === 'unsupported' ? t('Update AgentsServer to use chat workspaces.')
@@ -77,7 +84,7 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.fill}>
         <View style={styles.handle} accessibilityElementsHidden />
         <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
-          {page.kind !== 'list' ? <IconButton icon={ChevronLeft} testID="workspace-sheet-back" label="Back" onPress={back} /> : null}
+          {page.kind !== 'list' && page.kind !== 'for-chat' ? <IconButton icon={ChevronLeft} testID="workspace-sheet-back" label="Back" onPress={back} /> : null}
           <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]} numberOfLines={1}>{title}</Text>
           <SheetCloseButton testID="workspace-sheet-close" onPress={() => navigate(null)} />
         </View>
@@ -96,10 +103,28 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
             renderItem={({ item }) => {
               const exists = memberIds.includes(item.id)
               return <WorkspaceRow testID={'workspace-candidate-' + item.id} title={item.title} subtitle={exists ? t('Already in workspace') : item.folder || item.backend}
-                icon={MessageSquare} trailing={exists ? Check : Plus} disabled={!writable || exists || !availableWorkspaceSlot(workspace)} onPress={() => void save(item.id)} />
+                icon={MessageSquare} trailing={exists ? Check : Plus} disabled={!writable || exists || !availableWorkspaceSlot(workspace)} onPress={() => void submit(() => catalog.addChat(workspace.id, item.id))} />
             }} />
         </> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-          {page.kind === 'list' ? <>
+          {page.kind === 'for-chat' ? <>
+            <WorkspaceRow testID="workspaces-new" title={t('New workspace with this chat')} icon={Plus} action disabled={!writable}
+              onPress={() => navigate({ kind: 'create', sessionId: page.sessionId })} />
+            {catalog.status === 'loading' ? <ActivityIndicator color={colors.blue} /> : null}
+            {catalog.workspaces.map(item => {
+              const included = workspaceChatIds(item).includes(page.sessionId)
+              const full = !availableWorkspaceSlot(item)
+              return <WorkspaceRow key={item.id} testID={'workspace-for-chat-' + item.id} icon={Layers}
+                title={workspaceDisplayName(item, sessions)} trailing={included ? ChevronRight : full ? undefined : Plus}
+                subtitle={included ? t('Open with this chat') : full ? t('Workspace full') : t('Add this chat')}
+                disabled={busy || (!included && (!writable || full))}
+                onPress={() => {
+                  if (included) navigation.openMember(item, page.sessionId)
+                  else void submit(() => catalog.addChat(item.id, page.sessionId), page.sessionId)
+                }} />
+            })}
+            <WorkspaceRow testID="workspace-browse-all" title={t('Browse all workspaces')} icon={Layers} trailing={ChevronRight}
+              onPress={() => navigate({ kind: 'list' })} />
+          </> : page.kind === 'list' ? <>
             <WorkspaceRow testID="workspaces-new" title={t('New workspace')} icon={Plus} action disabled={!writable} onPress={() => navigate({ kind: 'create' })} />
             {catalog.status === 'loading' ? <ActivityIndicator color={colors.blue} /> : null}
             {catalog.workspaces.map(item => <WorkspaceRow key={item.id} testID={'workspace-row-' + item.id}
@@ -109,8 +134,8 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
             <Text style={[styles.fieldLabel, { color: colors.text }]}>{t('Workspace name')}</Text>
             <TextInput testID="workspace-name-input" accessibilityLabel={t('Workspace name')} placeholder={t('Workspace name')} placeholderTextColor={colors.muted}
               value={input} onChangeText={setInput} editable={!busy} autoFocus autoCorrect={false} returnKeyType="done"
-              onSubmitEditing={() => void save()} style={[styles.nameInput, { backgroundColor: colors.raised, color: colors.text }]} />
-            <WorkspaceRow testID="workspace-create" title={t('Create workspace')} icon={Plus} action disabled={!writable || !input.trim()} onPress={() => void save()} />
+              onSubmitEditing={createWorkspace} style={[styles.nameInput, { backgroundColor: colors.raised, color: colors.text }]} />
+            <WorkspaceRow testID="workspace-create" title={t('Create workspace')} icon={Plus} action disabled={!writable || !input.trim()} onPress={createWorkspace} />
           </> : workspace ? <>
             <Text style={[styles.count, { color: colors.muted }]}>{t('{count} of 4 chats', { count: memberIds.length })}</Text>
             {memberIds.map(id => {

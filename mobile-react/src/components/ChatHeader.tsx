@@ -1,23 +1,22 @@
 import { useState } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
-import { ArrowLeft, Ellipsis, FolderOpen, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
+import { ArrowLeft, ChevronDown, Ellipsis, FolderOpen, Layers, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
-import { runtimeSummary } from '../lib/format'
+import { backendLabel, runtimeSummary } from '../lib/format'
 import { t } from '../i18n'
 import { isWelcomeSession } from '../lib/welcome-session'
 import { Text } from './AppText'
 import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
-import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import type { WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 
-export function ChatHeader({ sessionId, workspace, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { workspace?: WorkspaceHeaderActions; sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
+export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
-  const { width: windowWidth } = useWindowDimensions()
-  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null)
-  const measureHeader = (event: LayoutChangeEvent) => setMeasuredWidth(event.nativeEvent.layout.width)
+  const [titleWidth, setTitleWidth] = useState(0)
+  const condensed = compact
   const session = useAppStore(state => state.sessions.find(value => value.id === sessionId))
   const connected = useAppStore(state => state.connected)
   const connecting = useAppStore(state => state.connecting)
@@ -56,13 +55,32 @@ export function ChatHeader({ sessionId, workspace, compact, inlineInspectorAvail
     if (status === 'live') onOptions()
     else void retryConnection()
   }
+  const providerSessionId = session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id
+  const sessionDetail = runtimeSummary(session, t) + (providerSessionId ? ` · ${t('session')} ${providerSessionId.slice(0, 12)}` : '')
+  const toolbarTitle = workspace && condensed ? backendLabel(session.backend) : session.title
+  const toolbarDetail = workspace && condensed ? session.model?.trim() : sessionDetail
+  const openChatWorkspaces = workspace ? undefined : onOpenChatWorkspaces
   const navigation = <>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
-    {workspace ? <ChatWorkspaceHeader workspace={workspace} title={session.title} warning={visibleSyncError} /> : <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>}
+    {openChatWorkspaces ? <Pressable testID="chat-workspaces-open" accessibilityRole="button"
+      accessibilityLabel={t('Chat workspaces, {chat}', { chat: session.title })} accessibilityHint={sessionDetail} onPress={openChatWorkspaces}
+      onLayout={event => { const width = Math.round(event.nativeEvent.layout.width); setTitleWidth(current => current === width ? current : width) }}
+      style={({ pressed }) => [styles.titleWrap, styles.titleButton, { opacity: pressed ? 0.65 : 1 }]}>
+      <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text>
+      <View style={styles.workspaceLink}>
+        {!condensed || titleWidth >= 105 ? <Layers size={13} color={colors.blue} /> : null}
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.linkText, { color: colors.blue }]}>{t('Workspaces')}</Text>
+        {!condensed || titleWidth >= 78 ? <ChevronDown size={12} color={colors.blue} /> : null}
+        {!compact ? <Text numberOfLines={1} style={[styles.linkDetail, { color: colors.muted }]}> · {sessionDetail}</Text> : null}</View>
+      {visibleSyncError ? <Text style={[styles.subtitle, { color: colors.orange }]} numberOfLines={1}>{visibleSyncError}</Text> : null}
+    </Pressable> : <View style={styles.titleWrap}>
+      <Text style={[styles.title, condensed && styles.condensedTitle, { color: colors.text }]} numberOfLines={1}>{toolbarTitle}</Text>
+      {visibleSyncError || toolbarDetail ? <Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || toolbarDetail}</Text> : null}
+    </View>}
   </>
   const actions = <>
     {!compact ? <IconButton icon={RefreshCw} onPress={() => void retryConnection()} label="Refresh" /> : null}
-    <IconButton icon={Search} onPress={onSearch} label="Find in chat" />
+    <IconButton icon={Search} onPress={onSearch} label="Find in chat" testID="chat-search" />
     <IconButton icon={FolderOpen} onPress={onFiles} label="Browse workspace files" testID="chat-workspace-files" />
     {inlineInspectorAvailable ? <IconButton icon={PanelRight} onPress={onToggleInspector} label="Toggle details" /> : null}
     <CodexContextIndicator />
@@ -75,23 +93,20 @@ export function ChatHeader({ sessionId, workspace, compact, inlineInspectorAvail
     </Pressable>
   </>
   const surface = { backgroundColor: colors.background, borderColor: colors.border }
-  if (workspace && (measuredWidth ?? windowWidth) < 600) {
-    return <View onLayout={measureHeader} style={[styles.stacked, surface]}>
-      <View testID="workspace-navigation-row" style={styles.navigationRow}>{navigation}</View>
-      <View testID="workspace-actions-row" style={[styles.actionsRow, { borderColor: colors.border }]}>{actions}</View>
-    </View>
-  }
-  return <View onLayout={workspace ? measureHeader : undefined} style={[styles.root, surface]}>{navigation}{actions}</View>
+  return <View style={[styles.root, condensed && styles.condensed, surface]}>{navigation}{actions}</View>
 }
 
 const styles = StyleSheet.create({
-  stacked: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm },
-  navigationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 50 },
-  actionsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth },
+  condensed: { minHeight: 56, gap: 2 },
+  condensedTitle: { fontSize: 15 },
+  titleButton: { minHeight: 44, justifyContent: 'center' },
+  workspaceLink: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  linkText: { ...typography.caption, flexShrink: 1 },
+  linkDetail: { ...typography.caption, flex: 1, minWidth: 0 },
   root: { minHeight: 68, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   titleWrap: { flex: 1, minWidth: 0, paddingLeft: spacing.xs }, title: { ...typography.title, fontWeight: '600' }, subtitle: { ...typography.caption, marginTop: spacing.xs },
   online: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, flexShrink: 0 },
-  onlineCompact: { minWidth: 78, paddingHorizontal: spacing.sm },
+  onlineCompact: { minWidth: 60, paddingHorizontal: spacing.sm },
   statusLabel: { ...typography.caption, fontWeight: '600', flexShrink: 0 },
   dot: { width: 9, height: 9, borderRadius: radius.round, flexShrink: 0 },
   spinner: { width: 20, height: 20, flexShrink: 0 },

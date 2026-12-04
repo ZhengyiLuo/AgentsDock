@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useChatWorkspaces } from '../hooks/useChatWorkspaces'
 import { workspaceChatIds } from '../lib/chat-workspaces'
@@ -7,7 +8,7 @@ import { useAppStore } from '../store/useAppStore'
 import { t } from '../i18n'
 
 type Workspace = ReturnType<typeof useChatWorkspaces>['workspaces'][number]
-export type WorkspacePage = { kind: 'list' | 'create' } | { kind: 'members' | 'add'; id: string }
+export type WorkspacePage = { kind: 'list' } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string }
 
 export function workspaceDisplayName(workspace: Workspace, sessions: readonly { id: string; title: string }[]) {
   if (workspace.title?.trim()) return workspace.title.trim()
@@ -27,11 +28,22 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
   const [sheet, setSheet] = useState<{ scope: string; page: WorkspacePage } | null>(null)
   const [focus, setFocus] = useState<{ scope: string; id: string; sessionId: string } | null>(null)
   const intent = useRef(0)
-  const page = sheet?.scope === scope ? sheet.page : null
+  const originChat = sheet && 'sessionId' in sheet.page ? sheet.page.sessionId : undefined
+  const page = sheet?.scope === scope && (!originChat || originChat === selectedId) ? sheet.page : null
+  useLayoutEffect(() => {
+    // A notification can change the selected chat while its workspace sheet is open.
+    // Discard that navigation so returning to the chat cannot reopen an old form.
+    if (sheet && !page) {
+      intent.current++
+      setSheet(null)
+    }
+  }, [sheet, page])
   const active = focus?.scope === scope && focus.sessionId === selectedId
     ? catalog.workspaces.find(item => item.id === focus.id && workspaceChatIds(item).includes(focus.sessionId))
     : undefined
   const members = active ? workspaceChatIds(active) : []
+  const titles = useAppStore(useShallow(state => members.map(id => state.sessions.find(session => session.id === id)?.title)))
+  const tabs = members.map((id, slot) => ({ id, title: titles[slot] || t('Unavailable chat'), available: titles[slot] !== undefined }))
   const index = selectedId ? members.indexOf(selectedId) : -1
 
   function setPage(next: WorkspacePage | null) {
@@ -56,7 +68,7 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     if (!isCurrent() || !workspaceChatIds(workspace).includes(sessionId) || !state.sessions.some(item => item.id === sessionId)) return
     // selectSession publishes the selected chat synchronously, before its
     // timeline hydration completes. Go through the same path as Chats.
-    void state.selectSession(sessionId, generation)
+    if (state.selectedSessionId !== sessionId) void state.selectSession(sessionId, generation)
     if (useAppStore.getState().selectedSessionId !== sessionId) return
     setFocus({ scope, id: workspace.id, sessionId })
     setPage(null)
@@ -95,7 +107,7 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     }
   }
 
-  return { catalog, active, members, index, page, setPage, openWorkspace, openMember, leaveWorkspace, step }
+  return { catalog, active, members, tabs, index, page, setPage, openWorkspace, openMember, leaveWorkspace, step }
 }
 
 export type ChatWorkspaceNavigation = ReturnType<typeof useChatWorkspaceNavigation>

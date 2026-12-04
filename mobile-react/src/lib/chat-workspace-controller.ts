@@ -84,13 +84,14 @@ export class ChatWorkspaceController {
     }
   }
 
-  createWorkspace = async (name: string): Promise<SharedWorkspace> => {
+  createWorkspace = async (name: string, sessionId?: string): Promise<SharedWorkspace> => {
     const title = name.trim()
     if (!title) throw new Error('Enter a workspace name.')
-    const id = this.pendingCreations.get(title) ?? globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-    this.pendingCreations.set(title, id)
-    const result = await this.apply({ kind: 'create', workspaceId: id, title })
-    if (this.pendingCreations.get(title) === id) this.pendingCreations.delete(title)
+    const key = JSON.stringify([title, sessionId])
+    const id = this.pendingCreations.get(key) ?? globalThis.crypto?.randomUUID?.() ?? `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    this.pendingCreations.set(key, id)
+    const result = await this.apply({ kind: 'create', workspaceId: id, title, sessionId })
+    if (this.pendingCreations.get(key) === id) this.pendingCreations.delete(key)
     return result
   }
 

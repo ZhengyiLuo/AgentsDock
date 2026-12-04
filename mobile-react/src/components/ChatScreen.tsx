@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { initialIOSKeyboardLifecycle, IOS_KEYBOARD_HIDE_FALLBACK_MS, reduceIOSKeyboardLifecycle } from '../lib/keyboard-lifecycle'
 import { usePalette } from '../theme'
 import { ChatHeader } from './ChatHeader'
-import type { WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import { ChatWorkspaceTabs, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 import { ClaudeInteractionShelf } from './ClaudeInteractionShelf'
 import { GeminiInteractionShelf } from './GeminiInteractionShelf'
 import { ClaudeRuntimeProvider } from './ClaudeRuntimeContext'
@@ -14,6 +14,7 @@ import { CodexInteractionShelf } from './CodexInteractionShelf'
 import { CodexRuntimeProvider } from './CodexRuntimeContext'
 import { Composer } from './Composer'
 import { Timeline } from './Timeline'
+import { WorkspaceTranscriptSwipe } from './WorkspaceTranscriptSwipe'
 import { RuntimeHealthNotice } from './RuntimeHealth'
 import { useAppStore } from '../store/useAppStore'
 import { trackEvent } from '../lib/analytics'
@@ -21,7 +22,7 @@ import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { isWelcomeSession } from '../lib/welcome-session'
 import { useFileViewer } from './file-viewer/FileViewerContext'
 
-export function ChatScreen({ sessionId, workspace, panelLayout, panelCovered, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; workspace?: WorkspaceHeaderActions; panelLayout?: string; panelCovered?: boolean; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
+export function ChatScreen({ sessionId, workspace, onOpenChatWorkspaces, panelLayout, panelCovered, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; panelLayout?: string; panelCovered?: boolean; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { openWorkspace } = useFileViewer()
@@ -113,8 +114,9 @@ export function ChatScreen({ sessionId, workspace, panelLayout, panelCovered, co
   }, [])
   const content = (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ChatHeader workspace={workspace} sessionId={sessionId} compact={compact} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
+      <ChatHeader workspace={workspace} onOpenChatWorkspaces={onOpenChatWorkspaces} sessionId={sessionId} compact={compact} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
+      {workspace ? <ChatWorkspaceTabs workspace={workspace} /> : null}
       <KeyboardAvoidingView
             style={styles.body}
             behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
@@ -131,9 +133,10 @@ export function ChatScreen({ sessionId, workspace, panelLayout, panelCovered, co
             // and Dynamic Island phones.
             keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
           >
-            <View style={styles.timeline}>
+            <WorkspaceTranscriptSwipe index={workspace?.index ?? -1} count={workspace?.count ?? 0}
+              onStep={workspace?.onStep} style={styles.timeline}>
               <Timeline panelLayout={panelLayout} panelCovered={panelCovered} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
-            </View>
+            </WorkspaceTranscriptSwipe>
             {!welcome ? <CodexInteractionShelf /> : null}
             {!welcome ? <ClaudeInteractionShelf /> : null}
             {!welcome ? <GeminiInteractionShelf sessionId={sessionId} /> : null}
