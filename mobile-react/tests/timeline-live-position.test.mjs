@@ -68,7 +68,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
     scrollToIndex: options => { nativeOffset = options.index * cellHeight },
     scrollToOffset: options => { corrections.push(options); nativeOffset = options.offset },
     getAbsoluteLastScrollOffset: () => nativeOffset,
-    getNativeScrollRef: () => ({ scrollToEnd: () => { nativeBottomRequests++ } }),
+    getNativeScrollRef: () => ({ scrollToEnd: () => { nativeBottomRequests++ }, getNativeScrollRef: () => ({ scrollTop: nativeOffset }) }),
     computeVisibleIndices: () => ({ startIndex: Math.floor(nativeOffset / cellHeight), endIndex: Math.floor(nativeOffset / cellHeight) + 4 }),
     getFirstItemOffset: () => 0,
     getWindowSize: () => ({ width: viewportWidth, height: 400 }),
@@ -267,4 +267,36 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await update()
   await drain()
   assert.ok([0, searchIndex * cellHeight].includes(nativeOffset), 'only the explicit search may align after canceling the bookmark')
+  // A native anchor correction can displace every cell even when the recycler
+  // and the last delivered scroll event agree. Preserve the on-screen landmark.
+  let nativeCellShift = 10
+  const attachNativeCells = () => {
+    const listProps = tree.root.findByType('List').props
+    tree.root.findByProps({ testID: 'chat-timeline' }).props.ref.current = {
+      getBoundingClientRect: () => ({ top: 56, width: viewportWidth, height: 400 }),
+    }
+    for (let index = 0; index < listProps.data.length; index++) {
+      const cell = listProps.CellRendererComponent({ index, ref: { current: null } })
+      cell.props.ref({ getBoundingClientRect: () => ({
+        top: 56 + index * cellHeight + nativeCellShift - nativeOffset, height: cellHeight, width: viewportWidth,
+      }) })
+    }
+  }
+  await layout(867)
+  await act(async () => tree.root.findByType('List').props.onTouchStart())
+  await scroll(415)
+  attachNativeCells()
+  await act(async () => tree.unmount())
+  nativeCellShift = 0
+  nativeOffset = 0
+  await mount()
+  await layout(867)
+  attachNativeCells()
+  await act(async () => tree.root.findByType('List').props.onLoad())
+  await drain()
+  assert.equal(nativeOffset, 175, 'preserve the cell edge actually shown on the unfolded display')
+  nativeCellShift = -10
+  await act(async () => tree.root.findByType('List').props.onCommitLayoutEffect())
+  assert.equal(nativeOffset, 165, 'a later native correction must not displace the restored row')
+
 })
