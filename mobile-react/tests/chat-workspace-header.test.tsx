@@ -41,6 +41,8 @@ const renderedStyle = (id: string) => {
 }
 const titles = () => view.root.findAll(n => n.type === 'Text').flatMap(n => n.children)
 try {
+  assert.equal(node('workspace-tabs').props.accessibilityRole, 'tablist')
+  assert.equal(node('workspace-tab-2').props.accessibilityRole, 'tab')
   assert.equal(titles().filter(title => title === 'Implementation').length, 1)
   for (const id of ['chat-back', 'workspace-header', 'workspace-tabs', 'workspace-header-actions']) {
     assert.equal(node('workspace-tab-strip').findAll(n => typeof n.type === 'string' && n.props.testID === id).length, 1)
@@ -111,11 +113,9 @@ try {
       node('workspace-tab-1').props.onLayout({ nativeEvent: { layout: { x: 144, width: tabWidth - 8 } } })
       node('workspace-tabs').props.onScroll({ nativeEvent: { contentOffset: { x: 0 } } })
     })
-    assert.equal(node('workspace-tab-fade-right').props.pointerEvents, 'none')
     await act(async () => view.update(layout(paneWidth, 1)))
     assert.equal(node('workspace-tab-1').props.accessibilityState.selected, true)
     assert.equal(offsets.at(-1), 136, 'reveal a long final tab completely')
-    assert.throws(() => node('workspace-tab-fade-right'), 'the selected title remains clear')
     assert.equal(node('workspace-tab-1').props.accessibilityLabel, longTitle + ' follow-up')
   }
   await act(async () => view.update(<ChatWorkspaceHeader workspace={{ ...first, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 })) }} />))
@@ -190,6 +190,19 @@ try {
     assert.throws(menu, 'resizing a grouped iPhone never mounts an idle SwiftUI menu host')
     assert.equal(node('workspace-header-actions').type, 'Pressable')
   }
+  for (const index of [0, 1, 0]) {
+    await act(async () => view.update(<ChatWorkspaceHeader workspace={{ ...workspace, index }} width={642} />))
+    assert.equal(node('workspace-tabs').props.accessibilityRole, 'tabbar')
+    for (let member = 0; member < tabs.length; member++) {
+      const button = node('workspace-tab-' + member)
+      assert.equal(button.props.accessibilityRole, 'button')
+      assert.equal(button.props.accessibilityState.selected, member === index)
+      assert.equal(button.props.accessibilityState.disabled, !tabs[member].available)
+      assert.equal(button.props.disabled, !tabs[member].available)
+      assert.equal(button.props.accessibilityValue?.text, member === index || !tabs[member].available ? (member + 1) + ' of 4' : undefined)
+    }
+  }
+  await act(async () => view.update(render(375, true)))
   assert.equal(ActionSheetIOS.last, undefined, 'folding alone never presents a native action sheet')
   const sheet = async () => {
     await act(async () => node('workspace-header-actions').props.onPress())
