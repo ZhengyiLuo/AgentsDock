@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState } from 'react'
+import { useCallback, useEffect, useReducer, useState, type Ref } from 'react'
 import { AppState, Keyboard, Platform, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, KeyboardController, useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import { runOnJS } from 'react-native-reanimated'
@@ -13,7 +13,7 @@ import { ClaudeRuntimeProvider } from './ClaudeRuntimeContext'
 import { CodexInteractionShelf } from './CodexInteractionShelf'
 import { CodexRuntimeProvider } from './CodexRuntimeContext'
 import { Composer } from './Composer'
-import { Timeline } from './Timeline'
+import { Timeline, type TimelineHandle } from './Timeline'
 import { WorkspaceTranscriptSwipe } from './WorkspaceTranscriptSwipe'
 import { RuntimeHealthNotice } from './RuntimeHealth'
 import { useAppStore } from '../store/useAppStore'
@@ -22,7 +22,7 @@ import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { isWelcomeSession } from '../lib/welcome-session'
 import { useFileViewer } from './file-viewer/FileViewerContext'
 
-export function ChatScreen({ sessionId, workspace, onOpenChatWorkspaces, panelLayout, panelCovered, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; panelLayout?: string; panelCovered?: boolean; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
+export function ChatScreen({ sessionId, timelineRef, workspace, onOpenChatWorkspaces, panelLayout, panelCovered, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; timelineRef?: Ref<TimelineHandle>; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; panelLayout?: string; panelCovered?: boolean; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { openWorkspace } = useFileViewer()
@@ -134,7 +134,7 @@ export function ChatScreen({ sessionId, workspace, onOpenChatWorkspaces, panelLa
           >
             <WorkspaceTranscriptSwipe index={workspace?.index ?? -1} count={workspace?.count ?? 0}
               onStep={workspace?.onStep} style={styles.timeline}>
-              <Timeline panelLayout={panelLayout} panelCovered={panelCovered} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
+              <Timeline ref={timelineRef} panelLayout={panelLayout} panelCovered={panelCovered} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
             </WorkspaceTranscriptSwipe>
             {!welcome ? <CodexInteractionShelf /> : null}
             {!welcome ? <ClaudeInteractionShelf /> : null}

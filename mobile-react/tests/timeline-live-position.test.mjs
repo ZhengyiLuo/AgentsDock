@@ -31,7 +31,8 @@ test('workspace navigation and panel reflow keep the same message and reading of
   const session = { id: 'chat', backend: 'codex' }
   const snapshot = { events: [], files: [], latestSeq: 0, session }
   const state = { sessions: [session], snapshots: { chat: snapshot }, loadingOlder: {}, fontScale: 1, profileGeneration: 1 }
-  const props = { sessionId: session.id, scrollRequest: 0, keyboardVisible: true, keyboardSettleRequest: 0, bottomInset: 0, onReview() {} }
+  const timelineRef = React.createRef()
+  const props = { ref: timelineRef, sessionId: session.id, scrollRequest: 0, keyboardVisible: true, keyboardSettleRequest: 0, bottomInset: 0, onReview() {} }
   const calls = []
   const frames = new Map()
   let nextFrame = 0
@@ -267,5 +268,48 @@ test('workspace navigation and panel reflow keep the same message and reading of
   nativeCellShift = -10
   await act(async () => tree.root.findByType('List').props.onCommitLayoutEffect())
   assert.equal(nativeOffset, 165, 'a later native correction must not displace the restored row')
+  // UIKit resets a pageSheet's presenting scroll view without a user drag.
+  // Preserve the original row while the chooser opens, streams and closes.
+  nativeCellShift = 0
+  await act(async () => tree.root.findByType('List').props.onTouchStart())
+  await scroll(415)
+  await act(async () => timelineRef.current.preserveForWorkspaceSheet())
+  props.panelCovered = true
+  await update()
+  await scroll(600)
+  assert.equal(nativeOffset, 185, 'the background timeline stays on its reading row while the chooser is visible')
+  calls.length = 0
+  addEvent('assistant_text', { run_id: 'overlay-output', text: 'New output during presentation' })
+  await update()
+  await drain()
+  assert.deepEqual(calls, [], 'new output behind the chooser does not advance a middle bookmark')
+  props.panelCovered = false
+  await update()
+  await scroll(600)
+  assert.equal(nativeOffset, 185, 'dismissal can reset the native offset a second time')
+  // Selecting a different chat may release the old view mid-dismissal.
+  nativeOffset = 0
+  await act(async () => tree.unmount())
+  await mount()
+  await layout(867)
+  attachNativeCells()
+  await act(async () => tree.root.findByType('List').props.onLoad())
+  await drain()
+  assert.equal(nativeOffset, 185, 'switching in the chooser saves the original chat before the transient reset')
+  await act(async () => tree.root.findByType('List').props.onScrollBeginDrag({ nativeEvent: { contentOffset: { y: 185 } } }))
+  await scroll(430)
+  assert.equal(nativeOffset, 170, 'a new user drag takes control immediately')
+  await act(async () => tree.root.findByType('List').props.onScrollEndDrag({ nativeEvent: { velocity: { y: 0 } } }))
+  await drain()
+  await scroll(0)
+  await act(async () => timelineRef.current.preserveForWorkspaceSheet())
+  const latestRequests = nativeBottomRequests
+  await scroll(600)
+  assert.ok(nativeBottomRequests > latestRequests, 'opening at latest corrects presentation resets to the live edge')
+  calls.length = 0
+  addEvent('assistant_text', { run_id: 'overlay-latest', text: 'A new latest message' })
+  await update()
+  await drain()
+  assert.deepEqual(calls, [{ animated: false }], 'the live edge continues to follow incoming output after presenting the chooser')
 
 })

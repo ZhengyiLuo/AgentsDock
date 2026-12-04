@@ -17,7 +17,8 @@ import { selectServerAddress } from '../lib/server-address-selection'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { ChatScreen } from './ChatScreen'
-import { useChatWorkspaceNavigation } from './ChatWorkspaceNavigation'
+import { useChatWorkspaceNavigation, type WorkspacePage } from './ChatWorkspaceNavigation'
+import type { TimelineHandle } from './Timeline'
 import { createWorkspaceDropdown, WorkspaceDropdownContext } from './ChatWorkspaceMenu'
 import { ChatWorkspaceSheet } from './ChatWorkspaceSheet'
 import { ClaudeMcpDialog } from './ClaudeMcpDialog'
@@ -181,6 +182,12 @@ function AppShellContent() {
     requestAnimationFrame(dismissAppKeyboard)
   }, [])
   const chatWorkspaces = useChatWorkspaceNavigation(openMobileChat)
+  const timeline = useRef<TimelineHandle>(null)
+  function openWorkspacePage(page: WorkspacePage) {
+    timeline.current?.preserveForWorkspaceSheet()
+    dismissAppKeyboard()
+    chatWorkspaces.setPage(page)
+  }
   const closeMobileChat = useCallback(() => {
     setMobileChatOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
@@ -422,17 +429,17 @@ function AppShellContent() {
   if (!initialized) return <View style={[styles.fill, { backgroundColor: colors.background }]}><Loading label="Starting AgentsDock" /></View>
 
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
-  const sidebar = <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onEmptyWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'list' }) }} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.setPage(null); trackEvent('chat_opened'); openMobileChat() }} />
+  const sidebar = <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onEmptyWorkspaces={() => openWorkspacePage({ kind: 'list' })} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.setPage(null); trackEvent('chat_opened'); openMobileChat() }} />
   const chat = selected
-    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
+    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} timelineRef={timeline}
         workspace={chatWorkspaces.active ? {
           id: chatWorkspaces.active.id, name: chatWorkspaces.activeName,
           tabs: chatWorkspaces.tabs,
           onSelect: id => { if (chatWorkspaces.active) chatWorkspaces.openMember(chatWorkspaces.active, id) },
           index: chatWorkspaces.index, count: chatWorkspaces.members.length, onStep: chatWorkspaces.step,
-          onOpen: () => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'switcher', fromChat: selected.id }) },
+          onOpen: () => openWorkspacePage({ kind: 'switcher', fromChat: selected.id }),
         } : undefined}
-        onOpenChatWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'for-chat', sessionId: selected.id }) }}
+        onOpenChatWorkspaces={() => openWorkspacePage({ kind: 'for-chat', sessionId: selected.id })}
         panelLayout={`${compact}:${showInspector}`} panelCovered={options || Boolean(chatWorkspaces.page)}
         compact={compact} inlineInspectorAvailable={chatLayout.inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
     : <NoChat connecting={connecting} onSettings={() => openServers('manage')} />
