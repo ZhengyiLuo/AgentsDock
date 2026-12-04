@@ -17,7 +17,7 @@ import { selectServerAddress } from '../lib/server-address-selection'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { ChatScreen } from './ChatScreen'
-import { useChatWorkspaceNavigation, workspaceDisplayName } from './ChatWorkspaceNavigation'
+import { useChatWorkspaceNavigation } from './ChatWorkspaceNavigation'
 import { ChatWorkspaceSheet } from './ChatWorkspaceSheet'
 import { ClaudeMcpDialog } from './ClaudeMcpDialog'
 import { AndroidUpdateCoordinator } from './AndroidUpdater'
@@ -424,7 +424,7 @@ function AppShellContent() {
   const chat = selected
     ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
         workspace={chatWorkspaces.active ? {
-          name: workspaceDisplayName(chatWorkspaces.active, chatWorkspaces.catalog.workspaces.indexOf(chatWorkspaces.active)),
+          name: chatWorkspaces.activeName,
           tabs: chatWorkspaces.tabs,
           onSelect: id => { if (chatWorkspaces.active) chatWorkspaces.openMember(chatWorkspaces.active, id) },
           index: chatWorkspaces.index, count: chatWorkspaces.members.length, onStep: chatWorkspaces.step,
