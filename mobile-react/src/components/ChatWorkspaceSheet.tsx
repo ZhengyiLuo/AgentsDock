@@ -28,6 +28,7 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const operation = useRef(0)
   useEffect(() => () => { operation.current++ }, [])
   const memberIds = workspace ? workspaceChatIds(workspace) : []
+  const currentMember = workspace && navigation.active?.id === workspace.id ? navigation.members[navigation.index] : undefined
   const matches = useMemo(() => {
     if (page.kind !== 'add') return []
     const term = query.trim().toLocaleLowerCase()
@@ -147,6 +148,8 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
             })}
             <WorkspaceRow testID="workspace-add-chat" title={t('Add chat')} icon={Plus} action
               disabled={!writable || !availableWorkspaceSlot(workspace)} onPress={() => navigate({ kind: 'add', id: workspace.id })} />
+            {currentMember ? <WorkspaceRow testID="workspace-chat-options" icon={Layers} trailing={ChevronRight} title={t('Chat workspaces')}
+              onPress={() => navigate({ kind: 'for-chat', sessionId: currentMember })} /> : null}
           </> : <Text style={{ color: colors.muted }}>{t('This workspace is no longer available.')}</Text>}
         </ScrollView>}
       </KeyboardAvoidingView>

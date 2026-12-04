@@ -488,7 +488,7 @@ function AppShellContent() {
 
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
   const sidebar = <>
-    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'list' }) }} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.leaveWorkspace(); trackEvent('chat_opened'); openMobileChat() }} />
+    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onEmptyWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'list' }) }} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.setPage(null); trackEvent('chat_opened'); openMobileChat() }} />
     {sidebarLimits && showSidebar && selected ? <WorkspaceDivider testID="workspace-sidebar-divider" label="Resize chat list"
       edge="right" width={sidebarWidth} minWidth={sidebarLimits.min} maxWidth={sidebarLimits.max}
       onWidthChange={setPreferredSidebarWidth} /> : null}
