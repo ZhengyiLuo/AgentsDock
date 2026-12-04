@@ -10,6 +10,7 @@ import {
   shouldShowInitialTimelineLoading,
   shouldShowTimelineLatest,
   timelineMaintainVisiblePosition,
+  timelineBookmarkTarget,
   timelineRowSequenceRange,
   timelineTargetIsRepresented,
   timelineReadingPosition,
@@ -137,6 +138,25 @@ assert.equal(timelineRestoredRowOffset(reading!, [{ key: 'other' }], layoutAt, 0
 const belowHeader = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 1 }, i => originalLayouts[i], -12)!
 assert.equal(timelineRestoredRowOffset(belowHeader, resizedRows, i => originalLayouts[i], 12), 0)
 assert.equal(timelineReadingPosition([], { startIndex: 0, endIndex: 0 }, () => undefined, 0), null)
+
+// A same-width remount can measure a partially clipped row differently.
+// The first measured row boundary stays at the identical screen coordinate.
+const measured = originalLayouts.map(layout => ({ ...layout, isHeightMeasured: true }))
+const captured = timelineReadingPosition(resizedRows, { startIndex: 1, endIndex: 2 },
+  i => measured[i], 700, { width: 382, height: 480 })!
+assert.deepEqual(captured.nativePoint, { width: 382, key: 'last', offset: -200 })
+const remeasured = [{ y: 0, height: 100 }, { y: 100, height: 810 }, { y: 910, height: 100 }]
+const sameWidth = timelineBookmarkTarget(captured, resizedRows, 382)
+assert.equal(timelineRestoredRowOffset(captured, resizedRows, i => remeasured[i], 0, sameWidth), 710)
+const rotated = timelineBookmarkTarget(captured, prepended, 640)
+assert.equal(timelineRestoredRowOffset(captured, prepended, layoutAt, 12, rotated), 607)
+assert.equal(timelineBookmarkTarget(captured, resizedRows.slice(0, 2), 382).index, 1,
+  'a deleted boundary can still restore the partially visible reading row')
+const tall = timelineReadingPosition(resizedRows, { startIndex: 1, endIndex: 1 }, i => measured[i],
+  200, { width: 382, height: 480 })!
+const tallTarget = timelineBookmarkTarget(tall, resizedRows, 382)
+assert.equal(timelineRestoredRowOffset(tall, resizedRows, i => remeasured[i], 0, tallTarget), 200,
+  'a viewport-filling row retains its original pixel offset at the same width')
 
 // The rendered range can be ahead of a native fling or behind a large jump.
 const flingRows = Array.from({ length: 90 }, (_, index) => ({ key: `row-${index}` }))

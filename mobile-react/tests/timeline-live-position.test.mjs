@@ -169,6 +169,7 @@ test('workspace navigation and panel reflow keep the same message and reading of
   await scroll(0)
   viewportWidth = 402
   await scroll(415)
+  nativeOffset += 10 // The recycler model advanced after the last actual native scroll.
   const fullHistory = snapshot.events
   const tailOnly = fullHistory.filter(event => event.run_id === '5')
   await act(async () => tree.unmount())
