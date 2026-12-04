@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState, type Ref } from 'react'
 import { AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, KeyboardController, useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import { runOnJS } from 'react-native-reanimated'
@@ -13,7 +13,7 @@ import { ClaudeRuntimeProvider } from './ClaudeRuntimeContext'
 import { CodexInteractionShelf } from './CodexInteractionShelf'
 import { CodexRuntimeProvider } from './CodexRuntimeContext'
 import { Composer } from './Composer'
-import { Timeline } from './Timeline'
+import { Timeline, type TimelineHandle } from './Timeline'
 import { WorkspaceTranscriptSwipe } from './WorkspaceTranscriptSwipe'
 import { RuntimeHealthNotice } from './RuntimeHealth'
 import { useAppStore } from '../store/useAppStore'
@@ -26,7 +26,7 @@ import { SideChatSheet } from './SideChatSheet'
 import { useSideChatRail } from './WorkspaceSideChatRail'
 import { sideChatPaneSize } from '../lib/side-chat-layout'
 
-export function ChatScreen({ sessionId, workspace, onOpenChatWorkspaces, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
+export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspace, onOpenChatWorkspaces, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; timelineRef?: Ref<TimelineHandle>; workspaceSheetOpen?: boolean; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { openWorkspace } = useFileViewer()
@@ -169,7 +169,7 @@ export function ChatScreen({ sessionId, workspace, onOpenChatWorkspaces, compact
             }}>
             <WorkspaceTranscriptSwipe index={workspace?.index ?? -1} count={workspace?.count ?? 0}
               onStep={workspace?.onStep} style={styles.timeline}>
-              <Timeline panelLayout={`${sidebarVisible}:${Boolean(rail?.open)}:${paneSize != null}`} panelCovered={Boolean(rail?.open && !paneSize)} holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
+              <Timeline ref={timelineRef} panelLayout={`${sidebarVisible}:${Boolean(rail?.open)}:${paneSize != null}:${Boolean(workspaceSheetOpen)}`} panelCovered={Boolean(rail?.open && !paneSize)} holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
             </WorkspaceTranscriptSwipe>
             <ScrollView testID="chat-interaction-shelves" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
               onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setShelfHeight(current => current === value ? current : value) }}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react'
 import { Keyboard, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent, type ViewProps } from 'react-native'
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react-native'
@@ -27,7 +27,9 @@ const BOOKMARK_REVEAL_LIMIT_MS = 900
 // chat or a workspace switches members. No messages or view instances are held.
 const recentReadingPositions = new Map<string, Extract<TimelineReadingPosition, { kind: 'row' }>>()
 
-export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = false, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { holdPosition: RefObject<boolean>; sessionId: string; panelLayout?: string; panelCovered?: boolean; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
+export interface TimelineHandle { preserveForWorkspaceSheet(): void }
+
+export function Timeline({ ref, holdPosition, sessionId, panelLayout, panelCovered = false, scrollRequest, keyboardVisible, keyboardSettleRequest, bottomInset, onReview }: { ref?: Ref<TimelineHandle>; holdPosition: RefObject<boolean>; sessionId: string; panelLayout?: string; panelCovered?: boolean; scrollRequest: number; keyboardVisible: boolean; keyboardSettleRequest: number; bottomInset: number; onReview: (runId: string) => void }) {
   const colors = usePalette()
   const liveSnapshot = useAppStore(state => state.snapshots[sessionId])
   const selectedSession = useAppStore(state => state.sessions.find(session => session.id === sessionId))
@@ -108,7 +110,7 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
     reopenPosition ? { scope: timelineScope, position: reopenPosition } : null)
   // A cached snapshot may arrive after FlashList's one-shot onLoad. Arm the
   // restore before mounting the list and retain the key across data commits.
-  const pendingResize = useRef<{ scope: string; width: number; position: TimelineReadingPosition } | null>(
+  const pendingResize = useRef<{ scope: string; width: number; position: TimelineReadingPosition; workspaceSheet?: boolean } | null>(
     reopenPosition ? { scope: timelineScope, width: 0, position: reopenPosition } : null)
   const cancelReadingRestore = useCallback(() => {
     pendingResize.current = null
@@ -117,42 +119,44 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
   const lastPanelLayout = useRef(panelLayout)
   const covered = useRef(panelCovered)
   covered.current = panelCovered
-  useLayoutEffect(() => () => {
-    const pending = pendingResize.current
-    const saved = reading.current
-    let position = saved?.scope === sessionId ? saved.position : null
+  const readPosition = useCallback((): TimelineReadingPosition | null => {
+    const pending = pendingResize.current?.scope === timelineScope ? pendingResize.current : null
+    const saved = reading.current?.scope === timelineScope ? reading.current.position : null
+    // A page sheet can temporarily reset UIKit to the top before it finishes
+    // dismissing. Keep the position captured before presentation through that reset.
+    if (pending?.workspaceSheet) return pending.position
+    let position = pending?.position.kind === 'row' ? pending.position : saved
     const host = list.current
-    if (pending?.scope === sessionId && pending.position.kind === 'row') {
-      position = pending.position
-    } else if ((saved && saved.scope !== timelineScope) || timelineScope !== sessionId) {
-      return
-    } else if (host && !covered.current && !holdPosition.current && !nearBottomRef.current && host.getLayout(0)) {
-      const size = host.getWindowSize()
-      const { width } = size
-      // The last native scroll can precede React's layout callback during
-      // rotation. Use the list's own offset, indices and geometry together.
+    if (!host || covered.current || holdPosition.current || !host.getLayout(0)) return position
+    const size = host.getWindowSize()
+    const { width } = size
+    if (pending?.position.kind !== 'row') {
+      if (timelineScope === sessionId && nearBottomRef.current) return { kind: 'latest' }
+      // Rotation can deliver a scroll at the new width before the parent layout.
       if (width > 0 && (Math.abs(width - measuredWidth.current) < 2 || Math.abs(width - lastScrollWidth.current) < 2)) {
         const offset = Math.abs(width - lastScrollWidth.current) < 2 ? observedOffset.current : host.getAbsoluteLastScrollOffset()
         position = timelineReadingPosition(host.props.data ?? [], host.computeVisibleIndices(), host.getLayout,
           offset - host.getFirstItemOffset(), size) ?? position
       }
     }
-    // UIKit can shift the scroll view while the recycler suppresses scroll
-    // events. Record the actual cell edge shown on screen at departure.
-    if (position?.kind === 'row' && position.nativePoint && host && !awaitingBookmark.current
-      && !covered.current && !holdPosition.current && host.getLayout(0)) {
+    if (position?.kind === 'row' && position.nativePoint && !awaitingBookmark.current) {
       const point = position.nativePoint
       const index = host.props.data?.findIndex(row => row.key === point.key) ?? -1
       const top = screenTopOfCell(index, point.width)
       if (top !== null) position = { ...position, nativePoint: { ...point, offset: -top } }
     }
-    if (!position || (position.kind === 'latest' && !nearBottomRef.current)) return
+    return position
+  }, [holdPosition, screenTopOfCell, sessionId, timelineScope])
+  useLayoutEffect(() => () => {
+    if (timelineScope !== sessionId) return
+    const position = readPosition()
+    if (!position || (position.kind === 'latest' && !nearBottomRef.current && !pendingResize.current?.workspaceSheet)) return
     recentReadingPositions.delete(readingKey)
     if (position.kind === 'row') {
       recentReadingPositions.set(readingKey, position)
       if (recentReadingPositions.size > 48) recentReadingPositions.delete(recentReadingPositions.keys().next().value!)
     }
-  }, [holdPosition, readingKey, screenTopOfCell, sessionId, timelineScope])
+  }, [readPosition, readingKey, sessionId, timelineScope])
   // FlashList can receive a native offset of zero when iOS changes the
   // presenting window underneath a page sheet. Keep the real first row and
   // its viewport Y independently of the live edge and width-resize anchors.
@@ -199,6 +203,21 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
   const scrollInteractionToken = useRef(0)
   const momentumInteractionToken = useRef<number | null>(null)
   const scrollSettleFrame = useRef<number | null>(null)
+  useImperativeHandle(ref, () => ({
+    preserveForWorkspaceSheet() {
+      const position = readPosition()
+      if (!position) return
+      pendingResize.current = { scope: timelineScope, width: measuredWidth.current, position, workspaceSheet: true }
+      reading.current = { scope: timelineScope, position }
+      // A header tap takes ownership from a finishing fling. A UIKit reset
+      // during presentation is not a user drag requesting the previous page.
+      userScrolling.current = false
+      topLoadArmed.current = false
+      pendingAutomaticOlder.current = false
+      scrollInteractionToken.current++
+      momentumInteractionToken.current = null
+    },
+  }), [readPosition, timelineScope])
   const lastObservedLiveSeq = useRef(latestLiveSeq)
   const consumedSeekRevision = useRef<number | null>(null)
   const seekAlignmentToken = useRef(0)
@@ -529,7 +548,8 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
     if (pending.position.kind === 'latest') {
       // UIKit knows the actual live edge even while the virtualized last row
       // still has an estimate. Reassert it if a later native layout displaces it.
-      if (maxOffset === undefined || Math.abs(current - maxOffset) > 2) {
+      const actual = pending.workspaceSheet ? host.getNativeScrollRef()?.getNativeScrollRef?.()?.scrollTop : undefined
+      if (maxOffset === undefined || Math.abs((actual ?? current) - maxOffset) > 2) {
         host.getNativeScrollRef()?.scrollToEnd({ animated: false })
       } else if (firstListLoad.current && Math.abs(observedOffset.current - maxOffset) <= 2) {
         presentBookmark()
@@ -562,7 +582,7 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
     }
     nativeScrollRange.current = Math.max(0, event.nativeEvent.contentSize.height - event.nativeEvent.layoutMeasurement.height)
     keepInspectedPosition(offset)
-    const next = distanceFromBottom(event) <= 2
+    const next = pendingResize.current?.workspaceSheet ? pendingResize.current.position.kind === 'latest' : distanceFromBottom(event) <= 2
     const viewport = event.nativeEvent.layoutMeasurement
     lastScrollWidth.current = viewport.width
     const host = list.current
@@ -590,7 +610,7 @@ export function Timeline({ holdPosition, sessionId, panelLayout, panelCovered = 
     if (position) {
       // Release on the next deliberate interaction. Cold lists can continue
       // remeasuring well after an animation or a fixed settle timeout ends.
-      pendingResize.current = { scope: timelineScope, width, position }
+      pendingResize.current = { scope: timelineScope, width, position, workspaceSheet: pendingResize.current?.workspaceSheet }
       reading.current = { scope: timelineScope, position }
     }
   }, [activeHistoryWindow?.detached, searchTargetAlignmentLocked, timelineScope])
