@@ -24,6 +24,8 @@ import { selectServerAddress } from '../lib/server-address-selection'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { ChatScreen } from './ChatScreen'
+import { useChatWorkspaceNavigation, workspaceDisplayName } from './ChatWorkspaceNavigation'
+import { ChatWorkspaceSheet } from './ChatWorkspaceSheet'
 import { AdaptiveChatWorkspace } from './AdaptiveChatWorkspace'
 import { ClaudeMcpDialog } from './ClaudeMcpDialog'
 import { AndroidUpdateCoordinator } from './AndroidUpdater'
@@ -235,6 +237,7 @@ function AppShellContent() {
     setMobileChatOpen(true)
     requestAnimationFrame(dismissAppKeyboard)
   }, [])
+  const chatWorkspaces = useChatWorkspaceNavigation(openMobileChat)
   const closeMobileChat = useCallback(() => {
     setMobileChatOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
@@ -485,13 +488,19 @@ function AppShellContent() {
 
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
   const sidebar = <>
-    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onNewChat={() => void quickNewChat()} onOpenChat={() => { trackEvent('chat_opened'); openMobileChat() }} />
+    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'list' }) }} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.leaveWorkspace(); trackEvent('chat_opened'); openMobileChat() }} />
     {sidebarLimits && showSidebar && selected ? <WorkspaceDivider testID="workspace-sidebar-divider" label="Resize chat list"
       edge="right" width={sidebarWidth} minWidth={sidebarLimits.min} maxWidth={sidebarLimits.max}
       onWidthChange={setPreferredSidebarWidth} /> : null}
   </>
   const chat = selected
-    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={toggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
+    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
+        workspace={chatWorkspaces.active ? {
+          name: workspaceDisplayName(chatWorkspaces.active, useAppStore.getState().sessions),
+          index: chatWorkspaces.index, count: chatWorkspaces.members.length, onStep: chatWorkspaces.step,
+          onOpen: () => { if (chatWorkspaces.active) { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'members', id: chatWorkspaces.active.id }) } },
+        } : undefined}
+        compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={toggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
     : <NoChat connecting={connecting} onSettings={() => openServers('manage')} />
 
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>
@@ -506,6 +515,7 @@ function AppShellContent() {
       inspector={showInspector && selected && !isWelcomeSession(selected.id) ? <Inspector key={`inspector:${connectionKey}:${selected.id}`} sessionId={selected.id} onDigest={() => openInspectorAction('digest')} onJob={jobId => openInspectorAction('job', jobId)} onTerminal={() => openInspectorAction('terminal')} onProcesses={() => openInspectorAction('processes')} onTmux={() => openInspectorAction('tmux')} /> : null}
     />
 
+    {chatWorkspaces.page ? <ChatWorkspaceSheet key={connectionKey} navigation={chatWorkspaces} page={chatWorkspaces.page} /> : null}
     <ServerSetupDialog
       visible={showServerSetup}
       onClose={() => {

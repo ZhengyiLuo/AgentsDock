@@ -55,15 +55,18 @@ test('the Codex status sheet and server updates preserve the current reading pos
   const render = () => React.createElement(Timeline, props)
   let measured = false
   let nativeOffset = 0
+  let cellHeight = 100
+  let viewportWidth = 500
   const corrections = []
   const host = {
     get props() { return tree.root.findByType('List').props },
     scrollToEnd: options => calls.push(options),
     scrollToOffset: options => { corrections.push(options); nativeOffset = options.offset },
     getAbsoluteLastScrollOffset: () => nativeOffset,
-    computeVisibleIndices: () => ({ startIndex: Math.floor(nativeOffset / 100), endIndex: Math.floor(nativeOffset / 100) + 4 }),
+    computeVisibleIndices: () => ({ startIndex: Math.floor(nativeOffset / cellHeight), endIndex: Math.floor(nativeOffset / cellHeight) + 4 }),
     getFirstItemOffset: () => 0,
-    getLayout: index => measured ? { y: index * 100, height: 100 } : undefined,
+    getWindowSize: () => ({ width: viewportWidth, height: 400 }),
+    getLayout: index => measured ? { y: index * cellHeight, height: cellHeight } : undefined,
   }
   await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
   const update = () => act(async () => tree.update(render()))
@@ -77,7 +80,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
   const scroll = async distance => {
     nativeOffset = 600 - distance
     await act(async () => tree.root.findByType('List').props.onScroll({ nativeEvent: {
-      contentOffset: { y: 600 - distance }, contentSize: { height: 1000 }, layoutMeasurement: { height: 400, width: 500 },
+      contentOffset: { y: 600 - distance }, contentSize: { height: 1000 }, layoutMeasurement: { height: 400, width: viewportWidth },
     } }))
   }
   await drain()
@@ -131,4 +134,30 @@ test('the Codex status sheet and server updates preserve the current reading pos
   assert.deepEqual(corrections, [], 'a correctly positioned viewport needs no correction')
   await scroll(600)
   assert.deepEqual(corrections, [{ offset: 185, animated: false }], 'a second native reset restores the same message and Y')
+
+  props.holdPosition.current = false
+  const layout = async width => {
+    viewportWidth = width
+    await act(async () => tree.root.findByProps({ testID: 'chat-timeline' }).props.onLayout({ nativeEvent: { layout: { width, height: 400 } } }))
+  }
+  await layout(500)
+  await scroll(415) // 85 points into the second message.
+  props.panelLayout = 'sidebar-open'
+  await update()
+  cellHeight = 160
+  await layout(390)
+  await drain()
+  assert.equal(nativeOffset, 296, 'the same part of the message stays at the top on reflow')
+  props.panelLayout = 'sidebar-closed'
+  await update()
+  cellHeight = 100
+  await layout(500)
+  await drain()
+  assert.equal(nativeOffset, 185, 'opening and closing the sidebar restores the original point')
+
+  await act(async () => tree.unmount())
+  await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
+  const reopened = tree.root.findByType('List')
+  assert.equal(reopened.props.initialScrollIndex, 1, 'compact Back and switching workspace chats retain the reading row')
+  assert.equal(reopened.props.initialScrollIndexParams.viewOffset, 85)
 })

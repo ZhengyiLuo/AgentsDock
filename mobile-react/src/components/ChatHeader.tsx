@@ -1,4 +1,5 @@
 import { RailTool } from './RailTool'
+import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
 import { ArrowLeft, Ellipsis, FolderOpen, PanelLeft, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
@@ -13,7 +14,7 @@ import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
 import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSideChatRail'
 
-export function ChatHeader({ sessionId, compact, contentWidth, sidebarVisible = true, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer, onInspectCodexControls }: { onInspectCodexControls: () => void; sessionId: string; compact: boolean; contentWidth?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
+export function ChatHeader({ sessionId, workspace, compact, contentWidth, sidebarVisible = true, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer, onInspectCodexControls }: { workspace?: WorkspaceHeaderActions; onInspectCodexControls: () => void; sessionId: string; compact: boolean; contentWidth?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
   const inRail = Boolean(useWorkspaceChatActions())
   const dense = compact || (contentWidth != null && contentWidth < 600)
@@ -59,7 +60,7 @@ export function ChatHeader({ sessionId, compact, contentWidth, sidebarVisible = 
   return <View style={[styles.root, { backgroundColor: colors.background, borderColor: colors.border }]}>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
     {!compact && onToggleSidebar ? <IconButton icon={PanelLeft} onPress={onToggleSidebar} label={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'} selected={sidebarVisible} testID="chat-toggle-sidebar" /> : null}
-    <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>
+    {workspace ? <ChatWorkspaceHeader workspace={workspace} title={session.title} warning={visibleSyncError} /> : <View style={styles.titleWrap}><Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text><Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || `${runtimeSummary(session, t)}${session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id ? ` · ${t('session')} ${(session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id)?.slice(0, 12)}` : ''}`}</Text></View>}
     <WorkspaceChatActionSlot slot="tools">
       {inRail ? <>
         <RailTool icon={RefreshCw} label="Refresh" accessibilityLabel="Refresh" testID="chat-refresh" onPress={() => void retryConnection()} />

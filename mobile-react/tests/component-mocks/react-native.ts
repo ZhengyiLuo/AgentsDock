@@ -7,6 +7,17 @@ export const Text = 'Text'
 export const TextInput = 'TextInput'
 export const Pressable = 'Pressable'
 export const ScrollView = 'ScrollView'
+export const KeyboardAvoidingView = 'KeyboardAvoidingView'
+
+export function FlatList({ data, renderItem, keyExtractor, ListEmptyComponent }: {
+  data: unknown[]
+  renderItem: (options: { item: unknown; index: number }) => React.ReactNode
+  keyExtractor: (item: unknown) => string
+  ListEmptyComponent?: React.ReactNode
+}) {
+  return createElement('FlatList', null, data.length ? data.map((item, index) =>
+    createElement('ListItem', { key: keyExtractor(item) }, renderItem({ item, index }))) : ListEmptyComponent)
+}
 export const Switch = 'Switch'
 export const ActivityIndicator = 'ActivityIndicator'
 export const Image = 'Image'

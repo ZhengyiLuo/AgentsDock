@@ -11,7 +11,7 @@ import {
   shouldShowTimelineLatest,
   timelineMaintainVisiblePosition,
   timelineReadingPosition,
-  timelineResizeTarget,
+  timelineRestoredOffset,
   timelineRowSequenceRange,
   timelineTargetIsRepresented,
   timelineTargetRowIndex,
@@ -127,17 +127,17 @@ assert.equal(
 const resizedRows = ['first', 'long', 'last'].map(key => ({ key }))
 const originalLayouts = [{ y: 0, height: 100 }, { y: 100, height: 800 }, { y: 900, height: 100 }]
 const reading = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 2 }, i => originalLayouts[i], 700)
-assert.deepEqual(reading, { kind: 'row', key: 'long', fraction: 0.75 })
+assert.deepEqual(reading, { kind: 'row', key: 'long', fraction: 0.75, offsetInRow: 600 })
 const prepended = [{ key: 'older' }, ...resizedRows]
-const restored = timelineResizeTarget(reading!, prepended, 400, 68)!
-assert.deepEqual(restored, { index: 2, viewPosition: 0.75, viewOffset: 100, animated: false })
-const newHeight = 500
-const rowY = 220
-const restoredOffset = rowY - (400 - newHeight) * restored.viewPosition + restored.viewOffset
-assert.equal(restoredOffset + 200, rowY + newHeight * 0.75, 'preserve the relative position inside a rewrapped tall message')
-assert.deepEqual(timelineResizeTarget({ kind: 'latest' }, prepended, 600, 68),
-  { index: 3, viewPosition: 1, viewOffset: 68, animated: false }, 'new messages still place the live edge at the bottom')
-assert.equal(timelineResizeTarget(reading!, [{ key: 'other' }], 400, 68), null)
+const resized = [{ y: 0, height: 110 }, { y: 110, height: 110 }, { y: 220, height: 500 }, { y: 720, height: 100 }]
+const layoutAt = (index: number) => resized[index]
+assert.equal(timelineRestoredOffset(reading!, prepended, layoutAt, 12, 400, 68), 607,
+  'keep the same portion of the top message when it rewraps and earlier messages are inserted')
+assert.equal(timelineRestoredOffset({ kind: 'latest' }, prepended, layoutAt, 12, 600, 68), 300,
+  'keep the last message and bottom padding visible')
+assert.equal(timelineRestoredOffset(reading!, [{ key: 'other' }], layoutAt, 0, 400, 68), null)
+const belowHeader = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 1 }, i => originalLayouts[i], -12)!
+assert.equal(timelineRestoredOffset(belowHeader, resizedRows, i => originalLayouts[i], 12, 400, 68), 0)
 assert.equal(timelineReadingPosition([], { startIndex: 0, endIndex: 0 }, () => undefined, 0), null)
 
 console.log('timeline history navigation tests passed')

@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { ChatWorkspaceController } from './chat-workspace-controller'
+import { availableWorkspaceSlot, editWorkspaceDocument, parseWorkspaceSnapshot, workspaceChatIds, type SharedWorkspace, type WorkspaceDocument, type WorkspaceSnapshot } from './chat-workspaces'
+
+const remote: SharedWorkspace = {
+  id: 'shared', title: 'Mac', paneCount: 3, threePaneLayout: 'columns',
+  panes: { primary: 'a', secondary: null, tertiary: 'c', quaternary: 'retained' },
+}
+const doc: WorkspaceDocument = { workspaces: [remote] }
+const snap = (revision: number, document: WorkspaceDocument): WorkspaceSnapshot => ({ revision, document })
+
+test('shared pane mutations preserve the original desktop document, hidden assignments and order', () => {
+  const result = editWorkspaceDocument(doc, { kind: 'add', workspaceId: 'shared', sessionId: 'b' })
+  const group = result.workspaces[0]
+  assert.deepEqual(workspaceChatIds(group), ['a', 'b', 'c', 'retained'])
+  assert.equal(availableWorkspaceSlot(group), false)
+  assert.equal(availableWorkspaceSlot(remote), true)
+  assert.equal(group.threePaneLayout, 'columns')
+  assert.equal(group.paneCount, 3)
+  assert.equal(editWorkspaceDocument(result, { kind: 'add', workspaceId: 'shared', sessionId: 'retained' }), result)
+  assert.throws(() => editWorkspaceDocument(result, { kind: 'add', workspaceId: 'shared', sessionId: 'fifth' }), /four chats/)
+  assert.throws(() => parseWorkspaceSnapshot(snap(0, { workspaces: [remote, remote] })), /invalid/)
+  assert.throws(() => parseWorkspaceSnapshot({ revision: '2', document: doc }), /invalid/)
+})
+
+class Server {
+  current = snap(1, doc)
+  listener?: (snapshot: WorkspaceSnapshot) => void
+  beforeWrite?: () => void
+  loseReceipt = false
+  writes = 0
+  async workspaceLayout(): Promise<WorkspaceSnapshot | null> { return this.current }
+  async saveWorkspaceLayout(revision: number, document: WorkspaceDocument) {
+    this.beforeWrite?.()
+    if (revision !== this.current.revision) return { snapshot: this.current, conflict: true }
+    this.current = snap(revision + 1, document)
+    this.writes++
+    if (this.loseReceipt) { this.loseReceipt = false; throw new Error('Timed out') }
+    return { snapshot: this.current, conflict: false }
+  }
+  watchWorkspaceLayout(listener: (snapshot: WorkspaceSnapshot) => void) {
+    this.listener = listener
+    return () => { this.listener = undefined }
+  }
+}
+async function connect(server: Server) {
+  const controller = new ChatWorkspaceController(server, () => true)
+  controller.start()
+  await controller.refresh()
+  return controller
+}
+
+test('lost receipts and simultaneous requests leave one creation and four distinct assignments', async () => {
+  const server = new Server()
+  const controller = await connect(server)
+  server.loseReceipt = true
+  await assert.rejects(controller.createWorkspace('Release'), /Timed out/)
+  const group = await controller.createWorkspace('Release')
+  assert.equal(server.current.document.workspaces.length, 2)
+  assert.equal(server.writes, 1)
+  await Promise.all(['a', 'b', 'c', 'd'].map(id => controller.addChat(group.id, id)))
+  const current = server.current.document.workspaces[1]
+  assert.equal(current.paneCount, 4)
+  assert.deepEqual(workspaceChatIds(current), ['a', 'b', 'c', 'd'])
+  await controller.addChat(group.id, 'a')
+  await assert.rejects(controller.addChat(group.id, 'e'), /four chats/)
+  assert.equal(server.writes, 5)
+  controller.stop()
+})
+
+test('concurrent desktop changes retain unrelated workspaces and can take the last slot', async () => {
+  const server = new Server()
+  const controller = await connect(server)
+  server.beforeWrite = () => {
+    server.beforeWrite = undefined
+    server.current = snap(2, { workspaces: [{ ...remote, title: 'Renamed on Mac' }, { ...remote, id: 'other' }] })
+  }
+  await controller.addChat('shared', 'last')
+  assert.equal(server.current.document.workspaces[0].title, 'Renamed on Mac')
+  assert.equal(server.current.document.workspaces[1].id, 'other')
+  server.listener?.(snap(1, doc))
+  assert.equal(controller.getState().workspaces.length, 2)
+  server.beforeWrite = () => {
+    server.beforeWrite = undefined
+    server.current = snap(4, { workspaces: server.current.document.workspaces.map(workspace => ({
+      ...workspace, panes: { ...workspace.panes, secondary: 'desktop-won' },
+    })) })
+  }
+  await assert.rejects(controller.addChat('other', 'mobile'), /four chats/)
+  assert.equal(server.current.document.workspaces[1].panes.secondary, 'desktop-won')
+  const oldFeed = server.listener
+  controller.stop()
+  oldFeed?.(snap(8, { workspaces: [] }))
+  assert.equal(controller.getState().workspaces.length, 2)
+  assert.equal(server.listener, undefined)
+})
+
+test('late responses after changing profile cannot publish or navigate into the new server', async () => {
+  const server = new Server()
+  let current = true
+  const controller = new ChatWorkspaceController(server, () => current)
+  controller.start()
+  await controller.refresh()
+  server.beforeWrite = () => { current = false }
+  await assert.rejects(controller.addChat('shared', 'late'), /Reconnect/)
+  assert.deepEqual(controller.getState().workspaces, [remote])
+  controller.stop()
+})
+
+test('404 leaves workspace controls unsupported and a later refresh can discover an upgraded server', async () => {
+  const server = new Server()
+  server.workspaceLayout = async () => null
+  const controller = await connect(server)
+  assert.equal(controller.getState().status, 'unsupported')
+  assert.equal(server.listener, undefined)
+  server.workspaceLayout = async () => snap(0, { workspaces: [] })
+  await controller.refresh()
+  assert.equal(controller.getState().status, 'ready')
+  assert.equal(typeof server.listener, 'function')
+  controller.stop()
+})

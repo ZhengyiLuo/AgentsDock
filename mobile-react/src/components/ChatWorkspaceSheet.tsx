@@ -1,0 +1,167 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Check, ChevronLeft, ChevronRight, Layers, MessageSquare, Plus, RefreshCw, Search, type LucideIcon } from 'lucide-react-native'
+import { availableWorkspaceSlot, workspaceChatIds } from '../lib/chat-workspaces'
+import { dismissAppKeyboard } from '../lib/app-keyboard'
+import { isWelcomeSession } from '../lib/welcome-session'
+import { isUnread } from '../lib/format'
+import { compareSessions } from '../lib/session-order'
+import { t } from '../i18n'
+import { useAppStore } from '../store/useAppStore'
+import { radius, spacing, typography, usePalette } from '../theme'
+import { Text, TextInput } from './AppText'
+import { PageSheetSafeArea } from './PageSheetSafeArea'
+import { IconButton, SheetCloseButton } from './ui'
+import { workspaceDisplayName, type ChatWorkspaceNavigation, type WorkspacePage } from './ChatWorkspaceNavigation'
+
+export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorkspaceNavigation; page: WorkspacePage }) {
+  const colors = usePalette()
+  const { catalog, setPage } = navigation
+  const sessions = useAppStore(state => state.sessions)
+  const active = useAppStore(state => state.activeSessionIds)
+  const workspace = 'id' in page ? catalog.workspaces.find(item => item.id === page.id) : undefined
+  const [input, setInput] = useState('')
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const inFlight = useRef(false)
+  const operation = useRef(0)
+  useEffect(() => () => { operation.current++ }, [])
+  const memberIds = workspace ? workspaceChatIds(workspace) : []
+  const matches = useMemo(() => {
+    if (page.kind !== 'add') return []
+    const term = query.trim().toLocaleLowerCase()
+    return sessions.filter(session => !session.archived && !isWelcomeSession(session.id) && session.title.toLocaleLowerCase().includes(term)).sort(compareSessions)
+  }, [page.kind, query, sessions])
+
+  function navigate(next: WorkspacePage | null) {
+    operation.current++
+    inFlight.current = false
+    setBusy(false)
+    setError('')
+    setInput('')
+    setQuery('')
+    dismissAppKeyboard()
+    setPage(next)
+  }
+  function back() {
+    if (page.kind === 'add') navigate({ kind: 'members', id: page.id })
+    else if (page.kind === 'list') navigate(null)
+    else navigate({ kind: 'list' })
+  }
+  async function save(sessionId?: string) {
+    if (inFlight.current || catalog.status !== 'ready') return
+    if (sessionId ? !workspace || !availableWorkspaceSlot(workspace) || memberIds.includes(sessionId) : !input.trim()) return
+    inFlight.current = true
+    const request = ++operation.current
+    setBusy(true)
+    setError('')
+    try {
+      const item = sessionId && workspace ? await catalog.addChat(workspace.id, sessionId) : await catalog.createWorkspace(input.trim())
+      if (request === operation.current) navigate({ kind: 'members', id: item.id })
+    } catch (cause) {
+      if (request === operation.current) setError(cause instanceof Error ? t(cause.message) : t('Could not save workspace.'))
+    } finally {
+      if (request === operation.current) { inFlight.current = false; setBusy(false) }
+    }
+  }
+
+  const title = page.kind === 'create' ? t('New workspace') : page.kind === 'add' ? t('Add chat') :
+    workspace ? workspaceDisplayName(workspace, sessions) : t('Workspaces')
+  const writable = catalog.status === 'ready' && !busy
+  const notice = catalog.status === 'unsupported' ? t('Update AgentsServer to use chat workspaces.')
+    : catalog.status === 'offline' ? t('Reconnect to change workspaces.')
+    : catalog.status === 'error' ? t('Could not load workspaces.') : ''
+  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={back} supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>
+    <PageSheetSafeArea testID="chat-workspaces-sheet" accessibilityViewIsModal onAccessibilityEscape={back} top={Platform.OS !== 'ios'} style={{ backgroundColor: colors.background }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.fill}>
+        <View style={styles.handle} accessibilityElementsHidden />
+        <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
+          {page.kind !== 'list' ? <IconButton icon={ChevronLeft} testID="workspace-sheet-back" label="Back" onPress={back} /> : null}
+          <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]} numberOfLines={1}>{title}</Text>
+          <SheetCloseButton testID="workspace-sheet-close" onPress={() => navigate(null)} />
+        </View>
+        {notice || error ? <View style={styles.notice}>
+          <Text accessibilityLiveRegion="polite" style={[styles.fill, { color: colors.muted }]}>{error || notice}</Text>
+          {catalog.status === 'error' ? <IconButton icon={RefreshCw} label="Retry" testID="workspace-retry" onPress={catalog.refresh} /> : null}
+        </View> : null}
+        {page.kind === 'add' && workspace ? <>
+          <View style={[styles.search, { backgroundColor: colors.raised }]}>
+            <Search size={17} color={colors.muted} />
+            <TextInput testID="workspace-picker-search" accessibilityLabel={t('Search chats')} placeholder={t('Search chats')} placeholderTextColor={colors.muted}
+              value={query} onChangeText={setQuery} clearButtonMode="while-editing" autoCapitalize="none" autoCorrect={false} style={[styles.input, { color: colors.text }]} />
+          </View>
+          <FlatList data={matches} keyExtractor={session => session.id} keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.content} ListEmptyComponent={<Text style={{ color: colors.muted }}>{t('No matching chats')}</Text>}
+            renderItem={({ item }) => {
+              const exists = memberIds.includes(item.id)
+              return <WorkspaceRow testID={'workspace-candidate-' + item.id} title={item.title} subtitle={exists ? t('Already in workspace') : item.folder || item.backend}
+                icon={MessageSquare} trailing={exists ? Check : Plus} disabled={!writable || exists || !availableWorkspaceSlot(workspace)} onPress={() => void save(item.id)} />
+            }} />
+        </> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          {page.kind === 'list' ? <>
+            <WorkspaceRow testID="workspaces-new" title={t('New workspace')} icon={Plus} action disabled={!writable} onPress={() => navigate({ kind: 'create' })} />
+            {catalog.status === 'loading' ? <ActivityIndicator color={colors.blue} /> : null}
+            {catalog.workspaces.map(item => <WorkspaceRow key={item.id} testID={'workspace-row-' + item.id}
+              icon={Layers} title={workspaceDisplayName(item, sessions)} subtitle={chatCount(workspaceChatIds(item).length)}
+              trailing={ChevronRight} onPress={() => void navigation.openWorkspace(item)} />)}
+          </> : page.kind === 'create' ? <>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>{t('Workspace name')}</Text>
+            <TextInput testID="workspace-name-input" accessibilityLabel={t('Workspace name')} placeholder={t('Workspace name')} placeholderTextColor={colors.muted}
+              value={input} onChangeText={setInput} editable={!busy} autoFocus autoCorrect={false} returnKeyType="done"
+              onSubmitEditing={() => void save()} style={[styles.nameInput, { backgroundColor: colors.raised, color: colors.text }]} />
+            <WorkspaceRow testID="workspace-create" title={t('Create workspace')} icon={Plus} action disabled={!writable || !input.trim()} onPress={() => void save()} />
+          </> : workspace ? <>
+            <Text style={[styles.count, { color: colors.muted }]}>{t('{count} of 4 chats', { count: memberIds.length })}</Text>
+            {memberIds.map(id => {
+              const session = sessions.find(item => item.id === id)
+              const current = navigation.active?.id === workspace.id && navigation.members[navigation.index] === id
+              const status = session ? [active.has(id) ? t('Running') : '', isUnread(session) ? t('Unread') : ''].filter(Boolean).join(' · ') : ''
+              return <WorkspaceRow key={id} testID={'workspace-member-' + id} title={session?.title || t('Unavailable chat')} subtitle={status || session?.backend}
+                icon={MessageSquare} trailing={current ? Check : ChevronRight} selected={current} disabled={!session} onPress={() => navigation.openMember(workspace, id)} />
+            })}
+            <WorkspaceRow testID="workspace-add-chat" title={t('Add chat')} icon={Plus} action
+              disabled={!writable || !availableWorkspaceSlot(workspace)} onPress={() => navigate({ kind: 'add', id: workspace.id })} />
+          </> : <Text style={{ color: colors.muted }}>{t('This workspace is no longer available.')}</Text>}
+        </ScrollView>}
+      </KeyboardAvoidingView>
+    </PageSheetSafeArea>
+  </Modal>
+}
+
+function chatCount(count: number) {
+  return count === 1 ? t('1 chat') : t('{count} chats', { count })
+}
+
+function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: Trailing, selected = false, disabled = false, action = false }: {
+  testID: string; title: string; subtitle?: string | null; onPress: () => void; icon: LucideIcon; trailing?: LucideIcon; selected?: boolean; disabled?: boolean; action?: boolean
+}) {
+  const colors = usePalette()
+  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={subtitle ? title + ', ' + subtitle : title}
+    accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.row, { borderColor: colors.border, opacity: disabled ? 0.48 : pressed ? 0.65 : 1 }]}>
+    <Icon size={19} color={action ? colors.blue : colors.muted} />
+    <View style={styles.fill}>
+      <Text numberOfLines={2} style={[styles.rowTitle, { color: action ? colors.blue : colors.text }]}>{title}</Text>
+      {subtitle ? <Text numberOfLines={1} style={[styles.rowSubtitle, { color: colors.muted }]}>{subtitle}</Text> : null}
+    </View>
+    {Trailing ? <Trailing size={17} color={selected ? colors.blue : colors.muted} /> : null}
+  </Pressable>
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, minWidth: 0 },
+  handle: { width: 36, height: 5, borderRadius: 4, backgroundColor: '#88888866', marginTop: 8, alignSelf: 'center' },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth },
+  heading: { ...typography.title, fontWeight: '700', flex: 1 },
+  content: { paddingHorizontal: spacing.md, paddingBottom: spacing.xl },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, gap: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  rowTitle: { ...typography.label, fontWeight: '600' },
+  rowSubtitle: { ...typography.caption, marginTop: 2 },
+  count: { ...typography.caption, paddingVertical: spacing.md },
+  fieldLabel: { ...typography.label, marginTop: spacing.lg, marginBottom: spacing.xs },
+  nameInput: { borderRadius: radius.md, minHeight: 46, paddingHorizontal: spacing.md, ...typography.body },
+  input: { flex: 1, minWidth: 0, minHeight: 44, ...typography.body },
+  search: { margin: spacing.md, paddingHorizontal: spacing.md, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  notice: { flexDirection: 'row', alignItems: 'center', padding: spacing.md },
+})

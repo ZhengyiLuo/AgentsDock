@@ -3,7 +3,7 @@ import { ActionSheetIOS, ActivityIndicator, Alert, FlatList, Image, Platform, Pr
 import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-controller'
 import { MenuView, type MenuAction, type MenuComponentRef } from '@expo/ui/community/menu'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
-import { ChevronDown, ChevronRight, FolderPlus, MoreHorizontal, Plus, Search, Server, Settings, X } from 'lucide-react-native'
+import { ChevronDown, ChevronRight, FolderPlus, Layers, MoreHorizontal, Plus, Search, Server, Settings, X } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppStore } from '../store/useAppStore'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
@@ -61,7 +61,7 @@ function sessionScopeIsCurrent(scope: ProfileScope, sessionId: string): boolean 
     && state.sessions.some(session => session.id === sessionId)
 }
 
-export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId, onAddServer, onManageServers, onSettings, onNewChat, onOpenChat }: {
+export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId, onAddServer, onManageServers, onSettings, onNewChat, onOpenChat, onWorkspaces }: {
   compact: boolean
   profiles: readonly ServerProfileListItem[]
   activeProfileId: string | null
@@ -71,6 +71,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   onSettings: () => void
   onNewChat: () => void
   onOpenChat?: () => void
+  onWorkspaces: () => void
 }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
@@ -443,6 +444,15 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
         onRefresh={workspaceAdopting || needsServerSetup || switchingProfileId ? undefined : refreshChats}
         onScrollBeginDrag={dismissSearchKeyboard}
         contentContainerStyle={[styles.list, needsServerSetup && styles.welcomeList, { paddingBottom: compact && searchVisible ? spacing.xl : HOME_ACTION_SIZE + spacing.lg + spacing.sm + spacing.xl + insets.bottom }]}
+        ListHeaderComponent={!needsServerSetup && !query.trim() ? <Pressable
+          testID="sidebar-workspaces" accessibilityRole="button" accessibilityLabel={t('Workspaces')}
+          disabled={workspaceAdopting || Boolean(switchingProfileId)}
+          onPress={() => { if (profileScopeCanNavigate(profileScope)) onWorkspaces() }}
+          style={({ pressed }) => [styles.workspaces, { borderColor: colors.border, opacity: pressed ? 0.65 : 1 }]}>
+          <Layers size={18} color={colors.muted} />
+          <Text style={[styles.workspacesTitle, { color: colors.text }]} localize>Workspaces</Text>
+          <ChevronRight size={16} color={colors.muted} />
+        </Pressable> : null}
         ListEmptyComponent={needsServerSetup ? <View testID="sidebar-welcome" style={styles.welcome}>
           <Image source={require('../../assets/icon.png')} style={styles.welcomeIcon} />
           <Text style={[styles.welcomeTitle, { color: colors.text }]} localize>Welcome to AgentsDock</Text>
@@ -808,6 +818,8 @@ function AndroidMoreMenu({ testID, label, title, color, actions, onAction }: { t
 }
 
 const styles = StyleSheet.create({
+  workspaces: { minHeight: 46, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
+  workspacesTitle: { flex: 1, ...typography.label, fontWeight: '600' },
   statusGroupDot: { width: 8, height: 8, borderRadius: radius.round, flexShrink: 0 },
   root: { flex: 1, minWidth: 0 },
   sidebarDivider: { borderRightWidth: StyleSheet.hairlineWidth },

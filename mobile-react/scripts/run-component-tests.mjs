@@ -26,6 +26,8 @@ const aliases = new Map(Object.entries({
 if (process.argv.includes('--mock-file-editor')) {
   const editorMocks = resolve(projectRoot, 'tests/component-mocks/file-editor.ts')
   for (const name of ['react-native-webview', 'expo-image', '../FullscreenImageViewer', '../SelectableText']) aliases.set(name, editorMocks)
+}
+if (process.argv.includes('--mock-file-editor') || process.argv.includes('--mock-preferences')) {
   for (const name of ['expo-localization', '@react-native-async-storage/async-storage']) aliases.set(name, resolve(projectRoot, 'tests/file-transfer-mocks.tsx'))
 }
 

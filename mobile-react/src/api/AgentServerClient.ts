@@ -1,3 +1,4 @@
+import { parseWorkspaceSnapshot, type WorkspaceDocument, type WorkspaceSnapshot } from '../lib/chat-workspaces'
 import { parseChatInboxDelete, parseChatInboxPage } from '../lib/chat-inbox'
 import type {
   AgentFile,
@@ -973,6 +974,83 @@ export class AgentServerClient {
       detail,
       user_prompt: userPrompt || null,
     })
+  }
+
+  async workspaceLayout(): Promise<WorkspaceSnapshot | null> {
+    try {
+      return parseWorkspaceSnapshot(await this.request('/api/workspace-layout', { redirect: 'error', credentials: 'omit' }, 30_000, false, 'native-control'))
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 404) return null
+      throw error
+    }
+  }
+
+  async saveWorkspaceLayout(revision: number, document: WorkspaceDocument): Promise<{ snapshot: WorkspaceSnapshot; conflict: boolean }> {
+    try {
+      const result = await this.request('/api/workspace-layout', {
+        method: 'PUT', redirect: 'error', credentials: 'omit', body: JSON.stringify({ expected_revision: revision, document }),
+      }, 30_000, false, 'native-control')
+      return { snapshot: parseWorkspaceSnapshot(result), conflict: false }
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 409) return { snapshot: parseWorkspaceSnapshot(error.detail), conflict: true }
+      throw error
+    }
+  }
+
+  watchWorkspaceLayout(onSnapshot: (snapshot: WorkspaceSnapshot) => void): () => void {
+    const scope = this.captureScope()
+    const endpoint = new URL(buildURL(scope.configuration.baseURL, '/api/workspace-layout/events'))
+    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
+    // React Native accepts authentication headers as a third constructor
+    // argument. Its merged DOM typings only expose the browser overload.
+    const WorkspaceSocket = WebSocket as new (url: string, protocols: string[], options: { headers: Record<string, string> }) => WebSocket
+    const headers = teamNetworkAuthHeaders(scope.configuration.token)
+    let stopped = false
+    let socket: WebSocket | null = null
+    let delay = STREAM_RETRY_INITIAL_MS
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      if (stopped) return
+      retry = setTimeout(connect, delay)
+      delay = Math.min(delay * 2, STREAM_RETRY_MAX_MS)
+    }
+    const connect = () => {
+      if (stopped) return
+      let current: WebSocket
+      try { current = new WorkspaceSocket(endpoint.toString(), ['agentsdock.workspace-layout.v1'], { headers }) }
+      catch { schedule(); return }
+      socket = current
+      timeout = setTimeout(() => current.close(), STREAM_CONNECT_TIMEOUT_MS)
+      current.onmessage = event => {
+        if (stopped || socket !== current) return
+        try {
+          const message = JSON.parse(String(event.data))
+          if (message.type !== 'workspace_layout_changed') return
+          const snapshot = parseWorkspaceSnapshot(message)
+          clearTimeout(timeout)
+          delay = STREAM_RETRY_INITIAL_MS
+          onSnapshot(snapshot)
+        } catch { current.close() }
+      }
+      current.onerror = () => { if (!stopped && socket === current) current.close() }
+      current.onclose = event => {
+        if (stopped || socket !== current) return
+        clearTimeout(timeout)
+        socket = null
+        if (!FATAL_WEBSOCKET_CLOSE_CODES.has(event.code)) schedule()
+      }
+    }
+    const stop = () => {
+      stopped = true
+      clearTimeout(timeout)
+      clearTimeout(retry)
+      socket?.close()
+      this.transportStops.delete(stop)
+    }
+    this.transportStops.add(stop)
+    connect()
+    return stop
   }
 
   stream(
