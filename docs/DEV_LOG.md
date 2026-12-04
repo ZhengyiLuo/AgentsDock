@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-12-04 — Manage workspace chats from the mobile dropdown
+
+- The workspace name opens one dropdown with the workspace list, chat
+  actions, and a **Manage chats** button. Each member has a visible
+  **Remove** button. The conversation stays in Chats and keeps its history
+  and memberships in other workspaces.
+- Removing the last chat leaves the workspace available for adding a chat.
+  Other desktop panes keep their existing positions.
+- TestFlight 0.1.4 (224) is available to the Zenith Tester internal group.
+  On iPhone 17 Pro and both Duo simulator displays, the release passed
+  dropdown navigation and member removal against an isolated server.
+  Checks included removing the open chat, a chat shared between two
+  workspaces, the last member, and an unavailable chat.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/3a95c464b2c94dd4efdc23753651fd8c803befb6)
+
 ## 2026-12-04 — Recognizable workspace names on mobile
 
 - The mobile switcher and chat header now use the same workspace names as
