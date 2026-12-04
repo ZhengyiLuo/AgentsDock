@@ -59,19 +59,19 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
   const sessionDetail = runtimeSummary(session, t) + (providerSessionId ? ` · ${t('session')} ${providerSessionId.slice(0, 12)}` : '')
   const toolbarTitle = workspace && condensed ? backendLabel(session.backend) : session.title
   const toolbarDetail = workspace && condensed ? session.model?.trim() : sessionDetail
-  const openChatWorkspaces = workspace ? undefined : onOpenChatWorkspaces
+  const openChatWorkspaces = workspace?.onManage ?? onOpenChatWorkspaces
   const navigation = <>
     {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
-    {openChatWorkspaces ? <Pressable testID="chat-workspaces-open" accessibilityRole="button"
-      accessibilityLabel={t('Chat workspaces, {chat}', { chat: session.title })} accessibilityHint={sessionDetail} onPress={openChatWorkspaces}
+    {openChatWorkspaces ? <Pressable testID={workspace ? 'chat-workspace-manage' : 'chat-workspaces-open'} accessibilityRole="button"
+      accessibilityLabel={workspace ? t('Manage workspace chats') : t('Chat workspaces, {chat}', { chat: session.title })} accessibilityHint={sessionDetail} onPress={openChatWorkspaces}
       onLayout={event => { const width = Math.round(event.nativeEvent.layout.width); setTitleWidth(current => current === width ? current : width) }}
       style={({ pressed }) => [styles.titleWrap, styles.titleButton, { opacity: pressed ? 0.65 : 1 }]}>
-      <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text>
+      <Text style={[styles.title, workspace && condensed && styles.condensedTitle, { color: colors.text }]} numberOfLines={1}>{toolbarTitle}</Text>
       <View style={styles.workspaceLink}>
         {!condensed || titleWidth >= 105 ? <Layers size={13} color={colors.blue} /> : null}
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.linkText, { color: colors.blue }]}>{t('Workspaces')}</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.linkText, { color: colors.blue }]}>{workspace ? t('Manage') : t('Workspaces')}</Text>
         {!condensed || titleWidth >= 78 ? <ChevronDown size={12} color={colors.blue} /> : null}
-        {!compact ? <Text numberOfLines={1} style={[styles.linkDetail, { color: colors.muted }]}> · {sessionDetail}</Text> : null}</View>
+        {(!compact || workspace) && toolbarDetail ? <Text numberOfLines={1} style={[styles.linkDetail, { color: colors.muted }]}> · {toolbarDetail}</Text> : null}</View>
       {visibleSyncError ? <Text style={[styles.subtitle, { color: colors.orange }]} numberOfLines={1}>{visibleSyncError}</Text> : null}
     </Pressable> : <View style={styles.titleWrap}>
       <Text style={[styles.title, condensed && styles.condensedTitle, { color: colors.text }]} numberOfLines={1}>{toolbarTitle}</Text>

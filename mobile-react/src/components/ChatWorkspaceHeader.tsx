@@ -11,6 +11,7 @@ export interface WorkspaceHeaderActions {
   count: number
   tabs: { id: string; title: string; available: boolean }[]
   onOpen: () => void
+  onManage: () => void
   onSelect: (sessionId: string) => void
   onStep: (direction: number) => void
 }
@@ -41,8 +42,8 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
   useLayoutEffect(revealSelected, [selected?.id])
   return <View testID="workspace-tab-strip" style={[styles.strip, { borderColor: colors.border, backgroundColor: colors.background }]}>
     <Pressable testID="workspace-header" accessibilityRole="button" onPress={workspace.onOpen}
-      accessibilityLabel={t('{workspace}, {chat}, {position}', { workspace: workspace.name, chat: selected?.title || '', position })}
-      accessibilityHint={t('Manage workspace chats')}
+      accessibilityLabel={workspace.name}
+      accessibilityHint={t('Switch workspace')}
       style={({ pressed }) => [styles.workspace, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
       <Layers size={15} color={colors.muted} />
       <Text numberOfLines={1} style={[styles.workspaceName, { color: colors.text }]}>{workspace.name}</Text>
@@ -63,6 +64,7 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
         const current = index === workspace.index
         return <Pressable key={tab.id} testID={'workspace-tab-' + tab.id} accessibilityRole="tab"
           accessibilityState={{ selected: current, disabled: !tab.available }} accessibilityLabel={tab.title}
+          accessibilityValue={current ? { text: position } : undefined}
           accessibilityHint={current && canPage ? t('Swipe across messages to switch chats') : undefined}
           disabled={!tab.available} onPress={() => { if (!current) workspace.onSelect(tab.id) }}
           onLayout={event => { frames.current.set(tab.id, event.nativeEvent.layout); if (current) revealSelected() }}

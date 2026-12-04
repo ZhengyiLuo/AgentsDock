@@ -8,12 +8,12 @@ import { useAppStore } from '../store/useAppStore'
 import { t } from '../i18n'
 
 type Workspace = ReturnType<typeof useChatWorkspaces>['workspaces'][number]
-export type WorkspacePage = { kind: 'list' } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string }
+export type WorkspacePage = { kind: 'list' } | { kind: 'switcher'; sessionId?: string } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string }
 
-export function workspaceDisplayName(workspace: Workspace, sessions: readonly { id: string; title: string }[]) {
+export function workspaceDisplayName(workspace: Workspace) {
   if (workspace.title?.trim()) return workspace.title.trim()
   if (workspace.id === 'workspace-main' || workspace.id.startsWith('workspace-main:')) return t('Default workspace')
-  return sessions.find(session => session.id === workspace.panes.primary)?.title || t('Untitled workspace')
+  return t('Untitled workspace')
 }
 
 export function useChatWorkspaceNavigation(onOpenChat: () => void) {
@@ -119,6 +119,10 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
 
   async function openWorkspace(workspace: Workspace) {
     if (!isCurrent()) return
+    if (workspace.id === active?.id) {
+      setPage(null)
+      return
+    }
     const request = ++intent.current
     const originalChat = useAppStore.getState().selectedSessionId
     const lastChat = await AsyncStorage.getItem(storageKey('last-chat', workspace.id)).catch(() => null)
@@ -130,7 +134,6 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     const visible = ids.filter(id => sessions.some(session => session.id === id))
     const sessionId = lastChat && visible.includes(lastChat) ? lastChat : visible[0]
     if (sessionId) openMember(current, sessionId)
-    else setPage({ kind: 'members', id: workspace.id })
   }
 
   function step(direction: number) {
