@@ -36,7 +36,7 @@ export function timelineReadingPosition(
   visible: { startIndex: number; endIndex: number },
   layoutAt: (index: number) => { y: number; height: number } | undefined,
   viewportTop: number,
-): TimelineReadingPosition | null {
+): Extract<TimelineReadingPosition, { kind: 'row' }> | null {
   for (let index = Math.max(0, visible.startIndex); index <= Math.min(rows.length - 1, visible.endIndex); index++) {
     const layout = layoutAt(index)
     if (!layout || layout.height <= 0 || viewportTop >= layout.y + layout.height) continue
@@ -46,16 +46,14 @@ export function timelineReadingPosition(
   return null
 }
 
-export function timelineRestoredOffset(position: TimelineReadingPosition, rows: readonly { key: string }[],
-  layoutAt: (index: number) => { y: number; height: number } | undefined,
-  firstItemOffset: number, viewportHeight: number, bottomPadding: number) {
-  if (rows.length === 0 || viewportHeight <= 0) return null
-  const index = position.kind === 'latest' ? rows.length - 1 : rows.findIndex(row => row.key === position.key)
+export function timelineRestoredRowOffset(position: Extract<TimelineReadingPosition, { kind: 'row' }>,
+  rows: readonly { key: string }[], layoutAt: (index: number) => { y: number; height: number } | undefined,
+  firstItemOffset: number) {
+  const index = rows.findIndex(row => row.key === position.key)
   if (index < 0) return null
   const layout = layoutAt(index)
   if (!layout || layout.height <= 0) return null
-  const delta = position.kind === 'latest' ? layout.height + bottomPadding - viewportHeight
-    : position.offsetInRow < 0 ? position.offsetInRow : position.fraction * layout.height
+  const delta = position.offsetInRow < 0 ? position.offsetInRow : position.fraction * layout.height
   return Math.max(0, firstItemOffset + layout.y + delta)
 }
 
