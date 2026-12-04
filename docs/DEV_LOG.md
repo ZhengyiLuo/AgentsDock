@@ -4,7 +4,7 @@
 
 - Create named workspaces and add up to four chats from the active server. Mobile uses the existing synced workspace document and preserves Mac pane assignments and ordering when other clients edit it.
 - Tapping a chat in the chat list or search opens that exact conversation in its workspace. Previous and next buttons flank the named tabs above the conversation. An underline marks the active chat, and VoiceOver announces its position. Tap a tab or swipe across the messages to change chats.
-- Tap the workspace name to switch groups. The selector marks the current workspace. Switching reopens the last chat used in that group, or its first available chat. Manage opens the current group’s member list. An unassigned chat has a Workspaces action beside its title to create or join a group.
+- Tap the workspace name to switch groups. The selector marks the current workspace and numbers unnamed groups by their position in the workspace list. Switching reopens the last chat used in that group, or its first available chat. Manage opens the current group’s member list. An unassigned chat has a Workspaces action beside its title to create or join a group.
 - Preserve the visible message across workspace navigation and panel resizing. Tests cover revision conflicts, reconnects, capacity limits, server isolation, and timeline restoration.
 
 ## 2026-12-02 — Accept the paired beta.13 desktop and server build

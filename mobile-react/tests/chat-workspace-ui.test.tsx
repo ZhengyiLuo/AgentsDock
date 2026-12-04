@@ -174,13 +174,14 @@ try {
   const missing = { ...ship, id: 'missing', title: 'Missing', panes: { primary: 'gone' } }
   const unnamed = { ...ship, id: 'unnamed', title: ' ', panes: { primary: 'A' } }
   const main = { ...ship, id: 'workspace-main', title: null, panes: { primary: 'C' } }
-  const groups = [ship, research, empty, missing, unnamed, main]
+  const anotherUnnamed = { ...ship, id: 'another-unnamed', title: null, panes: { primary: 'D' } }
+  const groups = [ship, research, empty, missing, unnamed, main, anotherUnnamed]
   await move(groups)
   await act(async () => nav.openMember(ship, 'D'))
   await act(async () => nav.openMember(research, 'E'))
   await act(async () => nav.setPage({ kind: 'switcher' }))
   assert.deepEqual(groups.map(item => host('workspace-switch-' + item.id).props.accessibilityLabel),
-    ['Ship', 'Research', 'Empty', 'Missing', 'Untitled workspace', 'Default workspace'])
+    ['Ship', 'Research', 'Empty', 'Missing', 'Workspace 5', 'Default workspace', 'Workspace 7'])
   assert.equal(host('workspace-switch-' + research.id).props.accessibilityState.selected, true)
   assert.equal(host('workspace-switch-' + ship.id).props.accessibilityState.selected, false)
   assert.equal(host('workspace-switch-empty').props.disabled, true)
@@ -190,7 +191,12 @@ try {
     assert.throws(() => host(absent), absent)
   }
   const renderedLabels = tree.root.findAll(node => node.type === 'Text').map(node => node.children.join(''))
-  assert.deepEqual(renderedLabels, ['Switch workspace', 'Ship', 'Research', 'Empty', 'Missing', 'Untitled workspace', 'Default workspace'])
+  assert.deepEqual(renderedLabels, ['Switch workspace', 'Ship', 'Research', 'Empty', 'Missing', 'Workspace 5', 'Default workspace', 'Workspace 7'])
+  await press('workspace-sheet-close')
+  await act(async () => nav.setPage({ kind: 'members', id: anotherUnnamed.id }))
+  assert.ok(tree.root.find(node => node.type === 'Text' && node.props.accessibilityRole === 'header' && node.children[0] === 'Workspace 7'))
+  await press('workspace-sheet-close')
+  await act(async () => nav.setPage({ kind: 'switcher' }))
   const beforeSame = chatOpens
   await press('workspace-switch-' + research.id)
   assert.equal(nav.page, null)

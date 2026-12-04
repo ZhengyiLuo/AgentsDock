@@ -10,10 +10,10 @@ import { t } from '../i18n'
 type Workspace = ReturnType<typeof useChatWorkspaces>['workspaces'][number]
 export type WorkspacePage = { kind: 'list' } | { kind: 'switcher'; sessionId?: string } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string }
 
-export function workspaceDisplayName(workspace: Workspace) {
+export function workspaceDisplayName(workspace: Workspace, index: number) {
   if (workspace.title?.trim()) return workspace.title.trim()
   if (workspace.id === 'workspace-main' || workspace.id.startsWith('workspace-main:')) return t('Default workspace')
-  return t('Untitled workspace')
+  return t('Workspace {number}', { number: index + 1 })
 }
 
 export function useChatWorkspaceNavigation(onOpenChat: () => void) {

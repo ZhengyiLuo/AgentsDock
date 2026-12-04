@@ -424,7 +424,7 @@ function AppShellContent() {
   const chat = selected
     ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
         workspace={chatWorkspaces.active ? {
-          name: workspaceDisplayName(chatWorkspaces.active),
+          name: workspaceDisplayName(chatWorkspaces.active, chatWorkspaces.catalog.workspaces.indexOf(chatWorkspaces.active)),
           tabs: chatWorkspaces.tabs,
           onSelect: id => { if (chatWorkspaces.active) chatWorkspaces.openMember(chatWorkspaces.active, id) },
           index: chatWorkspaces.index, count: chatWorkspaces.members.length, onStep: chatWorkspaces.step,

@@ -364,7 +364,7 @@
   "Reconnect to change workspaces.": "请重新连接以更改工作区。",
   "This workspace is no longer available.": "此工作区已不可用。",
   "Unavailable chat": "聊天不可用",
-  "Untitled workspace": "未命名工作区",
+  "Workspace {number}": "工作区 {number}",
   "Update AgentsServer to use chat workspaces.": "请更新 AgentsServer 以使用聊天工作区。",
   "Workspace name": "工作区名称",
   "Workspaces": "工作区",
