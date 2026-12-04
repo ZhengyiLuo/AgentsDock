@@ -58,11 +58,13 @@ test('the Codex status sheet and server updates preserve the current reading pos
   let cellHeight = 100
   let viewportWidth = 500
   const corrections = []
+  let nativeBottomRequests = 0
   const host = {
     get props() { return tree.root.findByType('List').props },
     scrollToEnd: options => calls.push(options),
     scrollToOffset: options => { corrections.push(options); nativeOffset = options.offset },
     getAbsoluteLastScrollOffset: () => nativeOffset,
+    getNativeScrollRef: () => ({ scrollToEnd: () => { nativeBottomRequests++ } }),
     computeVisibleIndices: () => ({ startIndex: Math.floor(nativeOffset / cellHeight), endIndex: Math.floor(nativeOffset / cellHeight) + 4 }),
     getFirstItemOffset: () => 0,
     getWindowSize: () => ({ width: viewportWidth, height: 400 }),
@@ -155,9 +157,31 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await drain()
   assert.equal(nativeOffset, 185, 'opening and closing the sidebar restores the original point')
 
+  // Cold UIKit text measurement can move the real offset again after the first
+  // restoration. The old timer silently released the anchor after 350 ms.
+  await new Promise(resolve => setTimeout(resolve, 385))
+  await scroll(550)
+  assert.equal(nativeOffset, 185, 'late layout corrections still preserve the reading row')
+
   await act(async () => tree.unmount())
   await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
   const reopened = tree.root.findByType('List')
   assert.equal(reopened.props.initialScrollIndex, 1, 'compact Back and switching workspace chats retain the reading row')
   assert.equal(reopened.props.initialScrollIndexParams.viewOffset, 85)
+  await layout(500)
+  await act(async () => reopened.props.onLoad())
+  await act(async () => reopened.props.onTouchStart())
+  await scroll(0)
+  props.panelLayout = 'sidebar-open'
+  await update()
+  await layout(390)
+  await drain()
+  const atEdge = nativeBottomRequests
+  await scroll(250)
+  assert.ok(nativeBottomRequests > atEdge, 'a late native scroll away from the live edge goes to the actual bottom')
+  await act(async () => tree.root.findByType('List').props.onTouchStart())
+  const afterTouch = nativeBottomRequests
+  await scroll(270)
+  assert.equal(nativeBottomRequests, afterTouch, 'a deliberate interaction takes back control immediately')
+
 })
