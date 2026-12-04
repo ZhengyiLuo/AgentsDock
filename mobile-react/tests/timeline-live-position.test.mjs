@@ -11,7 +11,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
   const outfile = path.resolve('build/tmp', `timeline-live-position-${process.pid}.mjs`)
   await mkdir(path.dirname(outfile), { recursive: true })
   const mocks = {
-    '@shopify/flash-list': "export const FlashList='List';",
+    '@shopify/flash-list': "export function FlashList(props){ globalThis.timelineNativeProps = props; return globalThis.timelineReact.createElement('List', props) }",
     'react-native': "export const Keyboard={},Platform={OS:'ios'},Pressable='Button',View='View',StyleSheet={create:x=>x};",
     'lucide-react-native': "export const ArrowUp='Up',ArrowDown='Down',RefreshCw='Refresh';",
     '../store/useAppStore': 'export const useAppStore=select=>select(globalThis.timelineStore);',
@@ -37,11 +37,14 @@ test('the Codex status sheet and server updates preserve the current reading pos
   let nextFrame = 0
   let tree
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.timelineReact = React
   globalThis.timelineStore = state
   globalThis.requestAnimationFrame = cb => { frames.set(++nextFrame, cb); return nextFrame }
   globalThis.cancelAnimationFrame = id => frames.delete(id)
   t.after(async () => {
     if (tree) await act(async () => tree.unmount())
+    delete globalThis.timelineReact
+    delete globalThis.timelineNativeProps
     delete globalThis.timelineStore
     delete globalThis.requestAnimationFrame
     delete globalThis.cancelAnimationFrame
@@ -60,8 +63,9 @@ test('the Codex status sheet and server updates preserve the current reading pos
   const corrections = []
   let nativeBottomRequests = 0
   const host = {
-    get props() { return tree.root.findByType('List').props },
+    get props() { return globalThis.timelineNativeProps },
     scrollToEnd: options => calls.push(options),
+    scrollToIndex: options => { nativeOffset = options.index * cellHeight },
     scrollToOffset: options => { corrections.push(options); nativeOffset = options.offset },
     getAbsoluteLastScrollOffset: () => nativeOffset,
     getNativeScrollRef: () => ({ scrollToEnd: () => { nativeBottomRequests++ } }),
@@ -166,10 +170,12 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await act(async () => tree.unmount())
   await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
   const reopened = tree.root.findByType('List')
-  assert.equal(reopened.props.initialScrollIndex, 1, 'compact Back and switching workspace chats retain the reading row')
-  assert.equal(reopened.props.initialScrollIndexParams.viewOffset, 85)
+  assert.equal(reopened.props.initialScrollIndex, undefined, 'a middle initial index creates overlapping FlashList layout estimates')
+  assert.equal(reopened.props.maintainVisibleContentPosition.startRenderingFromBottom, true)
+  nativeOffset = 0
   await layout(500)
   await act(async () => reopened.props.onLoad())
+  assert.equal(nativeOffset, 185, 'reopening restores the same point in the second message')
   await act(async () => reopened.props.onTouchStart())
   await scroll(0)
   props.panelLayout = 'sidebar-open'
@@ -184,4 +190,57 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await scroll(270)
   assert.equal(nativeBottomRequests, afterTouch, 'a deliberate interaction takes back control immediately')
 
+  // During rotation UIKit can publish a scroll in the new width before its
+  // parent receives onLayout. The old cached position still says latest.
+  await scroll(0)
+  viewportWidth = 402
+  await scroll(415)
+  const fullHistory = snapshot.events
+  const tailOnly = fullHistory.filter(event => event.run_id === 'five')
+  await act(async () => tree.unmount())
+  snapshot.events = tailOnly
+  nativeOffset = 0
+  const mount = async () => act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
+  await mount()
+  await layout(402)
+  await act(async () => tree.root.findByType('List').props.onLoad())
+  await drain()
+  assert.equal(tree.root.findByType('List').props.initialScrollIndex, undefined)
+  snapshot.events = fullHistory
+  await update()
+  await drain()
+  assert.equal(nativeOffset, 185, 'a row captured from the live viewport restores after the first native load')
+  assert.equal(tree.root.findByType('List').props.initialScrollIndex, undefined)
+
+  await act(async () => tree.unmount())
+  snapshot.events = tailOnly
+  nativeOffset = 0
+  await mount()
+  await layout(402)
+  await act(async () => tree.root.findByType('List').props.onScrollBeginDrag({ nativeEvent: { contentOffset: { y: 0 } } }))
+  snapshot.events = fullHistory
+  await update()
+  await drain()
+  assert.equal(nativeOffset, 0, 'an explicit drag cancels delayed bookmark restoration')
+  assert.equal(tree.root.findByType('List').props.initialScrollIndex, undefined)
+
+  // A search may replace the live window before its saved row is restored.
+  await scroll(415)
+  await act(async () => tree.unmount())
+  snapshot.events = tailOnly
+  nativeOffset = 0
+  await mount()
+  await layout(402)
+  const target = fullHistory.find(event => event.run_id === 'four')
+  state.historyWindow = { profileGeneration: 1, sessionId: session.id, detached: true,
+    anchorEventId: target.id, anchorSeq: target.seq, anchorRevision: 1, snapshot: { ...snapshot, events: fullHistory } }
+  await update()
+  const searchIndex = tree.root.findByType('List').props.initialScrollIndex
+  assert.ok(searchIndex > 1, 'the explicit detached search initializes on its own target')
+  await act(async () => tree.root.findByType('List').props.onLoad())
+  state.historyWindow = null
+  snapshot.events = fullHistory
+  await update()
+  await drain()
+  assert.ok([0, searchIndex * cellHeight].includes(nativeOffset), 'only the explicit search may align after canceling the bookmark')
 })
