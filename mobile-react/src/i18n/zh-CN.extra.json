@@ -372,6 +372,8 @@
   "Browse all workspaces": "浏览所有工作区",
   "Chat workspaces": "聊天工作区",
   "Chat workspaces, {chat}": "聊天工作区，{chat}",
+  "Leave blank to use “{name}”.": "留空以使用“{name}”。",
+  "Rename workspace": "重命名工作区",
   "Manage chats": "管理聊天",
   "Remove {chat} from workspace": "从工作区移除{chat}",
   "Keeps the conversation in Chats": "对话将保留在聊天列表中",

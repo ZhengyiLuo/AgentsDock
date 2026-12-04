@@ -44,6 +44,7 @@ export function availableWorkspaceSlot(workspace: SharedWorkspace): boolean {
 
 export type WorkspaceEdit =
   | { kind: 'create'; workspaceId: string; title: string; sessionId?: string }
+  | { kind: 'rename'; workspaceId: string; title: string }
   | { kind: 'add' | 'remove'; workspaceId: string; sessionId: string }
 
 export function editWorkspaceDocument(document: WorkspaceDocument, edit: WorkspaceEdit): WorkspaceDocument {
@@ -59,6 +60,11 @@ export function editWorkspaceDocument(document: WorkspaceDocument, edit: Workspa
     return { ...document, workspaces: [...document.workspaces, workspace] }
   }
   if (!existing) throw new Error('This workspace is no longer available.')
+  if (edit.kind === 'rename') {
+    const title = edit.title.trim() || null
+    if (title === existing.title) return document
+    return { ...document, workspaces: document.workspaces.map(item => item === existing ? { ...item, title } : item) }
+  }
   const assigned = workspaceChatIds(existing).includes(edit.sessionId)
   const panes = { ...existing.panes }
   let paneCount = existing.paneCount

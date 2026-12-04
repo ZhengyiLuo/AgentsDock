@@ -32,6 +32,7 @@ export function useChatWorkspaces() {
     status: available ? state.status : 'offline' as const,
     refresh: controller.refresh,
     createWorkspace: controller.createWorkspace,
+    renameWorkspace: controller.renameWorkspace,
     addChat: controller.addChat,
     removeChat: controller.removeChat,
   }
