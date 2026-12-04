@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-12-04 — Rename mobile workspaces and restore chat reading positions
+
+- Open the workspace dropdown, choose **Manage chats**, and tap **Rename**.
+  Saving changes the shared workspace name. Clearing the field restores its
+  automatic name. The open chat, workspace members, and pane order are preserved.
+- When returning to a chat, the timeline opens where you left it. Switching
+  using tabs, a swipe, the sidebar, or the unfolded Duo arrows preserves the
+  reading position. Chats left at the newest message still open there.
+- On the folded and unfolded Duo simulator, seven recorded returns showed
+  the saved passage without flashing newer messages. The measured positions
+  held during swipe, sidebar, and rapid arrow navigation. Renaming also
+  preserved a second client’s simultaneous workspace reorder and name edit.
+- TestFlight 0.1.4 (225) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/d94ef62cadd737501ae2331185a104fef14ba585)
+
 ## 2026-12-04 — Manage workspace chats from the mobile dropdown
 
 - The workspace name opens one dropdown with the workspace list, chat
