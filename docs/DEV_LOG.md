@@ -1,5 +1,20 @@
 # Public development log
 
+## 2026-12-03 — Navigate chat workspaces from the conversation on mobile
+
+- Swipe across messages to move to the next or previous chat in a workspace.
+  Named tabs above the conversation show which chat is active and let readers
+  jump directly to any member. Tap the workspace name to manage the group.
+- An ordinary chat has a Workspaces action by its title. It can add the current
+  chat to an existing workspace or create a workspace with that chat already in it.
+- Vertical scrolling, horizontal tables, text selection and the compact Back
+  gesture keep their own interactions. Navigation through a workspace keeps
+  drafts with their chat and follows the server's current member order.
+- TestFlight 0.1.4 (218) is available to the Zenith Tester internal group.
+  The archive was built from [8b254c54](https://github.com/ZhengyiLuo/AgentsDock/commit/8b254c549a06fea49a8a86cf284583cca45d7a26).
+  Native checks covered portrait and landscape on an iPhone 17 Pro simulator
+  running iOS 27, including draft, photo attachment and reading-position restoration.
+
 ## 2026-12-03 — Synced chat workspaces and stable sidebar navigation on iOS
 
 - Open **Workspaces** in Chats to create a named group and add up to four
