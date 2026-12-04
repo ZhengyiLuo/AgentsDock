@@ -68,9 +68,6 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
           onLayout={event => { frames.current.set(tab.id, event.nativeEvent.layout); if (current) revealSelected() }}
           style={({ pressed }) => [styles.tab, { minWidth: Math.min(58, tabMaxWidth), maxWidth: tabMaxWidth, borderBottomColor: current ? colors.blue : 'transparent', opacity: !tab.available ? 0.45 : pressed ? 0.65 : 1 }]}>
           <Text numberOfLines={1} style={[styles.label, { color: current ? colors.blue : colors.muted, fontWeight: current ? '700' : '500' }]}>{tab.title}</Text>
-          {current && canPage ? <Text testID="workspace-swipe-cue" numberOfLines={1} style={[styles.cue, { color: colors.muted }]}>
-            {t('Swipe · {current}/{count}', { current: workspace.index + 1, count: workspace.count })}
-          </Text> : null}
         </Pressable>
       })}
     </ScrollView>
@@ -104,7 +101,6 @@ const styles = StyleSheet.create({
   tabList: { alignItems: 'stretch', paddingHorizontal: spacing.xs },
   pagerButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   pagerIcon: { width: 28, height: 28, borderRadius: radius.round, alignItems: 'center', justifyContent: 'center' },
-  cue: { ...typography.caption, fontVariant: ['tabular-nums'] },
   tab: { minHeight: 44, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, justifyContent: 'center', alignItems: 'center', borderBottomWidth: 2 },
   label: { ...typography.label },
 })

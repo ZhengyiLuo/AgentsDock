@@ -709,7 +709,6 @@
   "Stops future messages; work already in progress may still finish.": "阻止后续消息；正在进行的工作仍可能完成。",
   "Sunday": "周日",
   "Survives turns in this Codex thread": "在此 Codex 会话的多个轮次间持续有效",
-  "Swipe · {current}/{count}": "滑动 · {current}/{count}",
   "Swipe across messages to switch chats": "在消息上左右滑动即可切换聊天",
   "Sync paused": "同步已暂停",
   "Syncing": "正在同步",
