@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { Image } from 'expo-image'
 import { ArrowLeft, ChevronDown, Ellipsis, FolderOpen, Layers, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
@@ -11,12 +11,15 @@ import { Text } from './AppText'
 import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
-import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import { ChatWorkspaceHeader, workspacePager, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 import { ChatWorkspaceMenu, type ProviderMenuTrigger, type WorkspaceMenuItem } from './ChatWorkspaceMenu'
 
 export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
   const [titleWidth, setTitleWidth] = useState(0)
+  const [paneWidth, setPaneWidth] = useState<number>()
+  const window = useWindowDimensions()
+  const contentWidth = paneWidth ?? window.width
   const condensed = compact
   const session = useAppStore(state => state.sessions.find(value => value.id === sessionId))
   const connected = useAppStore(state => state.connected)
@@ -63,9 +66,18 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
     const renderMenu: ProviderMenuTrigger = (openProvider, providerStatus) => {
       const items: WorkspaceMenuItem[] = [
         { id: 'manage', title: t('Manage workspace chats'), image: 'square.stack.3d.up', run: workspace.onManage },
+      ]
+      const pager = workspacePager(workspace, contentWidth)
+      if (pager.compact && pager.canPage) {
+        items.push(
+          { id: 'previous-chat', title: t('Previous chat'), image: 'chevron.left', attributes: { disabled: !pager.previous }, run: () => workspace.onStep(-1) },
+          { id: 'next-chat', title: t('Next chat'), image: 'chevron.right', attributes: { disabled: !pager.next }, run: () => workspace.onStep(1) },
+        )
+      }
+      items.push(
         { id: 'search', title: t('Find in chat'), image: 'magnifyingglass', run: onSearch },
         { id: 'files', title: t('Browse workspace files'), image: 'folder', run: onFiles },
-      ]
+      )
       if (openProvider) {
         const label = session.backend === 'codex' ? t('Codex controls and context') : t('Claude context')
         items.push({ id: 'provider', title: providerStatus ? label + ' · ' + t(providerStatus) : label, image: 'gauge.medium', run: openProvider })
@@ -80,7 +92,7 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
     }
     const menu = session.backend === 'codex' ? <CodexStatusButton compact renderMenu={renderMenu} />
       : session.backend === 'claude' ? <ClaudeContextIndicator renderMenu={renderMenu} /> : renderMenu()
-    return <ChatWorkspaceHeader workspace={workspace} leading={back} menu={menu} />
+    return <ChatWorkspaceHeader workspace={workspace} width={contentWidth} onWidthChange={setPaneWidth} leading={back} menu={menu} />
   }
   const navigation = <>
     {back}

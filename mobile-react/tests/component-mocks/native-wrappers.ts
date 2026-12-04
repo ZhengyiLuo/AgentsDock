@@ -2,6 +2,9 @@ export const SafeAreaView = 'SafeAreaView'
 export const useSafeAreaInsets = () => ({ top: 0, right: 0, bottom: 0, left: 0 })
 export const Svg = 'Svg'
 export default Svg
+export const Defs = 'Defs'
+export const LinearGradient = 'LinearGradient'
+export const Stop = 'Stop'
 export const Circle = 'Circle'
 export const Path = 'Path'
 export const Rect = 'Rect'
