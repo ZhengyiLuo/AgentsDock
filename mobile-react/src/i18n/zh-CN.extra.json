@@ -1,4 +1,7 @@
 {
+  "Context compaction": "上下文压缩",
+  "Context compaction canceled": "上下文压缩已取消",
+  "Context compaction interrupted": "上下文压缩已中断",
   "No selectable models.": "暂无可选模型。",
   "Default": "默认",
   "This model is not compatible with this Custom API connection.": "此模型与当前自定义 API 连接不兼容。",

@@ -18,6 +18,8 @@ fixture.client = new Proxy({}, { get: (_, method) => (...args) => {
   calls.push([method, args]); throw new Error(`Unexpected imported-delivery API: ${String(method)}`)
 } })
 const mocks = {
+  '../store/useLanguageStore': `export const useLanguageStore = selector => selector({ locale: 'en' });`,
+  '../i18n': `export const translate = value => value; export const t = (value, params) => Object.entries(params || {}).reduce((text, [key, arg]) => text.replace('{' + key + '}', arg), value);`,
   './store/useAppearanceStore': `export const useAppearanceStore = selector => selector({ preference: 'system' });`,
   'react-native': `import { createElement } from 'react';
     export const View = 'View', ActivityIndicator = 'ActivityIndicator';
@@ -26,7 +28,7 @@ const mocks = {
     export const useColorScheme = () => globalThis.__importedDeliveryFixture.theme;
     export const AccessibilityInfo = { announceForAccessibility() {} };`,
   '@shopify/flash-list': `import { useEffect, useState } from 'react'; export function useRecyclingState(initial, deps) { const [value, setValue] = useState(initial); useEffect(() => setValue(initial), deps); return [value, setValue]; }`,
-  'lucide-react-native': `export const AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
+  'lucide-react-native': `export const CircleCheck='CircleCheck', CircleHelp='CircleHelp', CircleX='CircleX', RefreshCw='RefreshCw', AlertTriangle='AlertTriangle', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', Clock3='Clock3', Code2='Code2', Copy='Copy', History='History', Pause='Pause', Pin='Pin', Siren='Siren', Sparkles='Sparkles', Wrench='Wrench', MessageSquareShare='MessageSquareShare', X='X';`,
   'react-native-svg': `export default 'Svg'; export const Defs='Defs', LinearGradient='LinearGradient', Rect='Rect', Stop='Stop';`,
   'expo-clipboard': `export async function setStringAsync(value) { globalThis.__importedDeliveryFixture.copied = value; }`,
   'expo-haptics': `export const NotificationFeedbackType = { Success: 'success', Error: 'error' }; export async function notificationAsync() {}`,
@@ -38,7 +40,7 @@ const mocks = {
 const outfile = path.resolve('build/tmp', `imported-delivery-tests-${process.pid}.mjs`)
 await mkdir(path.dirname(outfile), { recursive: true })
 await build({
-  stdin: { contents: `export { TimelineRowView } from './src/components/TimelineRows'; export { projectTimeline } from './src/lib/timeline'; export { sanitizeTimelineEvent } from './src/lib/timeline-memory'; export { CROSS_CHAT_CONVERSATION_DARK, CROSS_CHAT_CONVERSATION_LIGHT } from './src/components/CrossChatTimelineCards';`, resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: `export { RuntimeHealthNotice } from './src/components/RuntimeHealth'; export { TimelineRowView } from './src/components/TimelineRows'; export { projectTimeline } from './src/lib/timeline'; export { sanitizeTimelineEvent } from './src/lib/timeline-memory'; export { CROSS_CHAT_CONVERSATION_DARK, CROSS_CHAT_CONVERSATION_LIGHT } from './src/components/CrossChatTimelineCards';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile, bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic', logLevel: 'silent',
   plugins: [{ name: 'imported-delivery-native-hosts', setup(context) {
     context.onResolve({ filter: /.*/ }, args => args.path === 'react' ? { path: args.path, external: true }
@@ -47,7 +49,7 @@ await build({
   } }],
 })
 after(async () => { await unlink(outfile); delete globalThis.__importedDeliveryFixture })
-const { TimelineRowView, projectTimeline, sanitizeTimelineEvent, CROSS_CHAT_CONVERSATION_DARK, CROSS_CHAT_CONVERSATION_LIGHT } = await import(pathToFileURL(outfile).href)
+const { RuntimeHealthNotice, TimelineRowView, projectTimeline, sanitizeTimelineEvent, CROSS_CHAT_CONVERSATION_DARK, CROSS_CHAT_CONVERSATION_LIGHT } = await import(pathToFileURL(outfile).href)
 
 const body = 'Received; these **native-goal findings** are recorded.\n\n- Fixed rendering\n- Kept `code` and [details](https://example.com)'
 const source = 'Please review the mobile renderer.'
@@ -70,6 +72,79 @@ const press = async (renderer, id) => act(async () => byID(renderer, id)[0].prop
 const visible = renderer => renderer.root.findAll(node => node.type === 'Text' || node.type === 'MarkdownContent')
   .map(node => node.type === 'MarkdownContent' ? node.props.value : node.children.filter(child => typeof child === 'string').join('')).join('\n')
 const flatten = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean))
+
+for (const [status, title, icon] of [
+  ['interrupted', 'Context compaction interrupted', 'Pause'],
+  ['cancelled', 'Context compaction canceled', 'Pause'],
+  ['completed', 'Context compacted', 'Sparkles'],
+  ['failed', 'Context compaction failed', 'AlertTriangle'],
+]) test(`the mobile timeline renders ${status} compaction with an accessible title and the correct indicator`, async () => {
+  const reason = 'The model rejected the compaction request.'
+  const receipt = {
+    id: 'compact-receipt', seq: 1, ts: '2026-12-02T18:00:00Z', session_id: 'chat',
+    type: 'codex_compaction_completed', operation_id: 'compact', status,
+    message: `Context compaction ${status}.`, error: status === 'failed' ? reason : null,
+  }
+  const renderer = await render(rows([receipt])[0])
+  try {
+    const summary = renderer.root.findByType('Pressable')
+    assert.equal(summary.props.accessibilityRole, 'button')
+    assert.equal(summary.props.accessibilityLabel, title)
+    assert.ok(renderer.root.findAllByType('Text').some(text => text.children.includes(title)))
+    assert.equal(renderer.root.findAllByType(icon).length, 1)
+    if (status === 'failed') {
+      assert.equal(summary.props.accessibilityState.expanded, false)
+      await act(async () => summary.props.onPress())
+      assert.equal(summary.props.accessibilityState.expanded, true)
+      assert.equal(renderer.root.findByType('MarkdownContent').props.value, reason)
+    } else {
+      assert.equal(renderer.root.findAllByType('AlertTriangle').length, 0)
+    }
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+for (const includeStart of [true, false]) {
+  const context = includeStart ? 'with a turn start' : 'with only the history tail'
+  const start = includeStart ? [{ type: 'turn_started', run_id: 'current-turn' }] : []
+  const interrupted = { type: 'codex_compaction_completed', run_id: 'current-turn', status: 'interrupted', error: 'Interrupted by user' }
+  const diagnostic = { type: 'error', purpose: 'codex_compaction', run_id: 'compact-1', message: 'Compaction request failed.' }
+  const failed = { type: 'codex_compaction_completed', run_id: 'compact-1', operation_id: 'compact-1', status: 'failed', error: diagnostic.message }
+  const chatError = { type: 'error', run_id: 'current-turn', message: 'The chat response failed.' }
+  const oldFailure = { type: 'error', run_id: 'previous-turn', message: 'An older turn failed.' }
+  const success = { type: 'turn_finished', run_id: 'current-turn', exit_code: 0 }
+  const usage = { type: 'codex_token_usage', run_id: oldFailure.run_id }
+  const imported = { type: 'error', run_id: 'import_history', imported: true, message: 'An imported turn failed.' }
+  for (const [scenario, events, expectedBanner] of [
+    ['interrupted automatic compaction', [interrupted], null],
+    ['only the compaction diagnostic', [diagnostic], null],
+    ['failed manual compaction', [diagnostic, failed], null],
+    ['manual compaction after a chat error', [chatError, diagnostic, failed], chatError.message],
+    ['automatic compaction after a chat error in the same run', [chatError, interrupted], chatError.message],
+    ['late usage from an older failure after a successful turn', [oldFailure, success, usage], null],
+    ['a usage diagnostic after a successful turn', [success, { ...usage, run_id: success.run_id, error: 'Usage unavailable.' }], null],
+    ['an imported error after a successful turn', [success, imported], null],
+    ['late usage after a genuine foreground failure', [oldFailure, chatError, usage], chatError.message],
+    ['an imported completion after a genuine foreground failure', [chatError, { ...success, run_id: 'import_history', imported: true }], chatError.message],
+  ]) test(`runtime banner handles ${scenario} ${context}`, async () => {
+    const previous = fixture.state.snapshots
+    const packets = [...start, ...events].map((packet, i) => ({
+      id: `notice-${i}`, seq: i + 1, ts: '2026-12-02T18:00:00Z', session_id: 'chat', backend: 'codex', ...packet,
+    }))
+    fixture.state.snapshots = { chat: { events: packets } }
+    let renderer
+    try {
+      await act(async () => { renderer = TestRenderer.create(React.createElement(RuntimeHealthNotice, { backend: 'codex', sessionId: 'chat' })) })
+      if (expectedBanner) {
+        assert.ok(renderer.root.findAllByType('Text').some(text => text.children.includes(expectedBanner)), 'the actual chat error should remain visible')
+      } else {
+        assert.equal(renderer.toJSON(), null, 'compaction already has a timeline receipt and must not raise a chat-run banner')
+      }
+    } finally {
+      if (renderer) await act(async () => renderer.unmount())
+      fixture.state.snapshots = previous
+    }
+  })
+}
 
 for (const backend of ['codex', 'claude']) for (const theme of ['dark', 'light']) test(`${backend} screenshot-shaped delivery uses ${theme} purple card with no user bubble or wire text`, async () => {
   fixture.theme = theme; calls.length = 0
