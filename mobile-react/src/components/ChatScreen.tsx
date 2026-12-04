@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { initialIOSKeyboardLifecycle, IOS_KEYBOARD_HIDE_FALLBACK_MS, reduceIOSKeyboardLifecycle } from '../lib/keyboard-lifecycle'
 import { usePalette } from '../theme'
 import { ChatHeader } from './ChatHeader'
-import { ChatWorkspaceTabs, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import type { WorkspaceHeaderActions } from './ChatWorkspaceHeader'
 import { ClaudeInteractionShelf } from './ClaudeInteractionShelf'
 import { GeminiInteractionShelf } from './GeminiInteractionShelf'
 import { ClaudeRuntimeProvider } from './ClaudeRuntimeContext'
@@ -116,7 +116,6 @@ export function ChatScreen({ sessionId, workspace, onOpenChatWorkspaces, panelLa
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <ChatHeader workspace={workspace} onOpenChatWorkspaces={onOpenChatWorkspaces} sessionId={sessionId} compact={compact} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
-      {workspace ? <ChatWorkspaceTabs workspace={workspace} /> : null}
       <KeyboardAvoidingView
             style={styles.body}
             behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}

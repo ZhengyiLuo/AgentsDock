@@ -942,6 +942,12 @@ test('workspace mutations are capability-gated, revision-fenced, and adaptive', 
   assert.match(workspaceFileViewer, /accessibilityRole=\{mutationError \? 'alert' : undefined\}[\s\S]*?testID="workspace-mutation-error-dismiss"/)
 })
 
+test('the chat screen renders one header when a workspace is open', () => {
+  assert.equal((chatScreen.match(/<ChatHeader\b/g) ?? []).length, 1)
+  assert.doesNotMatch(chatScreen, /<ChatWorkspace(?:Tabs|Header)\b/)
+  assert.equal((chatHeader.match(/<ChatWorkspaceHeader\b/g) ?? []).length, 1)
+})
+
 test('compact chat status remains readable and touch-safe', () => {
   assert.match(chatHeader, /\{!compact \? <IconButton icon=\{RefreshCw\}/)
   assert.match(chatHeader, /<Text style=\{\[styles\.statusLabel/)
@@ -961,7 +967,8 @@ test('inline inspector toggle follows the same layout capability as inspector mo
   assert.match(appShell, /inlineInspectorAvailable=\{chatLayout\.inlineInspectorAvailable\}/)
   assert.match(chatScreen, /inlineInspectorAvailable: boolean/)
   assert.match(chatScreen, /<ChatHeader[\s\S]*?inlineInspectorAvailable=\{inlineInspectorAvailable\}/)
-  assert.match(chatHeader, /\{inlineInspectorAvailable \? <IconButton icon=\{PanelRight\}/)
+  assert.match(chatHeader, /\{inlineInspectorAvailable \? <IconButton icon=\{PanelRight\} onPress=\{onToggleInspector\}/)
+  assert.match(chatHeader, /if \(inlineInspectorAvailable\) items\.push\(\{ id: 'inspector',[^\n]*run: onToggleInspector \}\)/)
   assert.doesNotMatch(chatHeader, /\{!compact \? <IconButton icon=\{PanelRight\}/)
   assert.doesNotMatch(appShell, /width < 720 \|\| Math\.min\(width, height\) < 600/)
 })

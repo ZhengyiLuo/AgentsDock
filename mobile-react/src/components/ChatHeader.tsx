@@ -4,14 +4,15 @@ import { Image } from 'expo-image'
 import { ArrowLeft, ChevronDown, Ellipsis, FolderOpen, Layers, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
-import { backendLabel, runtimeSummary } from '../lib/format'
+import { runtimeSummary } from '../lib/format'
 import { t } from '../i18n'
 import { isWelcomeSession } from '../lib/welcome-session'
 import { Text } from './AppText'
 import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
-import type { WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import { ChatWorkspaceHeader, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
+import { ChatWorkspaceMenu, type ProviderMenuTrigger, type WorkspaceMenuItem } from './ChatWorkspaceMenu'
 
 export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
@@ -57,25 +58,46 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
   }
   const providerSessionId = session.session_id || session.codex_thread_id || session.claude_session_id || session.cursor_session_id
   const sessionDetail = runtimeSummary(session, t) + (providerSessionId ? ` · ${t('session')} ${providerSessionId.slice(0, 12)}` : '')
-  const toolbarTitle = workspace && condensed ? backendLabel(session.backend) : session.title
-  const toolbarDetail = workspace && condensed ? session.model?.trim() : sessionDetail
-  const openChatWorkspaces = workspace?.onManage ?? onOpenChatWorkspaces
+  const back = compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" testID="chat-back" /> : null
+  if (workspace) {
+    const renderMenu: ProviderMenuTrigger = (openProvider, providerStatus) => {
+      const items: WorkspaceMenuItem[] = [
+        { id: 'manage', title: t('Manage workspace chats'), image: 'square.stack.3d.up', run: workspace.onManage },
+        { id: 'search', title: t('Find in chat'), image: 'magnifyingglass', run: onSearch },
+        { id: 'files', title: t('Browse workspace files'), image: 'folder', run: onFiles },
+      ]
+      if (openProvider) {
+        const label = session.backend === 'codex' ? t('Codex controls and context') : t('Claude context')
+        items.push({ id: 'provider', title: providerStatus ? label + ' · ' + t(providerStatus) : label, image: 'gauge.medium', run: openProvider })
+      }
+      const syncTitle = status === 'live' ? t('Refresh') : t('Retry chat sync')
+      items.push({ id: 'sync', title: syncTitle + ' · ' + visibleStatusLabel, image: 'arrow.clockwise', run: () => void retryConnection() })
+      if (visibleSyncError) items.push({ id: 'sync-error', title: visibleSyncError, attributes: { disabled: true } })
+      items.push({ id: 'details', title: t('Chat details'), image: 'info.circle', run: onOptions })
+      if (inlineInspectorAvailable) items.push({ id: 'inspector', title: t('Toggle details'), image: 'sidebar.right', run: onToggleInspector })
+      return <ChatWorkspaceMenu items={items} sessionId={sessionId} detail={sessionDetail} dot={statusColor}
+        status={[visibleStatusLabel, visibleSyncError].filter(Boolean).join('. ')} />
+    }
+    const menu = session.backend === 'codex' ? <CodexStatusButton compact renderMenu={renderMenu} />
+      : session.backend === 'claude' ? <ClaudeContextIndicator renderMenu={renderMenu} /> : renderMenu()
+    return <ChatWorkspaceHeader workspace={workspace} leading={back} menu={menu} />
+  }
   const navigation = <>
-    {compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" /> : null}
-    {openChatWorkspaces ? <Pressable testID={workspace ? 'chat-workspace-manage' : 'chat-workspaces-open'} accessibilityRole="button"
-      accessibilityLabel={workspace ? t('Manage workspace chats') : t('Chat workspaces, {chat}', { chat: session.title })} accessibilityHint={sessionDetail} onPress={openChatWorkspaces}
+    {back}
+    {onOpenChatWorkspaces ? <Pressable testID="chat-workspaces-open" accessibilityRole="button"
+      accessibilityLabel={t('Chat workspaces, {chat}', { chat: session.title })} accessibilityHint={sessionDetail} onPress={onOpenChatWorkspaces}
       onLayout={event => { const width = Math.round(event.nativeEvent.layout.width); setTitleWidth(current => current === width ? current : width) }}
       style={({ pressed }) => [styles.titleWrap, styles.titleButton, { opacity: pressed ? 0.65 : 1 }]}>
-      <Text style={[styles.title, workspace && condensed && styles.condensedTitle, { color: colors.text }]} numberOfLines={1}>{toolbarTitle}</Text>
+      <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>{session.title}</Text>
       <View style={styles.workspaceLink}>
         {!condensed || titleWidth >= 105 ? <Layers size={13} color={colors.blue} /> : null}
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.linkText, { color: colors.blue }]}>{workspace ? t('Manage') : t('Workspaces')}</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.linkText, { color: colors.blue }]}>{t('Workspaces')}</Text>
         {!condensed || titleWidth >= 78 ? <ChevronDown size={12} color={colors.blue} /> : null}
-        {(!compact || workspace) && toolbarDetail ? <Text numberOfLines={1} style={[styles.linkDetail, { color: colors.muted }]}> · {toolbarDetail}</Text> : null}</View>
+        {!compact && sessionDetail ? <Text numberOfLines={1} style={[styles.linkDetail, { color: colors.muted }]}> · {sessionDetail}</Text> : null}</View>
       {visibleSyncError ? <Text style={[styles.subtitle, { color: colors.orange }]} numberOfLines={1}>{visibleSyncError}</Text> : null}
     </Pressable> : <View style={styles.titleWrap}>
-      <Text style={[styles.title, condensed && styles.condensedTitle, { color: colors.text }]} numberOfLines={1}>{toolbarTitle}</Text>
-      {visibleSyncError || toolbarDetail ? <Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || toolbarDetail}</Text> : null}
+      <Text style={[styles.title, condensed && styles.condensedTitle, { color: colors.text }]} numberOfLines={1}>{session.title}</Text>
+      {visibleSyncError || sessionDetail ? <Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || sessionDetail}</Text> : null}
     </View>}
   </>
   const actions = <>

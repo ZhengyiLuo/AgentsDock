@@ -13,8 +13,9 @@ import { radius, usePalette } from '../theme'
 import { Text } from './AppText'
 import { useClaudeRuntime } from './ClaudeRuntimeContext'
 import { IconButton, SheetCloseButton } from './ui'
+import type { ProviderMenuTrigger } from './ChatWorkspaceMenu'
 
-export function ClaudeContextIndicator() {
+export function ClaudeContextIndicator({ renderMenu }: { renderMenu?: ProviderMenuTrigger } = {}) {
   const colors = usePalette()
   const {
     supported,
@@ -36,7 +37,7 @@ export function ClaudeContextIndicator() {
     setOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
   }, [open, supported])
-  if (!supported || !session) return null
+  if (!supported || !session) return renderMenu?.() ?? null
   const percent = usage?.contextPercent ?? null
   const formattedPercent = formatContextPercent(percent)
   const detail = formatClaudeContextUsageDetail(usage)
@@ -65,7 +66,7 @@ export function ClaudeContextIndicator() {
   }
 
   return <>
-    <Pressable
+    {renderMenu ? renderMenu(openDetails, formattedPercent) : <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Claude context usage: ${percent == null ? 'Unavailable' : formattedPercent}. Open details`}
       accessibilityValue={percent == null
@@ -91,7 +92,7 @@ export function ClaudeContextIndicator() {
           origin="11, 11"
         />}
       </Svg>}
-    </Pressable>
+    </Pressable>}
     {open ? <Modal visible animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={close}>
       <SafeAreaView accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
