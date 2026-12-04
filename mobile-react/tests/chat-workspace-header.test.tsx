@@ -16,12 +16,12 @@ const selected: string[] = []
 const steps: number[] = []
 let groupOpens = 0, manageOpens = 0, ordinaryOpens = 0
 const workspace = { name: 'Mobile release', index: 2, count: 4, tabs, onOpen: () => groupOpens++, onManage: () => manageOpens++, onStep: (direction: number) => steps.push(direction), onSelect: (id: string) => selected.push(id) }
-const base = { sessionId: 'two', inlineInspectorAvailable: true, onBack: () => calls.push('back'), onToggleSidebar: () => calls.push('sidebar'),
+const base = { sessionId: 'two', onBack: () => calls.push('back'), onToggleSidebar: () => calls.push('sidebar'),
   onOptions: () => calls.push('details'), onSearch: () => calls.push('search'), onFiles: () => calls.push('files'),
   onToggleInspector: () => calls.push('inspector'), onSetupServer: noop, onInspectCodexControls: () => calls.push('provider'),
   onOpenChatWorkspaces: () => ordinaryOpens++ }
-const render = (width: number, grouped: boolean) =>
-  <ChatHeader {...base} compact={width < 600} contentWidth={width} workspace={grouped ? workspace : undefined} />
+const render = (width: number, grouped: boolean, inlineInspectorAvailable = width >= 1080) =>
+  <ChatHeader {...base} inlineInspectorAvailable={inlineInspectorAvailable} compact={width < 600} contentWidth={width} workspace={grouped ? workspace : undefined} />
 const offsets: number[] = []
 let view!: ReturnType<typeof create>
 await act(async () => { view = create(render(375, true), {
@@ -43,8 +43,8 @@ try {
   assert.throws(() => node('chat-search'))
   assert.match(menu().props.title, /Model A/)
   await act(async () => node('chat-back').props.onPress())
-  for (const id of ['search', 'files', 'provider', 'sync', 'details', 'inspector']) await choose(id)
-  assert.deepEqual(calls, ['back', 'search', 'files', 'provider', 'sync', 'details', 'inspector'])
+  for (const id of ['search', 'files', 'provider', 'sync', 'details']) await choose(id)
+  assert.deepEqual(calls, ['back', 'search', 'files', 'provider', 'sync', 'details'])
   assert.throws(() => node('chat-workspaces-open'))
   assert.equal(node('workspace-header').props.accessibilityLabel, 'Mobile release')
   assert.deepEqual(node('workspace-tab-2').props.accessibilityValue, { text: '3 of 4' })
@@ -116,5 +116,23 @@ try {
   assert.match(node('chat-workspaces-open').props.accessibilityLabel, /Implementation/)
   await act(async () => node('chat-workspaces-open').props.onPress())
   assert.equal(ordinaryOpens, 1)
+
+  const inspectorButton = () => view.root.findAll(n => n.type === 'Pressable' && n.props.accessibilityLabel === 'Toggle details')
+  for (const grouped of [true, false]) {
+    await act(async () => view.update(render(1120, grouped, true)))
+    if (grouped) {
+      assert.equal(inspectorButton().length, 0)
+      await choose('inspector')
+    } else {
+      assert.throws(menu)
+      assert.equal(inspectorButton().length, 1)
+      await act(async () => inspectorButton()[0].props.onPress())
+    }
+    assert.equal(calls.at(-1), 'inspector', 'the enabled inspector action reaches its callback')
+    calls.pop()
+    await act(async () => view.update(render(1120, grouped, false)))
+    assert.equal(inspectorButton().length, 0)
+    if (grouped) assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'inspector'), false)
+  }
 } finally { setHeaderRail(false); await act(async () => view.unmount()) }
 console.log('Chat-local workspace controls, named tabs, selected tab visibility and ordinary-chat entry passed.')
