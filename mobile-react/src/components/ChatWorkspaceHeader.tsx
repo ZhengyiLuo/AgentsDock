@@ -6,12 +6,12 @@ import { spacing, usePalette } from '../theme'
 import { Text } from './AppText'
 
 export interface WorkspaceHeaderActions {
+  id: string
   name: string
   index: number
   count: number
   tabs: { id: string; title: string; available: boolean }[]
   onOpen: () => void
-  onManage: () => void
   onSelect: (sessionId: string) => void
   onStep: (direction: number) => void
 }
@@ -23,8 +23,8 @@ export function workspacePager(workspace: WorkspaceHeaderActions, width?: number
   return { previous, next, canPage, compact: width != null && width < 520 }
 }
 
-export function ChatWorkspaceHeader({ workspace, width, onWidthChange, leading, menu }: {
-  workspace: WorkspaceHeaderActions; width?: number; onWidthChange?: (width: number) => void; leading?: ReactNode; menu?: ReactNode
+export function ChatWorkspaceHeader({ workspace, width, onWidthChange, leading }: {
+  workspace: WorkspaceHeaderActions; width?: number; onWidthChange?: (width: number) => void; leading?: ReactNode
 }) {
   const colors = usePalette()
   const list = useRef<ScrollView>(null)
@@ -84,7 +84,6 @@ export function ChatWorkspaceHeader({ workspace, width, onWidthChange, leading, 
       })}
     </ScrollView>
     {!compact && canPage ? <WorkspacePageButton direction={1} target={next} onStep={workspace.onStep} /> : null}
-    {menu}
   </View>
 }
 

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { Image } from 'expo-image'
-import { ArrowLeft, ChevronDown, Ellipsis, FolderOpen, Layers, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Ellipsis, FolderOpen, Gauge, Info, Layers, PanelRight, RefreshCw, Search, Server } from 'lucide-react-native'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
 import { runtimeSummary } from '../lib/format'
@@ -12,7 +12,7 @@ import { CodexContextIndicator, CodexStatusButton } from './CodexControls'
 import { ClaudeContextIndicator } from './ClaudeContextIndicator'
 import { IconButton } from './ui'
 import { ChatWorkspaceHeader, workspacePager, type WorkspaceHeaderActions } from './ChatWorkspaceHeader'
-import { ChatWorkspaceMenu, type ProviderMenuTrigger, type WorkspaceMenuItem } from './ChatWorkspaceMenu'
+import { WorkspaceDropdownPublisher, type ProviderMenuTrigger, type WorkspaceMenuItem } from './ChatWorkspaceMenu'
 
 export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact, inlineInspectorAvailable, onBack, onOptions, onSearch, onFiles, onToggleInspector, onSetupServer }: { workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; sessionId: string; compact: boolean; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onFiles: () => void; onToggleInspector: () => void; onSetupServer: () => void }) {
   const colors = usePalette()
@@ -64,35 +64,35 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
   const back = compact ? <IconButton icon={ArrowLeft} onPress={onBack} label="Chats" testID="chat-back" /> : null
   if (workspace) {
     const renderMenu: ProviderMenuTrigger = (openProvider, providerStatus) => {
-      const items: WorkspaceMenuItem[] = [
-        { id: 'manage', title: t('Manage workspace chats'), image: 'square.stack.3d.up', run: workspace.onManage },
-      ]
+      const items: WorkspaceMenuItem[] = []
       const pager = workspacePager(workspace, contentWidth)
       if (pager.compact && pager.canPage) {
         items.push(
-          { id: 'previous-chat', title: t('Previous chat'), image: 'chevron.left', attributes: { disabled: !pager.previous }, run: () => workspace.onStep(-1) },
-          { id: 'next-chat', title: t('Next chat'), image: 'chevron.right', attributes: { disabled: !pager.next }, run: () => workspace.onStep(1) },
+          { id: 'previous-chat', title: t('Previous chat'), icon: ChevronLeft, disabled: !pager.previous, run: () => workspace.onStep(-1) },
+          { id: 'next-chat', title: t('Next chat'), icon: ChevronRight, disabled: !pager.next, run: () => workspace.onStep(1) },
         )
       }
       items.push(
-        { id: 'search', title: t('Find in chat'), image: 'magnifyingglass', run: onSearch },
-        { id: 'files', title: t('Browse workspace files'), image: 'folder', run: onFiles },
+        { id: 'search', title: t('Find in chat'), icon: Search, run: onSearch },
+        { id: 'files', title: t('Browse workspace files'), icon: FolderOpen, run: onFiles },
       )
       if (openProvider) {
         const label = session.backend === 'codex' ? t('Codex controls and context') : t('Claude context')
-        items.push({ id: 'provider', title: providerStatus ? label + ' · ' + t(providerStatus) : label, image: 'gauge.medium', run: openProvider })
+        items.push({ id: 'provider', title: providerStatus ? label + ' · ' + t(providerStatus) : label, icon: Gauge, run: openProvider })
       }
       const syncTitle = status === 'live' ? t('Refresh') : t('Retry chat sync')
-      items.push({ id: 'sync', title: syncTitle + ' · ' + visibleStatusLabel, image: 'arrow.clockwise', run: () => void retryConnection() })
-      if (visibleSyncError) items.push({ id: 'sync-error', title: visibleSyncError, attributes: { disabled: true } })
-      items.push({ id: 'details', title: t('Chat details'), image: 'info.circle', run: onOptions })
-      if (inlineInspectorAvailable) items.push({ id: 'inspector', title: t('Toggle details'), image: 'sidebar.right', run: onToggleInspector })
-      return <ChatWorkspaceMenu items={items} sessionId={sessionId} detail={sessionDetail} dot={statusColor}
-        status={[visibleStatusLabel, visibleSyncError].filter(Boolean).join('. ')} />
+      items.push({ id: 'sync', title: syncTitle + ' · ' + visibleStatusLabel, icon: RefreshCw, run: () => void retryConnection() })
+      if (visibleSyncError) items.push({ id: 'sync-error', title: visibleSyncError, icon: CircleAlert, disabled: true })
+      items.push({ id: 'details', title: t('Chat details'), icon: Info, run: onOptions })
+      if (inlineInspectorAvailable) items.push({ id: 'inspector', title: t('Toggle details'), icon: PanelRight, run: onToggleInspector })
+      return <WorkspaceDropdownPublisher items={items} sessionId={sessionId} workspaceId={workspace.id} />
     }
-    const menu = session.backend === 'codex' ? <CodexStatusButton compact renderMenu={renderMenu} />
+    const dropdownActions = session.backend === 'codex' ? <CodexStatusButton compact renderMenu={renderMenu} />
       : session.backend === 'claude' ? <ClaudeContextIndicator renderMenu={renderMenu} /> : renderMenu()
-    return <ChatWorkspaceHeader workspace={workspace} width={contentWidth} onWidthChange={setPaneWidth} leading={back} menu={menu} />
+    return <>
+      <ChatWorkspaceHeader workspace={workspace} width={contentWidth} onWidthChange={setPaneWidth} leading={back} />
+      {dropdownActions}
+    </>
   }
   const navigation = <>
     {back}

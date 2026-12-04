@@ -8,7 +8,7 @@ import { useAppStore } from '../store/useAppStore'
 import { t } from '../i18n'
 
 type Workspace = ReturnType<typeof useChatWorkspaces>['workspaces'][number]
-export type WorkspacePage = { kind: 'list' } | { kind: 'switcher'; sessionId?: string } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string }
+export type WorkspacePage = { kind: 'list' } | { kind: 'switcher'; sessionId?: string; fromChat?: string } | { kind: 'for-chat'; sessionId: string } | { kind: 'create'; sessionId?: string } | { kind: 'members' | 'add'; id: string; fromChat?: string }
 
 export function workspaceDisplayName(workspace: Workspace, primaryChatTitle?: string) {
   if (workspace.title?.trim()) return workspace.title.trim()
@@ -28,7 +28,8 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
   const [sheet, setSheet] = useState<{ scope: string; page: WorkspacePage } | null>(null)
   const [focus, setFocus] = useState<{ scope: string; id: string } | null>(null)
   const intent = useRef(0)
-  const originChat = sheet && 'sessionId' in sheet.page ? sheet.page.sessionId : undefined
+  const originChat = sheet && ('fromChat' in sheet.page ? sheet.page.fromChat : undefined)
+    || (sheet && 'sessionId' in sheet.page ? sheet.page.sessionId : undefined)
   const page = sheet?.scope === scope && (!originChat || originChat === selectedId) ? sheet.page : null
   useLayoutEffect(() => {
     // A notification can change the selected chat while its workspace sheet is open.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Check, ChevronLeft, ChevronRight, Layers, MessageSquare, Plus, RefreshCw, Search, type LucideIcon } from 'lucide-react-native'
 import { availableWorkspaceSlot, workspaceChatIds, type SharedWorkspace } from '../lib/chat-workspaces'
@@ -10,6 +10,7 @@ import { t } from '../i18n'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
 import { Text, TextInput } from './AppText'
+import { useWorkspaceDropdown } from './ChatWorkspaceMenu'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { IconButton, SheetCloseButton } from './ui'
 import { workspaceDisplayName, type ChatWorkspaceNavigation, type WorkspacePage } from './ChatWorkspaceNavigation'
@@ -17,6 +18,12 @@ import { workspaceDisplayName, type ChatWorkspaceNavigation, type WorkspacePage 
 export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorkspaceNavigation; page: WorkspacePage }) {
   const colors = usePalette()
   const { catalog, setPage } = navigation
+  const dropdown = useWorkspaceDropdown()
+  const tools = useSyncExternalStore(dropdown.subscribe, dropdown.snapshot)
+  const pendingTool = useRef<{ id: string; owner: string } | null>(null)
+  const [dismissing, setDismissing] = useState(false)
+  const fromChat = 'fromChat' in page ? page.fromChat : undefined
+  const groupDropdown = page.kind === 'switcher' && Boolean(fromChat && navigation.active)
   const sessions = useAppStore(state => state.sessions)
   const sessionsById = useMemo(() => new Map(sessions.map(session => [session.id, session])), [sessions])
   const switchable = useMemo(() => catalog.workspaces.filter(item =>
@@ -29,7 +36,7 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const [error, setError] = useState('')
   const inFlight = useRef(false)
   const operation = useRef(0)
-  useEffect(() => () => { operation.current++ }, [])
+  useEffect(() => () => { operation.current++; pendingTool.current = null }, [])
   const memberIds = workspace ? workspaceChatIds(workspace) : []
   const currentMember = workspace && navigation.active?.id === workspace.id ? navigation.members[navigation.index] : undefined
   const matches = useMemo(() => {
@@ -49,7 +56,8 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
     setPage(next)
   }
   function back() {
-    if (page.kind === 'add') navigate({ kind: 'members', id: page.id })
+    if (page.kind === 'add') navigate({ kind: 'members', id: page.id, fromChat })
+    else if (page.kind === 'members' && fromChat && navigation.active) navigate({ kind: 'switcher', fromChat })
     else if ((page.kind === 'switcher' || page.kind === 'create') && page.sessionId) navigate({ kind: 'for-chat', sessionId: page.sessionId })
     else if (page.kind === 'list' || page.kind === 'for-chat' || page.kind === 'switcher') navigate(null)
     else navigate({ kind: 'list' })
@@ -64,12 +72,29 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
       const item = await write()
       if (request !== operation.current || (focusChat && useAppStore.getState().selectedSessionId !== focusChat)) return
       if (focusChat && workspaceChatIds(item).includes(focusChat)) navigation.openMember(item, focusChat)
-      else navigate({ kind: 'members', id: item.id })
+      else if (page.kind !== 'members' || page.id !== item.id) navigate({ kind: 'members', id: item.id, fromChat })
     } catch (cause) {
       if (request === operation.current) setError(cause instanceof Error ? t(cause.message) : t('Could not save workspace.'))
     } finally {
       if (request === operation.current) { inFlight.current = false; setBusy(false) }
     }
+  }
+
+  // Present chat details, search and provider sheets after UIKit finishes
+  // dismissing this sheet. Recheck the owning chat and server at dispatch.
+  function finishTool() {
+    const tool = pendingTool.current
+    if (!tool) return
+    pendingTool.current = null
+    setPage(null)
+    dropdown.run(tool.id, tool.owner)
+  }
+  function selectTool(id: string) {
+    const owner = dropdown.owner()
+    if (!owner || pendingTool.current) return
+    pendingTool.current = { id, owner }
+    if (Platform.OS === 'ios') setDismissing(true)
+    else finishTool()
   }
 
   function createWorkspace() {
@@ -88,13 +113,18 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const notice = catalog.status === 'unsupported' ? t('Update AgentsServer to use chat workspaces.')
     : catalog.status === 'offline' ? t('Reconnect to change workspaces.')
     : catalog.status === 'error' ? t('Could not load workspaces.') : ''
-  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={back} supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>
+  return <Modal visible={!dismissing} onDismiss={finishTool} animationType="slide" presentationStyle="pageSheet" onRequestClose={back} supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>
     <SafeAreaView testID="chat-workspaces-sheet" accessibilityViewIsModal onAccessibilityEscape={back} edges={Platform.OS === 'ios' ? ['bottom','left','right'] : ['top','bottom','left','right']} style={[styles.fill, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.fill}>
         <View style={styles.handle} accessibilityElementsHidden />
         <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
           {!rootPage ? <IconButton icon={ChevronLeft} testID="workspace-sheet-back" label="Back" onPress={back} /> : null}
           <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]} numberOfLines={1}>{title}</Text>
+          {groupDropdown && navigation.active ? <Pressable testID="workspace-manage-chats" accessibilityRole="button"
+            onPress={() => navigation.active && navigate({ kind: 'members', id: navigation.active.id, fromChat })}
+            style={({ pressed }) => [styles.textButton, { opacity: pressed ? 0.65 : 1 }]}>
+            <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Manage chats')}</Text>
+          </Pressable> : null}
           <SheetCloseButton testID="workspace-sheet-close" onPress={() => navigate(null)} />
         </View>
         {notice || error ? <View style={styles.notice}>
@@ -126,6 +156,11 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
             {catalog.status === 'ready' && !switchable.length ? <Text style={[styles.count, { color: colors.muted }]}>
               {catalog.workspaces.length ? t('No workspaces with available chats') : t('No workspaces')}
             </Text> : null}
+            {groupDropdown && tools.length ? <>
+              <Text accessibilityRole="header" style={[styles.fieldLabel, { color: colors.muted }]}>{t('Chat actions')}</Text>
+              {tools.map(tool => <WorkspaceRow key={tool.id} testID={'workspace-action-' + tool.id} title={tool.title}
+                icon={tool.icon} disabled={tool.disabled} onPress={() => selectTool(tool.id)} />)}
+            </> : null}
           </> : page.kind === 'for-chat' ? <>
             <WorkspaceRow testID="workspaces-new" title={t('New workspace with this chat')} icon={Plus} action disabled={!writable}
               onPress={() => navigate({ kind: 'create', sessionId: page.sessionId })} />
@@ -164,10 +199,17 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
               const current = navigation.active?.id === workspace.id && navigation.members[navigation.index] === id
               const status = session ? [active.has(id) ? t('Running') : '', isUnread(session) ? t('Unread') : ''].filter(Boolean).join(' · ') : ''
               return <WorkspaceRow key={id} testID={'workspace-member-' + id} title={session?.title || t('Unavailable chat')} subtitle={status || session?.backend}
-                icon={MessageSquare} trailing={current ? Check : ChevronRight} selected={current} disabled={!session} onPress={() => navigation.openMember(workspace, id)} />
+                icon={MessageSquare} trailing={current ? Check : undefined} selected={current} disabled={!session} onPress={() => navigation.openMember(workspace, id)}
+                accessory={<Pressable testID={'workspace-remove-' + id} accessibilityRole="button"
+                  accessibilityLabel={t('Remove {chat} from workspace', { chat: session?.title || t('Unavailable chat') })}
+                  accessibilityHint={t('Keeps the conversation in Chats')} accessibilityState={{ disabled: !writable }} disabled={!writable}
+                  onPress={() => void submit(() => catalog.removeChat(workspace.id, id))}
+                  style={({ pressed }) => [styles.textButton, { opacity: !writable ? 0.48 : pressed ? 0.65 : 1 }]}>
+                  <Text style={[styles.rowTitle, { color: colors.red }]}>{t('Remove')}</Text>
+                </Pressable>} />
             })}
             <WorkspaceRow testID="workspace-add-chat" title={t('Add chat')} icon={Plus} action
-              disabled={!writable || !availableWorkspaceSlot(workspace)} onPress={() => navigate({ kind: 'add', id: workspace.id })} />
+              disabled={!writable || !availableWorkspaceSlot(workspace)} onPress={() => navigate({ kind: 'add', id: workspace.id, fromChat })} />
             {currentMember ? <WorkspaceRow testID="workspace-chat-options" icon={Layers} trailing={ChevronRight} title={t('Chat workspaces')}
               onPress={() => navigate({ kind: 'for-chat', sessionId: currentMember })} /> : null}
           </> : <Text style={{ color: colors.muted }}>{t('This workspace is no longer available.')}</Text>}
@@ -181,13 +223,13 @@ function chatCount(count: number) {
   return count === 1 ? t('1 chat') : t('{count} chats', { count })
 }
 
-function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: Trailing, selected = false, disabled = false, action = false }: {
-  testID: string; title: string; subtitle?: string | null; onPress: () => void; icon: LucideIcon; trailing?: LucideIcon; selected?: boolean; disabled?: boolean; action?: boolean
+function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: Trailing, selected = false, disabled = false, action = false, accessory }: {
+  testID: string; title: string; subtitle?: string | null; onPress: () => void; icon: LucideIcon; trailing?: LucideIcon; selected?: boolean; disabled?: boolean; action?: boolean; accessory?: ReactElement
 }) {
   const colors = usePalette()
-  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={subtitle ? title + ', ' + subtitle : title}
+  const button = <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={subtitle ? title + ', ' + subtitle : title}
     accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.row, { borderColor: colors.border, opacity: disabled ? 0.48 : pressed ? 0.65 : 1 }]}>
+    style={({ pressed }) => [styles.row, accessory && styles.memberButton, { borderColor: colors.border, opacity: disabled ? 0.48 : pressed ? 0.65 : 1 }]}>
     <Icon size={19} color={action ? colors.blue : colors.muted} />
     <View style={styles.fill}>
       <Text numberOfLines={2} style={[styles.rowTitle, { color: action ? colors.blue : colors.text }]}>{title}</Text>
@@ -195,6 +237,7 @@ function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: 
     </View>
     {Trailing ? <Trailing size={17} color={selected ? colors.blue : colors.muted} /> : null}
   </Pressable>
+  return accessory ? <View style={[styles.memberRow, { borderColor: colors.border }]}>{button}{accessory}</View> : button
 }
 
 const styles = StyleSheet.create({
@@ -204,6 +247,9 @@ const styles = StyleSheet.create({
   heading: { ...typography.title, fontWeight: '700', flex: 1 },
   content: { paddingHorizontal: spacing.md, paddingBottom: spacing.xl },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, gap: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  memberRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
+  memberButton: { flex: 1, borderBottomWidth: 0 },
+  textButton: { minWidth: 44, minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center' },
   rowTitle: { ...typography.label, fontWeight: '600' },
   rowSubtitle: { ...typography.caption, marginTop: 2 },
   count: { ...typography.caption, paddingVertical: spacing.md },
