@@ -138,4 +138,14 @@ const belowHeader = timelineReadingPosition(resizedRows, { startIndex: 0, endInd
 assert.equal(timelineRestoredRowOffset(belowHeader, resizedRows, i => originalLayouts[i], 12), 0)
 assert.equal(timelineReadingPosition([], { startIndex: 0, endIndex: 0 }, () => undefined, 0), null)
 
+// The rendered range can be ahead of a native fling or behind a large jump.
+const flingRows = Array.from({ length: 90 }, (_, index) => ({ key: `row-${index}` }))
+const flingLayout = (index: number) => ({ y: index * 100, height: 94 })
+for (const range of [{ startIndex: 88, endIndex: 89 }, { startIndex: 74, endIndex: 80 }]) {
+  assert.deepEqual(timelineReadingPosition(flingRows, range, flingLayout, 8125),
+    { kind: 'row', key: 'row-81', offsetInRow: 25, fraction: 25 / 94 })
+}
+assert.deepEqual(timelineReadingPosition(flingRows, { startIndex: 88, endIndex: 89 }, flingLayout, 8198),
+  { kind: 'row', key: 'row-82', offsetInRow: -2, fraction: 0 }, 'preserve a real separator gap')
+
 console.log('timeline history navigation tests passed')

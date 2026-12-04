@@ -37,13 +37,35 @@ export function timelineReadingPosition(
   layoutAt: (index: number) => { y: number; height: number } | undefined,
   viewportTop: number,
 ): Extract<TimelineReadingPosition, { kind: 'row' }> | null {
+  const anchor = (index: number, layout: { y: number; height: number }) => {
+    const offsetInRow = viewportTop - layout.y
+    return { kind: 'row' as const, key: rows[index]!.key, fraction: Math.max(0, offsetInRow / layout.height), offsetInRow }
+  }
+  // FlashList's predicted visible indices can disagree with UIKit's offset
+  // during a fling. Accept a negative offset only in the first-item header
+  // or a gap actually bounded by the previous row.
   for (let index = Math.max(0, visible.startIndex); index <= Math.min(rows.length - 1, visible.endIndex); index++) {
     const layout = layoutAt(index)
     if (!layout || layout.height <= 0 || viewportTop >= layout.y + layout.height) continue
-    const offsetInRow = viewportTop - layout.y
-    return { kind: 'row', key: rows[index]!.key, fraction: Math.max(0, offsetInRow / layout.height), offsetInRow }
+    if (viewportTop < layout.y && index > 0) {
+      const previous = layoutAt(index - 1)
+      if (!previous || previous.height <= 0 || viewportTop < previous.y + previous.height) break
+    }
+    return anchor(index, layout)
   }
-  return null
+  // The projected range missed the viewport. Use the first row whose bottom
+  // crosses the actual offset. Incomplete layout information is not a bookmark.
+  let low = 0
+  let high = rows.length - 1
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2)
+    const layout = layoutAt(middle)
+    if (!layout || layout.height <= 0) return null
+    if (viewportTop >= layout.y + layout.height) low = middle + 1
+    else high = middle - 1
+  }
+  const layout = low < rows.length ? layoutAt(low) : undefined
+  return layout && layout.height > 0 ? anchor(low, layout) : null
 }
 
 export function timelineRestoredRowOffset(position: Extract<TimelineReadingPosition, { kind: 'row' }>,

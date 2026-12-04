@@ -267,7 +267,7 @@ test('chat search validates locally and dismisses its keyboard reliably', () => 
   assert.match(store, /Promise\.all\(\[[\s\S]*?timelineSeekPage\(scope, result\.session_id,[\s\S]*?before: result\.seq[\s\S]*?after: Math\.max\(0, result\.seq - 1\)/)
   assert.match(store, /detached: true,[\s\S]*?anchorEventId: result\.event_id,[\s\S]*?anchorSeq: result\.seq/)
   assert.match(timeline, /maintainVisibleContentPosition=\{timelineMaintainVisiblePosition\(Boolean\(activeHistoryWindow\?\.detached && searchTargetAlignmentLocked\)\)\}/)
-  assert.match(timeline, /initialScrollIndex=\{activeHistoryWindow\?\.detached && seekTargetIndex >= 0 \? seekTargetIndex : reopenIndex >= 0 \? reopenIndex : undefined\}/)
+  assert.match(timeline, /initialScrollIndex=\{activeHistoryWindow\?\.detached && seekTargetIndex >= 0 \? seekTargetIndex : undefined\}/)
   assert.match(timeline, /for \(const delay of \[0, 140, 420\]\)/)
   assert.match(timeline, /setTimeout\(\(\) => \{[\s\S]*?setSearchTargetAlignmentLocked\(false\)[\s\S]*?\}, 900\)/)
   assert.match(sidebar, /searchResult: sidebarContentResult\(session\.title, clean, contentResults\.get\(session\.id\)\)/)
