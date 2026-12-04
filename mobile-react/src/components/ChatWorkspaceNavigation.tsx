@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useChatWorkspaces } from '../hooks/useChatWorkspaces'
@@ -26,7 +26,7 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
   const latest = useRef(catalog.workspaces)
   latest.current = catalog.workspaces
   const [sheet, setSheet] = useState<{ scope: string; page: WorkspacePage } | null>(null)
-  const [focus, setFocus] = useState<{ scope: string; id: string; sessionId: string } | null>(null)
+  const [focus, setFocus] = useState<{ scope: string; id: string } | null>(null)
   const intent = useRef(0)
   const originChat = sheet && 'sessionId' in sheet.page ? sheet.page.sessionId : undefined
   const page = sheet?.scope === scope && (!originChat || originChat === selectedId) ? sheet.page : null
@@ -38,9 +38,51 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
       setSheet(null)
     }
   }, [sheet, page])
-  const active = focus?.scope === scope && focus.sessionId === selectedId
-    ? catalog.workspaces.find(item => item.id === focus.id && workspaceChatIds(item).includes(focus.sessionId))
-    : undefined
+  // The chat is authoritative. Resolving its workspace only changes which
+  // tabs surround it; it must never select another session or seek its timeline.
+  const memberships = useMemo(() => selectedId
+    ? catalog.workspaces.filter(item => workspaceChatIds(item).includes(selectedId))
+    : [], [catalog.workspaces, selectedId])
+  const current = focus?.scope === scope ? memberships.find(item => item.id === focus.id) : undefined
+  const rememberedWorkspaces = useMemo(() => new Map<string, string>(), [scope])
+  const remembered = selectedId ? rememberedWorkspaces.get(selectedId) : undefined
+  // Keep the tabs visible on a cold ambiguous selection, while its device
+  // preference loads. Only commit this fallback after the read resolves.
+  const resolvingChoice = memberships.length > 1 && !current && remembered === undefined
+  const active = current ?? memberships.find(item => item.id === remembered) ?? memberships[0]
+  const activeId = active?.id
+  const choiceKey = selectedId ? storageKey('for-chat', selectedId) : null
+  const lastChatKey = activeId ? storageKey('last-chat', activeId) : null
+  const sharedChat = memberships.length > 1
+
+  useLayoutEffect(() => {
+    if (!resolvingChoice && activeId && (focus?.scope !== scope || focus.id !== activeId)) {
+      setFocus({ scope, id: activeId })
+    } else if (!memberships.length && focus) {
+      setFocus(null)
+    }
+  }, [activeId, focus, memberships.length, resolvingChoice, scope])
+
+  useEffect(() => {
+    if (!resolvingChoice || !choiceKey) return
+    let cancelled = false
+    void AsyncStorage.getItem(choiceKey).catch(() => null).then(id => {
+      if (cancelled || !isCurrent() || useAppStore.getState().selectedSessionId !== selectedId) return
+      const workspace = memberships.find(item => item.id === id) ?? memberships[0]
+      if (workspace) setFocus(previous => previous?.scope === scope && memberships.some(item => item.id === previous.id)
+        ? previous : { scope, id: workspace.id })
+    })
+    return () => { cancelled = true }
+  }, [choiceKey, memberships, resolvingChoice, scope, selectedId])
+
+  useEffect(() => {
+    if (resolvingChoice || !selectedId || !activeId || !lastChatKey) return
+    void AsyncStorage.setItem(lastChatKey, selectedId).catch(() => undefined)
+    if (sharedChat && choiceKey) {
+      rememberedWorkspaces.set(selectedId, activeId)
+      void AsyncStorage.setItem(choiceKey, activeId).catch(() => undefined)
+    }
+  }, [activeId, choiceKey, lastChatKey, rememberedWorkspaces, resolvingChoice, selectedId, sharedChat])
   const members = active ? workspaceChatIds(active) : []
   const titles = useAppStore(useShallow(state => members.map(id => state.sessions.find(session => session.id === id)?.title)))
   const tabs = members.map((id, slot) => ({ id, title: titles[slot] || t('Unavailable chat'), available: titles[slot] !== undefined }))
@@ -57,10 +99,10 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
       && state.profiles.find(profile => profile.id === profileId)?.serverIdentity === identity
   }
 
-  function lastChatKey(id: string) {
+  function storageKey(kind: 'last-chat' | 'for-chat', id: string) {
     const state = useAppStore.getState()
     const profile = state.profiles.find(item => item.id === profileId)
-    return 'agentsdock:workspace-last-chat:' + JSON.stringify([profileId, profile && profileNamespace(profile), id])
+    return 'agentsdock:workspace-' + kind + ':' + JSON.stringify([profileId, profile && profileNamespace(profile), id])
   }
 
   function openMember(workspace: Workspace, sessionId: string) {
@@ -70,17 +112,17 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     // timeline hydration completes. Go through the same path as Chats.
     if (state.selectedSessionId !== sessionId) void state.selectSession(sessionId, generation)
     if (useAppStore.getState().selectedSessionId !== sessionId) return
-    setFocus({ scope, id: workspace.id, sessionId })
+    setFocus({ scope, id: workspace.id })
     setPage(null)
-    void AsyncStorage.setItem(lastChatKey(workspace.id), sessionId).catch(() => undefined)
     onOpenChat()
   }
 
   async function openWorkspace(workspace: Workspace) {
     if (!isCurrent()) return
     const request = ++intent.current
-    const lastChat = await AsyncStorage.getItem(lastChatKey(workspace.id)).catch(() => null)
-    if (!isCurrent() || request !== intent.current) return
+    const originalChat = useAppStore.getState().selectedSessionId
+    const lastChat = await AsyncStorage.getItem(storageKey('last-chat', workspace.id)).catch(() => null)
+    if (!isCurrent() || request !== intent.current || originalChat !== useAppStore.getState().selectedSessionId) return
     const current = latest.current.find(item => item.id === workspace.id)
     if (!current) return
     const ids = workspaceChatIds(current)
@@ -89,11 +131,6 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     const sessionId = lastChat && visible.includes(lastChat) ? lastChat : visible[0]
     if (sessionId) openMember(current, sessionId)
     else setPage({ kind: 'members', id: workspace.id })
-  }
-
-  function leaveWorkspace() {
-    intent.current++
-    setFocus(null)
   }
 
   function step(direction: number) {
@@ -107,7 +144,7 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     }
   }
 
-  return { catalog, active, members, tabs, index, page, setPage, openWorkspace, openMember, leaveWorkspace, step }
+  return { catalog, active, members, tabs, index, page, setPage, openWorkspace, openMember, step }
 }
 
 export type ChatWorkspaceNavigation = ReturnType<typeof useChatWorkspaceNavigation>

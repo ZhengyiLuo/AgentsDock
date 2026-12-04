@@ -420,7 +420,7 @@ function AppShellContent() {
   if (!initialized) return <View style={[styles.fill, { backgroundColor: colors.background }]}><Loading label="Starting AgentsDock" /></View>
 
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
-  const sidebar = <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'list' }) }} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.leaveWorkspace(); trackEvent('chat_opened'); openMobileChat() }} />
+  const sidebar = <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onEmptyWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'list' }) }} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.setPage(null); trackEvent('chat_opened'); openMobileChat() }} />
   const chat = selected
     ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
         workspace={chatWorkspaces.active ? {

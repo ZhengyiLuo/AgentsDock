@@ -376,5 +376,9 @@
   "Manage workspace chats": "管理工作区聊天",
   "New workspace with this chat": "用当前聊天新建工作区",
   "Open with this chat": "在此工作区打开当前聊天",
-  "Workspace full": "工作区已满"
+  "Workspace full": "工作区已满",
+  "Swipe across messages to switch chats": "在消息上左右滑动即可切换聊天",
+  "Swipe · {current}/{count}": "滑动 · {current}/{count}",
+  "Previous chat": "上一个聊天",
+  "Next chat": "下一个聊天"
 }

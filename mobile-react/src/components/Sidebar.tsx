@@ -59,7 +59,7 @@ function sessionScopeIsCurrent(scope: ProfileScope, sessionId: string): boolean 
     && state.sessions.some(session => session.id === sessionId)
 }
 
-export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId, onAddServer, onManageServers, onSettings, onNewChat, onOpenChat, onWorkspaces }: {
+export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId, onAddServer, onManageServers, onSettings, onNewChat, onOpenChat, onEmptyWorkspaces }: {
   compact: boolean
   profiles: readonly ServerProfileListItem[]
   activeProfileId: string | null
@@ -69,7 +69,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   onSettings: () => void
   onNewChat: () => void
   onOpenChat?: () => void
-  onWorkspaces: () => void
+  onEmptyWorkspaces: () => void
 }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
@@ -432,15 +432,6 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
         onRefresh={workspaceAdopting || needsServerSetup || switchingProfileId ? undefined : refreshChats}
         onScrollBeginDrag={dismissSearchKeyboard}
         contentContainerStyle={[styles.list, needsServerSetup && styles.welcomeList, { paddingBottom: compact && searchVisible ? spacing.xl : HOME_ACTION_SIZE + spacing.lg + spacing.sm + spacing.xl + insets.bottom }]}
-        ListHeaderComponent={!needsServerSetup && !query.trim() ? <Pressable
-          testID="sidebar-workspaces" accessibilityRole="button" accessibilityLabel={t('Workspaces')}
-          disabled={workspaceAdopting || Boolean(switchingProfileId)}
-          onPress={() => { if (profileScopeCanNavigate(profileScope)) onWorkspaces() }}
-          style={({ pressed }) => [styles.workspaces, { borderColor: colors.border, opacity: pressed ? 0.65 : 1 }]}>
-          <Layers size={18} color={colors.muted} />
-          <Text style={[styles.workspacesTitle, { color: colors.text }]} localize>Workspaces</Text>
-          <ChevronRight size={16} color={colors.muted} />
-        </Pressable> : null}
         ListEmptyComponent={needsServerSetup ? <View testID="sidebar-welcome" style={styles.welcome}>
           <Image source={require('../../assets/icon.png')} style={styles.welcomeIcon} />
           <Text style={[styles.welcomeTitle, { color: colors.text }]} localize>Welcome to AgentsDock</Text>
@@ -448,7 +439,11 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
             <Server size={16} color={colors.onAccent} />
             <Text style={[styles.setupBannerText, { color: colors.onAccent }]} localize>Set up your server</Text>
           </Pressable>
-        </View> : query.trim() ? <Text style={[styles.emptySearch, { color: colors.muted }]}>{t(searchBusy ? 'Searching history…' : 'No matching chats')}</Text> : null}
+        </View> : query.trim() ? <Text style={[styles.emptySearch, { color: colors.muted }]}>{t(searchBusy ? 'Searching history…' : 'No matching chats')}</Text>
+          : !sessions.length ? <Pressable testID="empty-chat-workspaces" accessibilityRole="button" accessibilityLabel={t('Browse all workspaces')}
+            onPress={() => { if (profileScopeCanNavigate(profileScope)) onEmptyWorkspaces() }} style={styles.emptyWorkspaces}>
+            <Layers size={16} color={colors.muted} /><Text style={{ color: colors.text }} localize>Browse all workspaces</Text>
+          </Pressable> : null}
         renderItem={({ item }) => item.kind === 'header' ? <FolderHeader
           item={item}
           profileScope={profileScope}
@@ -806,8 +801,6 @@ function AndroidMoreMenu({ testID, label, title, color, actions, onAction }: { t
 }
 
 const styles = StyleSheet.create({
-  workspaces: { minHeight: 46, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
-  workspacesTitle: { flex: 1, ...typography.label, fontWeight: '600' },
   statusGroupDot: { width: 8, height: 8, borderRadius: radius.round, flexShrink: 0 },
   root: { flex: 1, minWidth: 250 },
   sidebarDivider: { borderRightWidth: StyleSheet.hairlineWidth },
@@ -830,6 +823,7 @@ const styles = StyleSheet.create({
   searchRetryText: { ...typography.label, fontWeight: fontWeight.semibold },
   chatList: { flex: 1 },
   list: { flexGrow: 1, paddingHorizontal: spacing.sm, paddingBottom: spacing.xl },
+  emptyWorkspaces: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
   emptySearch: { ...typography.body, textAlign: 'center', padding: spacing.xl },
   folderHeaderShell: { minHeight: 44, flexDirection: 'row', alignItems: 'stretch' },
   header: { minHeight: 44, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
