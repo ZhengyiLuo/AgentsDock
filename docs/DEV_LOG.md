@@ -1,5 +1,18 @@
 # Public development log
 
+## 2026-12-04 — Switch workspaces from the iOS conversation header
+
+- Tap the workspace name to see the workspaces on the current server. A
+  checkmark shows the current workspace. Switching back opens the chat last
+  viewed there. Use **Manage** by the chat title to change workspace membership.
+- Chat tabs show their titles on one line. The underline marks the selected
+  chat. Arrows and horizontal swipes switch chats, and VoiceOver announces the
+  selected chat’s position.
+- TestFlight 0.1.4 (220) is available to the Zenith Tester internal group.
+  The workspace picker and chat navigation were verified on an iPhone 17 Pro
+  simulator using the archived bundle.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/5878270e89432e721d756ff6359e6f1cf53f4424)
+
 ## 2026-12-03 — Open workspace chats directly from Chats on iOS
 
 - Open a conversation from Chats or search to see it in its workspace. The
