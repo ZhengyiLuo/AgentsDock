@@ -96,6 +96,41 @@ test('concurrent desktop changes retain unrelated workspaces and can take the la
   assert.equal(server.listener, undefined)
 })
 
+test('removal follows the chat across a desktop pane move and preserves other memberships and geometry', async () => {
+  const server = new Server()
+  const controller = await connect(server)
+  const other = { ...remote, id: 'other' }
+  const moved = { ...remote, title: 'Renamed', panes: { primary: 'replacement', tertiary: 'c', quaternary: 'a' } }
+  server.beforeWrite = () => {
+    server.beforeWrite = undefined
+    server.current = snap(2, { workspaces: [other, moved] })
+  }
+  const removed = await controller.removeChat('shared', 'a')
+  assert.deepEqual(removed, { ...moved, panes: { ...moved.panes, quaternary: null } })
+  assert.deepEqual(server.current.document.workspaces, [other, removed])
+  assert.equal(server.writes, 1)
+  await controller.removeChat('shared', 'a')
+  assert.equal(server.writes, 1)
+  controller.stop()
+})
+
+test('removing the last chat clears duplicate assignments and retries a lost receipt without a second edit', async () => {
+  const server = new Server()
+  const duplicate = { ...remote, panes: { primary: 'a', quaternary: 'a' } }
+  server.current = snap(1, { workspaces: [duplicate] })
+  const controller = await connect(server)
+  server.loseReceipt = true
+  await assert.rejects(controller.removeChat('shared', 'a'), /Timed out/)
+  const empty = await controller.removeChat('shared', 'a')
+  assert.deepEqual(empty, { ...duplicate, panes: { primary: null, quaternary: null } })
+  assert.deepEqual(server.current.document.workspaces, [empty])
+  assert.deepEqual(workspaceChatIds(empty), [])
+  assert.equal(server.writes, 1)
+  const filled = await controller.addChat('shared', 'b')
+  assert.deepEqual(filled.panes, { primary: 'b', quaternary: null })
+  controller.stop()
+})
+
 test('late responses after changing profile cannot publish or navigate into the new server', async () => {
   const server = new Server()
   let current = true

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, create } from 'react-test-renderer'
+import { Info } from 'lucide-react-native'
+import { Modal } from './component-mocks/react-native'
+import { createWorkspaceDropdown, WorkspaceDropdownContext } from '../src/components/ChatWorkspaceMenu'
 import { ChatWorkspaceSheet } from '../src/components/ChatWorkspaceSheet'
 import { useChatWorkspaceNavigation } from '../src/components/ChatWorkspaceNavigation'
 import { type WorkspaceSnapshot } from '../src/lib/chat-workspaces'
@@ -37,9 +40,10 @@ setTestClient({
 
 let nav!: ReturnType<typeof useChatWorkspaceNavigation>
 let chatOpens = 0
+const dropdown = createWorkspaceDropdown()
 function Host() {
   nav = useChatWorkspaceNavigation(() => { chatOpens++ })
-  return nav.page ? <ChatWorkspaceSheet navigation={nav} page={nav.page} /> : null
+  return <WorkspaceDropdownContext.Provider value={dropdown}>{nav.page && <ChatWorkspaceSheet navigation={nav} page={nav.page} />}</WorkspaceDropdownContext.Provider>
 }
 let tree!: ReturnType<typeof create>
 await act(async () => { tree = create(<Host />) })
@@ -53,7 +57,8 @@ try {
   await press('workspace-create')
   const group = snapshot.document.workspaces[0]
   assert.equal(group.title, 'Ship')
-  assert.deepEqual(nav.page, { kind: 'members', id: group.id })
+  assert.equal(nav.page?.kind, 'members')
+  assert.equal(nav.page && 'id' in nav.page && nav.page.id, group.id)
   for (const session of sessions.slice(0, 4)) {
     await press('workspace-add-chat')
     if (session.id === 'B') {
@@ -252,5 +257,46 @@ try {
   await move([empty, missing])
   assert.ok(tree.root.find(node => node.type === 'Text' && node.children[0] === 'No workspaces with available chats'))
   assert.equal(saves, previousSaves, 'switching workspaces never changes the shared layout')
+  const solo = { ...ship, id: 'solo', title: 'Solo', panes: { primary: 'B', secondary: 'missing' } }
+  await move([solo, research])
+  await act(async () => nav.openMember(solo, 'B'))
+  let detailOpens = 0
+  const unpublish = dropdown.publish('solo/B', [{ id: 'details', title: 'Chat details', icon: Info, run: () => detailOpens++ }], () => true)
+  await act(async () => nav.setPage({ kind: 'switcher', fromChat: 'B' }))
+  assert.ok(host('workspace-action-details'))
+  await press('workspace-action-details')
+  const modal = tree.root.findByType(Modal)
+  assert.equal(modal.props.visible, false)
+  assert.equal(detailOpens, 0, 'a second iOS sheet waits until the workspace sheet has dismissed')
+  await act(async () => modal.props.onDismiss())
+  assert.equal(nav.page, null)
+  assert.equal(detailOpens, 1)
+  await act(async () => nav.setPage({ kind: 'switcher', fromChat: 'B' }))
+  await press('workspace-manage-chats')
+  assert.equal(host('workspace-member-missing').props.disabled, true)
+  assert.equal(host('workspace-remove-missing').props.disabled, false)
+  await press('workspace-remove-missing')
+  assert.throws(() => host('workspace-member-missing'))
+  await press('workspace-sheet-back')
+  assert.equal(nav.page?.kind, 'switcher')
+  await press('workspace-manage-chats')
+  const prior = saves
+  await act(async () => {
+    const remove = host('workspace-remove-B')
+    assert.equal(remove.props.accessibilityLabel, 'Remove Chat B from workspace')
+    remove.props.onPress()
+    remove.props.onPress()
+  })
+  assert.equal(saves, prior + 1)
+  assert.equal(nav.page?.kind, 'members')
+  assert.equal(nav.active?.id, research.id, 'removal preserves the open chat in its other workspace')
+  assert.equal(useAppStore.getState().selectedSessionId, 'B')
+  assert.ok(host('workspace-add-chat'))
+  await press('workspace-add-chat')
+  await press('workspace-candidate-B')
+  assert.ok(host('workspace-remove-B'))
+  await act(async () => useAppStore.setState({ selectedSessionId: 'F' }))
+  assert.equal(nav.page, null, 'an externally selected chat dismisses management for the prior chat')
+  unpublish()
 } finally { await act(async () => tree.unmount()) }
 console.log('Workspace creation, duplicate/capacity limits, member navigation and local focus passed.')

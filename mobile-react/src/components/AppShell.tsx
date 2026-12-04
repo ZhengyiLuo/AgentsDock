@@ -25,6 +25,7 @@ import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { ChatScreen } from './ChatScreen'
 import { useChatWorkspaceNavigation } from './ChatWorkspaceNavigation'
+import { createWorkspaceDropdown, WorkspaceDropdownContext } from './ChatWorkspaceMenu'
 import { ChatWorkspaceSheet } from './ChatWorkspaceSheet'
 import { AdaptiveChatWorkspace } from './AdaptiveChatWorkspace'
 import { ClaudeMcpDialog } from './ClaudeMcpDialog'
@@ -51,7 +52,8 @@ type InspectorAction = {
 const IOS_INSPECTOR_HANDOFF_FALLBACK_MS = 1_000
 
 export function AppShell() {
-  return <FileViewerProvider><AppShellContent /></FileViewerProvider>
+  const [dropdown] = useState(createWorkspaceDropdown)
+  return <WorkspaceDropdownContext.Provider value={dropdown}><FileViewerProvider><AppShellContent /></FileViewerProvider></WorkspaceDropdownContext.Provider>
 }
 
 function AppShellContent() {
@@ -496,12 +498,11 @@ function AppShellContent() {
   const chat = selected
     ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id}
         workspace={chatWorkspaces.active ? {
-          name: chatWorkspaces.activeName,
+          id: chatWorkspaces.active.id, name: chatWorkspaces.activeName,
           tabs: chatWorkspaces.tabs,
           onSelect: id => { if (chatWorkspaces.active) chatWorkspaces.openMember(chatWorkspaces.active, id) },
           index: chatWorkspaces.index, count: chatWorkspaces.members.length, onStep: chatWorkspaces.step,
-          onOpen: () => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'switcher' }) },
-          onManage: () => { if (chatWorkspaces.active) { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'members', id: chatWorkspaces.active.id }) } },
+          onOpen: () => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'switcher', fromChat: selected.id }) },
         } : undefined}
         onOpenChatWorkspaces={() => { dismissAppKeyboard(); chatWorkspaces.setPage({ kind: 'for-chat', sessionId: selected.id }) }}
         compact={compact} contentWidth={chatWidth} viewportHeight={chatHeight} viewportTop={chatTop} bottomSafeArea={chatBottomSafeArea} sidebarVisible={showSidebar} onToggleSidebar={toggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />

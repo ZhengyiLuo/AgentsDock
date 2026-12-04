@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { act, create } from 'react-test-renderer'
 import { ChatHeader } from '../src/components/ChatHeader'
 import { ChatWorkspaceHeader } from '../src/components/ChatWorkspaceHeader'
+import { createWorkspaceDropdown, WorkspaceDropdownContext } from '../src/components/ChatWorkspaceMenu'
 import { resetComponentStore, useAppStore } from './component-mocks/app-store'
-import { setHeaderRail } from './component-mocks/chat-header'
-import { ActionSheetIOS, Platform, StyleSheet } from './component-mocks/react-native'
+import { getClaudeContextOpens, setHeaderRail } from './component-mocks/chat-header'
+import { Platform, StyleSheet } from './component-mocks/react-native'
 import type { Session } from '../src/types'
 
 const chats = [{ id: 'two', title: 'Implementation', model: 'Model A', backend: 'codex' } as Session]
@@ -15,14 +16,17 @@ const noop = () => {}
 const tabs = ['Design', 'Research', 'Implementation', 'Unavailable chat'].map((title, index) => ({ id: String(index), title, available: index < 3 }))
 const selected: string[] = []
 const steps: number[] = []
-let groupOpens = 0, manageOpens = 0, ordinaryOpens = 0
-const workspace = { name: 'Mobile release', index: 2, count: 4, tabs, onOpen: () => groupOpens++, onManage: () => manageOpens++, onStep: (direction: number) => steps.push(direction), onSelect: (id: string) => selected.push(id) }
+let groupOpens = 0, ordinaryOpens = 0
+const workspace = { id: 'mobile-release', name: 'Mobile release', index: 2, count: 4, tabs, onOpen: () => groupOpens++, onStep: (direction: number) => steps.push(direction), onSelect: (id: string) => selected.push(id) }
 const base = { sessionId: 'two', onBack: () => calls.push('back'), onToggleSidebar: () => calls.push('sidebar'),
   onOptions: () => calls.push('details'), onSearch: () => calls.push('search'), onFiles: () => calls.push('files'),
   onToggleInspector: () => calls.push('inspector'), onSetupServer: noop, onInspectCodexControls: () => calls.push('provider'),
   onOpenChatWorkspaces: () => ordinaryOpens++ }
-const render = (width: number, grouped: boolean, inlineInspectorAvailable = width >= 1080) =>
-  <ChatHeader {...base} inlineInspectorAvailable={inlineInspectorAvailable} compact={width < 600} contentWidth={width} workspace={grouped ? workspace : undefined} />
+const registry = createWorkspaceDropdown()
+const render = (width: number, grouped: boolean, inlineInspectorAvailable = width >= 1080, group = workspace) =>
+  <WorkspaceDropdownContext.Provider value={registry}>
+    <ChatHeader {...base} inlineInspectorAvailable={inlineInspectorAvailable} compact={width < 600} contentWidth={width} workspace={grouped ? group : undefined} />
+  </WorkspaceDropdownContext.Provider>
 const offsets: number[] = []
 let view!: ReturnType<typeof create>
 Platform.OS = 'android'
@@ -30,10 +34,10 @@ await act(async () => { view = create(render(375, true), {
   createNodeMock: element => element.type === 'ScrollView' ? { scrollTo: ({ x }: { x: number }) => offsets.push(x) } : {},
 }) })
 const node = (id: string) => view.root.find(n => typeof n.type === 'string' && n.props.testID === id)
-const menu = () => view.root.find(n => n.type === 'MenuView')
+const action = (id: string) => registry.snapshot().find(item => item.id === id)
 const choose = (id: string) => act(async () => {
-  assert.ok(menu().props.actions.some((action: { id: string }) => action.id === id))
-  menu().props.onPressAction({ nativeEvent: { event: id } })
+  assert.ok(action(id), 'dropdown exposes ' + id)
+  registry.run(id)
 })
 const renderedStyle = (id: string) => {
   const style = node(id).props.style
@@ -44,12 +48,13 @@ try {
   assert.equal(node('workspace-tabs').props.accessibilityRole, 'tablist')
   assert.equal(node('workspace-tab-2').props.accessibilityRole, 'tab')
   assert.equal(titles().filter(title => title === 'Implementation').length, 1)
-  for (const id of ['chat-back', 'workspace-header', 'workspace-tabs', 'workspace-header-actions']) {
+  for (const id of ['chat-back', 'workspace-header', 'workspace-tabs']) {
     assert.equal(node('workspace-tab-strip').findAll(n => typeof n.type === 'string' && n.props.testID === id).length, 1)
   }
   assert.throws(() => node('chat-workspace-files'))
   assert.throws(() => node('chat-search'))
-  assert.match(menu().props.title, /Model A/)
+  assert.throws(() => node('workspace-header-actions'))
+  assert.equal(node('workspace-tab-strip').findAll(child => child.type === 'Ellipsis').length, 0)
   await act(async () => node('chat-back').props.onPress())
   for (const id of ['search', 'files', 'provider', 'sync', 'details']) await choose(id)
   assert.deepEqual(calls, ['back', 'search', 'files', 'provider', 'sync', 'details'])
@@ -60,10 +65,7 @@ try {
   await act(async () => node('workspace-header').props.onPress())
   assert.equal(groupOpens, 1)
   assert.equal(node('workspace-header').props.accessibilityHint, 'Switch workspace')
-  assert.equal(manageOpens, 0)
-  await choose('manage')
-  assert.equal(manageOpens, 1)
-  assert.equal(groupOpens, 1)
+  assert.equal(action('manage'), undefined, 'workspace management belongs to the sheet')
   assert.equal(node('workspace-tab-2').props.accessibilityState.selected, true)
   assert.equal(node('workspace-tab-3').props.disabled, true)
   await act(async () => node('workspace-tab-1').props.onPress())
@@ -75,7 +77,7 @@ try {
   assert.deepEqual(selectedTabText, ['Implementation'], 'the active tab displays only its chat title')
   assert.throws(() => node('workspace-next-chat'))
   assert.throws(() => node('workspace-previous-chat'))
-  assert.equal(menu().props.actions.find((action: { id: string }) => action.id === 'next-chat').attributes.disabled, true)
+  assert.equal(action('next-chat')?.disabled, true)
   await choose('next-chat')
   assert.deepEqual(steps, [], 'cannot open an unavailable neighbor')
   await choose('previous-chat')
@@ -84,7 +86,7 @@ try {
     await act(async () => view.update(render(width, true)))
     assert.equal(renderedStyle('workspace-tab-strip').minHeight, 56)
     assert.equal(renderedStyle('workspace-tab-strip').alignItems, 'center')
-    for (const id of ['chat-back', 'workspace-header', 'workspace-tab-2', 'workspace-header-actions']) {
+    for (const id of ['chat-back', 'workspace-header', 'workspace-tab-2']) {
       const style = renderedStyle(id)
       assert.ok((style.height ?? style.minHeight) >= 44, id + ' keeps a full-height target')
       assert.ok((style.width ?? style.minWidth) >= 44, id + ' keeps a full-width target')
@@ -92,7 +94,7 @@ try {
     assert.ok(titles().includes('Mobile release'))
     assert.equal(node('workspace-header').findAll(child => child.type === 'Layers').length, 0)
     assert.throws(() => node('workspace-previous-chat'))
-    assert.ok(menu().props.actions.some((action: { id: string }) => action.id === 'previous-chat'))
+    assert.ok(action('previous-chat'))
   }
   const first = { ...workspace, index: 0, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 || index === 2 })) }
   await act(async () => view.update(<ChatWorkspaceHeader workspace={first} />))
@@ -129,23 +131,30 @@ try {
   assert.equal(node('workspace-header').props.accessibilityLabel, 'Mobile release')
   assert.equal(titles().includes('Mobile release'), false, 'tiny panes retain an accessible icon-only workspace selector')
   await act(async () => useAppStore.setState({ syncStatus: 'error', syncError: 'Request timed out' }))
-  assert.match(node('workspace-header-actions').props.accessibilityHint, /Sync paused.*Request timed out/)
-  assert.ok(menu().props.actions.some((action: { title: string }) => action.title === 'Request timed out'))
-  assert.ok(menu().props.actions.some((action: { title: string }) => action.title.startsWith('Retry chat sync')))
+  assert.equal(action('sync-error')?.title, 'Request timed out')
+  assert.equal(action('sync-error')?.disabled, true)
+  assert.match(action('sync')?.title ?? '', /Retry chat sync.*Sync paused/)
+  const beforeError = calls.length
+  await choose('sync-error')
+  assert.equal(calls.length, beforeError)
   await choose('sync')
   assert.equal(calls.at(-1), 'sync')
-  const stalePress = menu().props.onPressAction
+  const oldServer = registry.owner()!
+  const beforeSwitch = calls.length
   await act(async () => useAppStore.setState({ profileGeneration: 2 }))
-  stalePress({ nativeEvent: { event: 'manage' } })
-  assert.equal(manageOpens, 1, 'a menu dismissed by a server switch cannot act on the next server')
+  await act(async () => registry.run('details', oldServer))
+  assert.equal(calls.length, beforeSwitch, 'a stale dropdown cannot act on the next server')
 
   await act(async () => useAppStore.setState({ sessions: [{ ...chats[0], backend: 'claude' }] }))
-  assert.ok(menu().props.actions.some((action: { title: string }) => action.title.includes('Claude context · 25%')))
+  assert.equal(action('provider')?.title, 'Claude context · 25%')
+  const opened = getClaudeContextOpens()
+  await choose('provider')
+  assert.equal(getClaudeContextOpens(), opened + 1)
   await act(async () => useAppStore.setState({ sessions: [{ ...chats[0], backend: 'gemini' }] }))
-  assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'provider'), false)
+  assert.equal(action('provider'), undefined)
   setHeaderRail(true)
   await act(async () => view.update(render(800, true)))
-  assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'previous-chat'), false)
+  assert.equal(action('previous-chat'), undefined)
   assert.equal(renderedStyle('workspace-previous-chat').width, 44)
   assert.ok(renderedStyle('workspace-next-chat').minHeight >= 44)
   assert.equal(titles().filter(title => title === 'Implementation').length, 1)
@@ -155,8 +164,9 @@ try {
   assert.ok(node('chat-workspace-files'))
   assert.ok(node('chat-search'))
   assert.ok(node('chat-details'))
-  assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'files'), false, 'rail tools stay on the rail')
+  assert.equal(action('files'), undefined, 'rail tools stay on the rail')
   await act(async () => view.update(render(800, false)))
+  assert.deepEqual(registry.snapshot(), [], 'ungrouping clears registered actions')
   assert.throws(() => node('chat-workspace-manage'))
   assert.throws(() => node('workspace-header'))
   assert.throws(() => node('workspace-tab-1'))
@@ -171,7 +181,7 @@ try {
       assert.equal(inspectorButton().length, 0)
       await choose('inspector')
     } else {
-      assert.throws(menu)
+      assert.deepEqual(registry.snapshot(), [])
       assert.equal(inspectorButton().length, 1)
       await act(async () => inspectorButton()[0].props.onPress())
     }
@@ -179,7 +189,7 @@ try {
     calls.pop()
     await act(async () => view.update(render(1120, grouped, false)))
     assert.equal(inspectorButton().length, 0)
-    if (grouped) assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'inspector'), false)
+    if (grouped) assert.equal(action('inspector'), undefined)
   }
 
   Platform.OS = 'ios'
@@ -187,8 +197,11 @@ try {
   for (const rail of [true, false]) {
     setHeaderRail(rail)
     await act(async () => view.update(render(rail ? 800 : 375, true)))
-    assert.throws(menu, 'resizing a grouped iPhone never mounts an idle SwiftUI menu host')
-    assert.equal(node('workspace-header-actions').type, 'Pressable')
+    assert.throws(() => node('workspace-header-actions'))
+    assert.ok(action('details'))
+    const beforeOpen = groupOpens
+    await act(async () => node('workspace-header').props.onPress())
+    assert.equal(groupOpens, beforeOpen + 1)
   }
   for (const index of [0, 1, 0]) {
     await act(async () => view.update(<ChatWorkspaceHeader workspace={{ ...workspace, index }} width={642} />))
@@ -203,46 +216,25 @@ try {
     }
   }
   await act(async () => view.update(render(375, true)))
-  assert.equal(ActionSheetIOS.last, undefined, 'folding alone never presents a native action sheet')
-  const sheet = async () => {
-    await act(async () => node('workspace-header-actions').props.onPress())
-    return ActionSheetIOS.last!
-  }
-  const native = await sheet()
-  assert.equal(native.options.title, 'Chat actions')
-  assert.match(native.options.message!, /Model A/)
-  assert.equal(native.options.anchor, 73, 'the iPad popover is anchored to an actual mounted button')
-  assert.equal(native.options.userInterfaceStyle, 'dark')
-  assert.equal(native.options.options[native.options.cancelButtonIndex!], 'Cancel')
-  const error = native.options.options.indexOf('Request timed out')
-  assert.notEqual(error, -1)
-  const nextChat = native.options.options.indexOf('Next chat')
-  const previousChat = native.options.options.indexOf('Previous chat')
-  assert.notEqual(nextChat, -1)
-  assert.notEqual(previousChat, -1)
-  assert.deepEqual(native.options.disabledButtonIndices, [nextChat, error])
+  assert.equal(action('next-chat')?.disabled, true)
   const beforePaging = steps.length
-  await act(async () => { native.select(nextChat); native.select(previousChat) })
+  await choose('next-chat')
+  await choose('previous-chat')
   assert.deepEqual(steps.slice(beforePaging), [-1])
-  const beforeNative = calls.length
-  await act(async () => { native.select(native.options.cancelButtonIndex!); native.select(error) })
-  assert.equal(calls.length, beforeNative, 'cancel and disabled error text do not dispatch')
-  assert.equal(manageOpens, 1)
-  for (const [label, action] of [['Find in chat', 'search'], ['Browse workspace files', 'files'],
-    ['Retry chat sync · Sync paused', 'sync'], ['Chat details', 'details'], ['Codex controls and context · Idle', 'provider']]) {
-    const presented = await sheet()
-    const index = presented.options.options.indexOf(label)
-    assert.notEqual(index, -1, label)
-    await act(async () => presented.select(index))
-    assert.equal(calls.at(-1), action)
+  for (const [id, title] of [['search', 'Find in chat'], ['files', 'Browse workspace files'],
+    ['sync', 'Retry chat sync · Sync paused'], ['details', 'Chat details'], ['provider', 'Codex controls and context · Idle']]) {
+    assert.equal(action(id)?.title, title)
+    await choose(id)
+    assert.equal(calls.at(-1), id)
   }
-  const managed = await sheet()
-  const manage = managed.options.options.indexOf('Manage workspace chats')
-  await act(async () => managed.select(manage))
-  assert.equal(manageOpens, 2)
-  const staleSheet = await sheet()
+  const originalGroup = registry.owner()!
+  await act(async () => view.update(render(375, true, false, { ...workspace, id: 'another-group' })))
+  const beforeStale = calls.length
+  await act(async () => registry.run('details', originalGroup))
+  assert.equal(calls.length, beforeStale, 'a chat shared between two workspaces keeps separate action ownership')
+  const originalChat = registry.owner()!
   await act(async () => useAppStore.setState({ selectedSessionId: 'another' }))
-  await act(async () => staleSheet.select(manage))
-  assert.equal(manageOpens, 2, 'an iOS choice cannot act on a different chat')
+  await act(async () => registry.run('details', originalChat))
+  assert.equal(calls.length, beforeStale, 'an old choice cannot act on a different chat')
 } finally { Platform.OS = 'ios'; setHeaderRail(false); await act(async () => view.unmount()) }
-console.log('Chat-local workspace controls, named tabs, selected tab visibility and ordinary-chat entry passed.')
+console.log('Unified workspace dropdown, guarded chat actions, tab navigation and ordinary-chat controls passed.')

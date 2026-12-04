@@ -44,7 +44,7 @@ export function availableWorkspaceSlot(workspace: SharedWorkspace): boolean {
 
 export type WorkspaceEdit =
   | { kind: 'create'; workspaceId: string; title: string; sessionId?: string }
-  | { kind: 'add'; workspaceId: string; sessionId: string }
+  | { kind: 'add' | 'remove'; workspaceId: string; sessionId: string }
 
 export function editWorkspaceDocument(document: WorkspaceDocument, edit: WorkspaceEdit): WorkspaceDocument {
   const existing = document.workspaces.find(workspace => workspace.id === edit.workspaceId)
@@ -59,14 +59,22 @@ export function editWorkspaceDocument(document: WorkspaceDocument, edit: Workspa
     return { ...document, workspaces: [...document.workspaces, workspace] }
   }
   if (!existing) throw new Error('This workspace is no longer available.')
-  if (!edit.sessionId) throw new Error('Choose a chat to add.')
-  if (workspaceChatIds(existing).includes(edit.sessionId)) return document
-  const index = workspacePanes.findIndex(pane => !existing.panes[pane])
-  if (index < 0) throw new Error('This workspace already has four chats.')
-  const changed: SharedWorkspace = {
-    ...existing,
-    panes: { ...existing.panes, [workspacePanes[index]]: edit.sessionId },
-    paneCount: Math.max(existing.paneCount, index + 1) as PaneCount,
+  const assigned = workspaceChatIds(existing).includes(edit.sessionId)
+  const panes = { ...existing.panes }
+  let paneCount = existing.paneCount
+  if (edit.kind === 'remove') {
+    if (!assigned) return document
+    for (const pane of workspacePanes) {
+      if (panes[pane] === edit.sessionId) panes[pane] = null
+    }
+  } else {
+    if (!edit.sessionId) throw new Error('Choose a chat to add.')
+    if (assigned) return document
+    const index = workspacePanes.findIndex(pane => !panes[pane])
+    if (index < 0) throw new Error('This workspace already has four chats.')
+    panes[workspacePanes[index]] = edit.sessionId
+    paneCount = Math.max(paneCount, index + 1) as PaneCount
   }
+  const changed: SharedWorkspace = { ...existing, panes, paneCount }
   return { ...document, workspaces: document.workspaces.map(workspace => workspace === existing ? changed : workspace) }
 }

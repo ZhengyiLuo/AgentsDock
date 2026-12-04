@@ -2,7 +2,9 @@ import type { ProviderMenuTrigger } from '../../src/components/ChatWorkspaceMenu
 
 export const Image = 'Image'
 export const CodexContextIndicator = () => null
-export const ClaudeContextIndicator = ({ renderMenu }: { renderMenu?: ProviderMenuTrigger }) => renderMenu?.(() => {}, '25%') ?? null
+let claudeContextOpens = 0
+export const getClaudeContextOpens = () => claudeContextOpens
+export const ClaudeContextIndicator = ({ renderMenu }: { renderMenu?: ProviderMenuTrigger }) => renderMenu?.(() => { claudeContextOpens++ }, '25%') ?? null
 export const CodexStatusButton = ({ renderMenu, onInspect }: { renderMenu?: ProviderMenuTrigger; onInspect?: () => void }) => renderMenu?.(onInspect, 'Idle') ?? null
 export const GestureDetector = 'GestureDetector'
 export const Gesture = {
