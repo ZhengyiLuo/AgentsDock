@@ -1,5 +1,21 @@
 # Public development log
 
+## 2026-12-03 — Open workspace chats directly from Chats on iOS
+
+- Open a conversation from Chats or search to see it in its workspace. The
+  selected chat and search target stay in place. A shared chat keeps its current
+  workspace when possible, and each device remembers a previous choice.
+- The chat list now opens directly onto its folders and conversations. The
+  workspace name above a grouped chat opens its members and management actions.
+- Previous and next buttons flank the named tabs. The selected tab shows the
+  swipe cue and its position in the group. Swiping across the messages also
+  changes chats. Chats with no neighbors keep the full space for their name.
+- TestFlight 0.1.4 (219) is available to the Zenith Tester internal group.
+  Navigation tests covered the archived bundle on an iPhone 17 Pro simulator
+  and the same release source on an iPhone Duo simulator with the device
+  closed, half-open, and fully open.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/561b523786e620329f79e7f44cf41e1044277685)
+
 ## 2026-12-03 — Navigate chat workspaces from the conversation on mobile
 
 - Swipe across messages to move to the next or previous chat in a workspace.
