@@ -1,5 +1,23 @@
 # Public development log
 
+## 2026-12-03 — Synced chat workspaces and stable sidebar navigation on iOS
+
+- Open **Workspaces** in Chats to create a named group and add up to four
+  existing chats. On a phone, one conversation occupies the timeline. Swipe
+  the workspace header to switch members or tap it to jump directly.
+- Workspace membership and ordering use the same server document as the Mac.
+  A second client’s edits appear live. Each device remembers its last-viewed
+  member and switching chats preserves unsent text.
+- Opening or closing the sidebar keeps the visible message in place as text
+  rewraps. Returning from the compact chat list restores the saved message
+  even when the reader taps Chats during a fling. An iPhone 17 Pro simulator
+  running iOS 27 reproduced a 12-message sidebar jump on build 216.
+- TestFlight 0.1.4 (217) is available to the Zenith Tester internal group.
+  App Store Connect confirmed the build was valid and in beta testing. The
+  archive was built from [dcf50bb3](https://github.com/ZhengyiLuo/AgentsDock/commit/dcf50bb3bc5befbad10dc59f3b3d07f04645b9ee).
+- [PR #202](https://github.com/ZhengyiLuo/AgentsDock/pull/202) targets public
+  main with the workspace and timeline changes. All 12 applicable CI checks passed.
+
 ## 2026-12-02 — Faster iOS file editing and keyboard dismissal
 
 - Fixed a startup crash in the embedded syntax editor. Workspace files now load
