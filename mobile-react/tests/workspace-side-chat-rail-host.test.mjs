@@ -46,7 +46,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     'expo-image': "export const Image='Image';",
     '../i18n': 'export const t=x=>x;',
     './AppText': "export const Text='Text',TextInput='Input';",
-    'lucide-react-native': "export const ChevronDown='Icon',ChevronRight='Icon',FolderPlus='Icon',MoreHorizontal='Icon',Plus='Icon',Settings='Icon',X='Icon',MessageSquareText='Icon', ArrowLeft='Icon', Ellipsis='Icon', FolderOpen='Icon', PanelLeft='Icon', PanelRight='Icon', RefreshCw='Icon', Search='Icon', Server='Icon';",
+    'lucide-react-native': "export const ChevronDown='Icon',ChevronLeft='Icon',Layers='Icon',ChevronRight='Icon',FolderPlus='Icon',MoreHorizontal='Icon',Plus='Icon',Settings='Icon',X='Icon',MessageSquareText='Icon', ArrowLeft='Icon', Ellipsis='Icon', FolderOpen='Icon', PanelLeft='Icon', PanelRight='Icon', RefreshCw='Icon', Search='Icon', Server='Icon';",
   }
   await build({ stdin: { contents: "export * from './src/components/WorkspaceSideChatRailHost'; export * from './src/components/WorkspaceSideChatRail'; export * from './src/components/ChatHeader'; export * from './src/components/Sidebar'", resolveDir: process.cwd() },
     outfile, bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic', loader: { '.png': 'dataurl' },
@@ -64,7 +64,7 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
       React.createElement(Sidebar, { compact: true, profiles: [], activeProfileId: state.activeProfileId,
         onOpenChat: () => { state.listVisible = false; setSurface('chat') } }))
     return React.createElement('Header', null, React.createElement(Status),
-      React.createElement(ChatHeader, { sessionId: state.selectedSessionId, compact: globalThis.railViewport.width < 660, contentWidth: globalThis.railViewport.width < 660 ? 382 : 650,
+      React.createElement(ChatHeader, { workspace: state.workspace, sessionId: state.selectedSessionId, compact: globalThis.railViewport.width < 660, contentWidth: globalThis.railViewport.width < 660 ? 382 : 650,
         onSearch: () => calls.push('search'), onFiles: () => calls.push('files'), onOptions: () => calls.push('options') }),
       React.createElement(WorkspaceChatActionSlot, { slot: 'runtime' },
         React.createElement('Button', { testID: 'runtime-fixture', onPress: () => setDetails(true) })),
@@ -109,6 +109,14 @@ test('the rail follows folds, health and frontmost surfaces while preserving the
     const initialFrame = checkRailFrame()
     checkLocation(tree.root, rail())
     assert.equal(tree.root.findByType('Header').findAllByType('Text').some(text => text.props.children === 'Current chat'), true)
+    await changeState({ workspace: { name: 'Ship', index: 0, count: 2,
+      tabs: state.sessions.map(chat => ({ id: chat.id, title: chat.title, available: true })) } })
+    checkLocation(tree.root, rail())
+    const grouped = byId(tree.root, 'workspace-tab-strip')[0]
+    assert.ok(byId(grouped, 'workspace-header-actions').length)
+    assert.equal(grouped.findAllByType('Text').filter(text => text.props.children === 'Current chat').length, 1)
+    assert.equal(tree.root.findByType('Header').findAllByType('Text').filter(text => text.props.children === 'Current chat').length, 1)
+    await changeState({ workspace: undefined })
     for (const id of actions) await press(rail(), id)
     assert.deepEqual(calls, ['refresh', 'search', 'files', 'options'])
     assert.equal(tree.root.findAllByType('Dialog').length, 1)

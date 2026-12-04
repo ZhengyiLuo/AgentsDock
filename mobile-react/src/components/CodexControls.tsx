@@ -61,10 +61,12 @@ import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSid
 import { codexStatusLabel, useCodexRuntime } from './CodexRuntimeContext'
 import { IconButton, SheetCloseButton } from './ui'
 
+import type { ProviderMenuTrigger } from './ChatWorkspaceMenu'
+
 type NoticeTone = 'success' | 'warning'
 type ChoiceOption = RuntimeOption & { disabled?: boolean }
 
-export function CodexStatusButton({ compact, onInspect }: { compact: boolean; onInspect?: () => void }) {
+export function CodexStatusButton({ compact, onInspect, renderMenu }: { compact: boolean; onInspect?: () => void; renderMenu?: ProviderMenuTrigger }) {
   const colors = usePalette()
   const inRail = Boolean(useWorkspaceChatActions())
   const { supported, loading, runtime, session, error, scopeKey } = useCodexRuntime()
@@ -76,22 +78,23 @@ export function CodexStatusButton({ compact, onInspect }: { compact: boolean; on
     setOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
   }, [open, supported])
-  if (!supported) return null
+  if (!supported) return renderMenu?.() ?? null
   const pending = runtime?.pending_interactions.length ?? 0
   const { tone, label } = codexControlsPresentation({ runtime, loading, error, lifecycleActive })
   const accent = tone === 'waiting' ? colors.orange : tone === 'error' ? colors.red : tone === 'active' ? colors.green : colors.muted
+  const openControls = () => {
+    onInspect?.()
+    setOpen(true)
+    requestAnimationFrame(dismissAppKeyboard)
+  }
   const close = () => { setOpen(false); requestAnimationFrame(dismissAppKeyboard) }
   return (
     <>
-      <WorkspaceChatActionSlot slot="runtime"><Pressable
+      {renderMenu ? renderMenu(openControls, label) : <WorkspaceChatActionSlot slot="runtime"><Pressable
         testID="codex-status"
         accessibilityRole="button"
         accessibilityLabel={`Codex controls: ${label}`}
-        onPress={() => {
-          onInspect?.()
-          setOpen(true)
-          requestAnimationFrame(dismissAppKeyboard)
-        }}
+        onPress={openControls}
         style={({ pressed }) => [
           styles.statusButton,
           compact && !inRail && styles.statusButtonCompact,
@@ -102,7 +105,7 @@ export function CodexStatusButton({ compact, onInspect }: { compact: boolean; on
         {loading ? <ActivityIndicator size="small" color={accent} /> : <Bot size={17} color={accent} />}
         {inRail ? <Text numberOfLines={2} adjustsFontSizeToFit style={[styles.railLabel, { color: colors.text }]} localize>{label}</Text> : !compact ? <Text style={[styles.statusButtonText, { color: colors.text }]} numberOfLines={1} localize>Codex · {label}</Text> : null}
         {pending ? <View style={[styles.badge, { backgroundColor: colors.orange }]}><Text style={styles.badgeText}>{pending}</Text></View> : null}
-      </Pressable></WorkspaceChatActionSlot>
+      </Pressable></WorkspaceChatActionSlot>}
       {open ? <CodexControlsSheet visible onClose={close} /> : null}
     </>
   )

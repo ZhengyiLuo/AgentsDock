@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { ChevronDown, ChevronLeft, ChevronRight, Layers } from 'lucide-react-native'
 import { t } from '../i18n'
@@ -16,7 +16,9 @@ export interface WorkspaceHeaderActions {
   onStep: (direction: number) => void
 }
 
-export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderActions }) {
+export function ChatWorkspaceHeader({ workspace, width, leading, menu }: {
+  workspace: WorkspaceHeaderActions; width?: number; leading?: ReactNode; menu?: ReactNode
+}) {
   const colors = usePalette()
   const list = useRef<ScrollView>(null)
   const viewport = useRef(0)
@@ -27,6 +29,9 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
   const previous = workspace.tabs.slice(0, workspace.index).reverse().find(tab => tab.available)
   const next = workspace.tabs.slice(workspace.index + 1).find(tab => tab.available)
   const canPage = Boolean(selected && (previous || next))
+  const iconOnly = width != null && width < 350
+  const showArrows = canPage && (width == null || width >= 300)
+  const showDisabledArrows = width == null || width >= 430
   const position = t('{current} of {count}', { current: workspace.index + 1, count: workspace.count })
 
   function revealSelected() {
@@ -41,15 +46,16 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
   }
   useLayoutEffect(revealSelected, [selected?.id])
   return <View testID="workspace-tab-strip" style={[styles.strip, { borderColor: colors.border, backgroundColor: colors.background }]}>
+    {leading}
     <Pressable testID="workspace-header" accessibilityRole="button" onPress={workspace.onOpen}
       accessibilityLabel={workspace.name}
       accessibilityHint={t('Switch workspace')}
-      style={({ pressed }) => [styles.workspace, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
+      style={({ pressed }) => [styles.workspace, iconOnly && styles.workspaceIconOnly, { borderColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
       <Layers size={15} color={colors.muted} />
-      <Text numberOfLines={1} style={[styles.workspaceName, { color: colors.text }]}>{workspace.name}</Text>
+      {!iconOnly ? <Text numberOfLines={1} style={[styles.workspaceName, { color: colors.text }]}>{workspace.name}</Text> : null}
       <ChevronDown size={12} color={colors.muted} />
     </Pressable>
-    {canPage ? <WorkspacePageButton direction={-1} target={previous} onStep={workspace.onStep} /> : null}
+    {showArrows && (previous || showDisabledArrows) ? <WorkspacePageButton direction={-1} target={previous} onStep={workspace.onStep} /> : null}
     <ScrollView ref={list} horizontal accessibilityRole="tablist" testID="workspace-tabs" showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="always" automaticallyAdjustContentInsets={false} style={styles.list} contentContainerStyle={styles.tabList}
       onLayout={event => {
@@ -73,7 +79,8 @@ export function ChatWorkspaceTabs({ workspace }: { workspace: WorkspaceHeaderAct
         </Pressable>
       })}
     </ScrollView>
-    {canPage ? <WorkspacePageButton direction={1} target={next} onStep={workspace.onStep} /> : null}
+    {showArrows && (next || showDisabledArrows) ? <WorkspacePageButton direction={1} target={next} onStep={workspace.onStep} /> : null}
+    {menu}
   </View>
 }
 
@@ -97,7 +104,8 @@ function WorkspacePageButton({ direction, target, onStep }: {
 
 const styles = StyleSheet.create({
   strip: { flexDirection: 'row', alignItems: 'stretch', borderBottomWidth: StyleSheet.hairlineWidth },
-  workspace: { minWidth: 44, maxWidth: '28%', minHeight: 44, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 4, borderRightWidth: StyleSheet.hairlineWidth },
+  workspace: { minWidth: 44, maxWidth: '23%', minHeight: 44, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 4, borderRightWidth: StyleSheet.hairlineWidth },
+  workspaceIconOnly: { width: 44, gap: 2, paddingHorizontal: 0, justifyContent: 'center' },
   workspaceName: { ...typography.caption, fontWeight: '600', flexShrink: 1 },
   list: { flex: 1, minWidth: 0 },
   tabList: { alignItems: 'stretch', paddingHorizontal: spacing.xs },

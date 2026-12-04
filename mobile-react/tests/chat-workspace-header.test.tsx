@@ -1,34 +1,50 @@
 import assert from 'node:assert/strict'
 import { act, create } from 'react-test-renderer'
 import { ChatHeader } from '../src/components/ChatHeader'
-import { ChatWorkspaceTabs } from '../src/components/ChatWorkspaceHeader'
-import { resetComponentStore } from './component-mocks/app-store'
+import { ChatWorkspaceHeader } from '../src/components/ChatWorkspaceHeader'
+import { resetComponentStore, useAppStore } from './component-mocks/app-store'
 import { setHeaderRail } from './component-mocks/chat-header'
 import type { Session } from '../src/types'
 
-resetComponentStore({ sessions: [{ id: 'two', title: 'Research', backend: 'codex' } as Session] })
+const chats = [{ id: 'two', title: 'Implementation', model: 'Model A', backend: 'codex' } as Session]
+const calls: string[] = []
+resetComponentStore({ sessions: chats, selectedSessionId: 'two', syncSessionId: 'two', syncStatus: 'live',
+  retryConnection: async () => { calls.push('sync') } })
 const noop = () => {}
 const tabs = ['Design', 'Research', 'Implementation', 'Unavailable chat'].map((title, index) => ({ id: String(index), title, available: index < 3 }))
 const selected: string[] = []
 const steps: number[] = []
 let groupOpens = 0, manageOpens = 0, ordinaryOpens = 0
 const workspace = { name: 'Mobile release', index: 2, count: 4, tabs, onOpen: () => groupOpens++, onManage: () => manageOpens++, onStep: (direction: number) => steps.push(direction), onSelect: (id: string) => selected.push(id) }
-const base = { sessionId: 'two', compact: true, inlineInspectorAvailable: false, onBack: noop,
-  onOptions: noop, onSearch: noop, onFiles: noop, onToggleInspector: noop, onSetupServer: noop, onInspectCodexControls: noop,
+const base = { sessionId: 'two', inlineInspectorAvailable: true, onBack: () => calls.push('back'), onToggleSidebar: () => calls.push('sidebar'),
+  onOptions: () => calls.push('details'), onSearch: () => calls.push('search'), onFiles: () => calls.push('files'),
+  onToggleInspector: () => calls.push('inspector'), onSetupServer: noop, onInspectCodexControls: () => calls.push('provider'),
   onOpenChatWorkspaces: () => ordinaryOpens++ }
-const render = (width: number, grouped: boolean) => <>
-  <ChatHeader {...base} contentWidth={width} workspace={grouped ? workspace : undefined} />
-  {grouped ? <ChatWorkspaceTabs workspace={workspace} /> : null}
-</>
+const render = (width: number, grouped: boolean) =>
+  <ChatHeader {...base} compact={width < 600} contentWidth={width} workspace={grouped ? workspace : undefined} />
 const offsets: number[] = []
 let view!: ReturnType<typeof create>
 await act(async () => { view = create(render(375, true), {
   createNodeMock: element => element.type === 'ScrollView' ? { scrollTo: ({ x }: { x: number }) => offsets.push(x) } : {},
 }) })
 const node = (id: string) => view.root.find(n => typeof n.type === 'string' && n.props.testID === id)
+const menu = () => view.root.find(n => n.type === 'MenuView')
+const choose = (id: string) => act(async () => {
+  assert.ok(menu().props.actions.some((action: { id: string }) => action.id === id))
+  menu().props.onPressAction({ nativeEvent: { event: id } })
+})
+const titles = () => view.root.findAll(n => n.type === 'Text').flatMap(n => n.children)
 try {
-  assert.ok(node('chat-workspace-files'))
-  assert.ok(node('chat-search'))
+  assert.equal(titles().filter(title => title === 'Implementation').length, 1)
+  for (const id of ['chat-back', 'workspace-header', 'workspace-tabs', 'workspace-header-actions']) {
+    assert.equal(node('workspace-tab-strip').findAll(n => typeof n.type === 'string' && n.props.testID === id).length, 1)
+  }
+  assert.throws(() => node('chat-workspace-files'))
+  assert.throws(() => node('chat-search'))
+  assert.match(menu().props.title, /Model A/)
+  await act(async () => node('chat-back').props.onPress())
+  for (const id of ['search', 'files', 'provider', 'sync', 'details', 'inspector']) await choose(id)
+  assert.deepEqual(calls, ['back', 'search', 'files', 'provider', 'sync', 'details', 'inspector'])
   assert.throws(() => node('chat-workspaces-open'))
   assert.equal(node('workspace-header').props.accessibilityLabel, 'Mobile release')
   assert.deepEqual(node('workspace-tab-2').props.accessibilityValue, { text: '3 of 4' })
@@ -37,7 +53,7 @@ try {
   assert.equal(groupOpens, 1)
   assert.equal(node('workspace-header').props.accessibilityHint, 'Switch workspace')
   assert.equal(manageOpens, 0)
-  await act(async () => node('chat-workspace-manage').props.onPress())
+  await choose('manage')
   assert.equal(manageOpens, 1)
   assert.equal(groupOpens, 1)
   assert.equal(node('workspace-tab-2').props.accessibilityState.selected, true)
@@ -49,25 +65,55 @@ try {
   assert.deepEqual(offsets, [173], 'a narrow pane reveals its selected tab')
   const selectedTabText = node('workspace-tab-2').findAll(child => child.type === 'Text').flatMap(child => child.children)
   assert.deepEqual(selectedTabText, ['Implementation'], 'the active tab displays only its chat title')
-  assert.equal(node('workspace-next-chat').props.disabled, true, 'unavailable trailing member cannot be opened')
+  assert.throws(() => node('workspace-next-chat'), 'an unusable boundary arrow yields space on a narrow phone')
   assert.equal(node('workspace-previous-chat').props.accessibilityHint, 'Research')
   await act(async () => node('workspace-previous-chat').props.onPress())
   const first = { ...workspace, index: 0, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 || index === 2 })) }
-  await act(async () => view.update(<ChatWorkspaceTabs workspace={first} />))
+  await act(async () => view.update(<ChatWorkspaceHeader workspace={first} />))
   assert.equal(node('workspace-previous-chat').props.disabled, true)
   assert.equal(node('workspace-next-chat').props.accessibilityHint, 'Implementation', 'points to next available member')
   await act(async () => node('workspace-next-chat').props.onPress())
   assert.deepEqual(steps, [-1, 1])
-  await act(async () => view.update(<ChatWorkspaceTabs workspace={{ ...first, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 })) }} />))
+  await act(async () => view.update(<ChatWorkspaceHeader workspace={{ ...first, tabs: tabs.map((tab, index) => ({ ...tab, available: index === 0 })) }} />))
   assert.throws(() => node('workspace-previous-chat'))
   assert.throws(() => node('workspace-next-chat'))
   assert.ok(node('workspace-header'), 'a workspace with one available member can still open the switcher')
+  await act(async () => view.update(render(260, true)))
+  assert.throws(() => node('workspace-previous-chat'))
+  assert.throws(() => node('workspace-next-chat'))
+  assert.ok(node('workspace-tab-2'))
+  assert.equal(node('workspace-header').props.accessibilityLabel, 'Mobile release')
+  assert.equal(titles().includes('Mobile release'), false, 'tiny panes retain an accessible icon-only workspace selector')
+  await act(async () => useAppStore.setState({ syncStatus: 'error', syncError: 'Request timed out' }))
+  assert.match(node('workspace-header-actions').props.accessibilityHint, /Sync paused.*Request timed out/)
+  assert.ok(menu().props.actions.some((action: { title: string }) => action.title === 'Request timed out'))
+  assert.ok(menu().props.actions.some((action: { title: string }) => action.title.startsWith('Retry chat sync')))
+  await choose('sync')
+  assert.equal(calls.at(-1), 'sync')
+  const stalePress = menu().props.onPressAction
+  await act(async () => useAppStore.setState({ profileGeneration: 2 }))
+  stalePress({ nativeEvent: { event: 'manage' } })
+  assert.equal(manageOpens, 1, 'a menu dismissed by a server switch cannot act on the next server')
+
+  await act(async () => useAppStore.setState({ sessions: [{ ...chats[0], backend: 'claude' }] }))
+  assert.ok(menu().props.actions.some((action: { title: string }) => action.title.includes('Claude context · 25%')))
+  await act(async () => useAppStore.setState({ sessions: [{ ...chats[0], backend: 'gemini' }] }))
+  assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'provider'), false)
   setHeaderRail(true)
+  await act(async () => view.update(render(800, true)))
+  assert.equal(titles().filter(title => title === 'Implementation').length, 1)
+  assert.ok(node('chat-toggle-sidebar'))
+  await act(async () => node('chat-toggle-sidebar').props.onPress())
+  assert.equal(calls.at(-1), 'sidebar')
+  assert.ok(node('chat-workspace-files'))
+  assert.ok(node('chat-search'))
+  assert.ok(node('chat-details'))
+  assert.equal(menu().props.actions.some((action: { id: string }) => action.id === 'files'), false, 'rail tools stay on the rail')
   await act(async () => view.update(render(800, false)))
   assert.throws(() => node('chat-workspace-manage'))
   assert.throws(() => node('workspace-header'))
   assert.throws(() => node('workspace-tab-1'))
-  assert.match(node('chat-workspaces-open').props.accessibilityLabel, /Research/)
+  assert.match(node('chat-workspaces-open').props.accessibilityLabel, /Implementation/)
   await act(async () => node('chat-workspaces-open').props.onPress())
   assert.equal(ordinaryOpens, 1)
 } finally { setHeaderRail(false); await act(async () => view.unmount()) }

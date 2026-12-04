@@ -15,7 +15,9 @@ import { useClaudeRuntime } from './ClaudeRuntimeContext'
 import { IconButton, SheetCloseButton } from './ui'
 import { useWorkspaceChatActions, WorkspaceChatActionSlot } from './WorkspaceSideChatRail'
 
-export function ClaudeContextIndicator() {
+import type { ProviderMenuTrigger } from './ChatWorkspaceMenu'
+
+export function ClaudeContextIndicator({ renderMenu }: { renderMenu?: ProviderMenuTrigger } = {}) {
   const colors = usePalette()
   const inRail = Boolean(useWorkspaceChatActions())
   const {
@@ -38,7 +40,7 @@ export function ClaudeContextIndicator() {
     setOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
   }, [open, supported])
-  if (!supported || !session) return null
+  if (!supported || !session) return renderMenu?.() ?? null
   const percent = usage?.contextPercent ?? null
   const formattedPercent = formatContextPercent(percent)
   const detail = formatClaudeContextUsageDetail(usage)
@@ -67,7 +69,7 @@ export function ClaudeContextIndicator() {
   }
 
   return <>
-    <WorkspaceChatActionSlot slot="claude-context"><Pressable
+    {renderMenu ? renderMenu(openDetails, formattedPercent) : <WorkspaceChatActionSlot slot="claude-context"><Pressable
       accessibilityRole="button"
       accessibilityLabel={`Claude context usage: ${percent == null ? 'Unavailable' : formattedPercent}. Open details`}
       accessibilityValue={percent == null
@@ -94,7 +96,7 @@ export function ClaudeContextIndicator() {
         />}
       </Svg>}
       {inRail ? <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 13, fontWeight: '600' }} numberOfLines={1} localize>Context</Text> : null}
-    </Pressable></WorkspaceChatActionSlot>
+    </Pressable></WorkspaceChatActionSlot>}
     {open ? <Modal visible animationType="slide" presentationStyle="pageSheet" allowSwipeDismissal onRequestClose={close}>
       <PageSheetSafeArea testID="claude-context-sheet" top accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>

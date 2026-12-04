@@ -175,6 +175,7 @@
   "Close server management": "关闭服务器管理",
   "Close side chat": "关闭侧边对话",
   "Close this viewer and continue using the chat.": "关闭预览后仍可继续使用会话。",
+  "Codex controls and context": "Codex 控制与上下文",
   "Codex does not provide a separate blocked reason, and no response from the blocked turn is available here. Check the conversation for the agent’s explanation before resuming.": "Codex 不提供单独的阻塞原因，此处也没有该轮对话的回复。恢复目标前，请在对话中查看代理的说明。",
   "Codex permissions": "Codex 权限",
   "Codex thread controls": "Codex 会话控制",
