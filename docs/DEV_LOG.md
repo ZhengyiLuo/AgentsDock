@@ -1,5 +1,19 @@
 # Public development log
 
+## 2026-12-04 — Recognizable workspace names on mobile
+
+- The mobile switcher and chat header now use the same workspace names as
+  desktop. Unnamed workspaces with a primary chat use that chat’s title,
+  including after the chat is renamed or the workspace is moved.
+- The switcher lists workspaces with a chat the phone can open. Empty
+  workspaces remain available when managing workspaces or adding a chat.
+- TestFlight 0.1.4 (223) is available to the Zenith Tester internal group.
+  On the folded and expanded Duo simulator, the archived client opened the
+  expected chat by name. An isolated server rename updated the open picker
+  and chat header. Creating a workspace and adding a chat to an empty
+  workspace also saved correctly.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/83755d9ccaf1199eb6120664c0c9f4b8e8223710)
+
 ## 2026-12-04 — Give workspace chat names more room on mobile
 
 - Workspace chats keep a single header with more space above and below the
