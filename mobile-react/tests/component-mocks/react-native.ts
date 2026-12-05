@@ -2,12 +2,6 @@
 // and the subscribing application-store interface still run in these tests.
 import { createElement } from 'react'
 
-export const Animated = {
-  View: 'AnimatedView',
-  Value: class { constructor(public value: number) {} setValue(value: number) { this.value = value } },
-  timing: () => ({ start() {}, stop() {} }),
-}
-export const AccessibilityInfo = { isReduceMotionEnabled: async () => true }
 export const View = 'View'
 export const Text = 'Text'
 export const TextInput = 'TextInput'

@@ -503,7 +503,7 @@ function AppShellContent() {
       onWidthChange={setPreferredSidebarWidth} /> : null}
   </>
   const chat = selected
-    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} timelineRef={timeline}
+    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} timelineRef={timeline} workspaceSheetOpen={Boolean(chatWorkspaces.page)}
         workspace={chatWorkspaces.active ? {
           id: chatWorkspaces.active.id, name: chatWorkspaces.activeName,
           tabs: chatWorkspaces.tabs,
