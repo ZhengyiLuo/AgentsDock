@@ -181,6 +181,10 @@ export class SideChatCollectionController {
       } catch (error) {
         if (!current()) return false
         providerFailed = error instanceof Error && 'status' in error && error.status === 502
+        // A GET already in flight may have sampled the list before the DELETE.
+        // Reconcile its outcome with a read started after the request failed.
+        if (this.listRead) await this.listRead
+        if (!current()) return false
         await this.refresh()
       }
       if (!current() || this.collectionError) return false

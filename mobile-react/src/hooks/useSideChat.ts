@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { AppState as NativeAppState } from 'react-native'
 import { client, useAppStore } from '../store/useAppStore'
-import { sideChatSupported, sideQuestionLimit, type SideChatDeleteScope } from '../lib/side-chat'
+import { sideChatSupported, sideQuestionLimit, type SideChatDeleteScope, type SyncedSideChat } from '../lib/side-chat'
 import { SideChatCollectionController, type SideChatSelection } from '../lib/side-chat-collection'
 
 // Keep selection and uncertain request IDs when the sheet closes. Histories
@@ -43,7 +43,7 @@ export function useSideChat(sessionId: string, visible: boolean) {
   const capability = health?.capabilities?.side_questions
   const canRemove = multiple && capability?.delete_conversation === true
   const scopedRemove = capability?.delete_scope === true
-  const removesCodexHistory = backend === 'codex' && capability?.delete_codex_thread === true
+  const supportsCodexDeletion = capability?.delete_codex_thread === true
   const available = Boolean(visible && supported && profileId && selected === sessionId
     && connected && !connecting && !switching && !adopting && connection.isValidated)
   const limit = sideQuestionLimit(health)
@@ -63,6 +63,10 @@ export function useSideChat(sessionId: string, visible: boolean) {
       && (current.health?.capabilities?.side_questions?.multiple === true) === multiple
   }, limit, multiple, memory), [available, connection, sessionId, validation, profileId, generation, identity, instance, backend, limit, multiple, memory])
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const canDeleteCodexHistory = (chat?: SyncedSideChat | null) => supportsCodexDeletion && Boolean(chat && (
+    chat.has_codex_forks || (backend === 'codex' && (!scopedRemove || chat.exchanges.some(exchange => exchange.status === 'running')))
+  ))
+  const removesCodexHistory = canDeleteCodexHistory(state.snapshot)
 
   useEffect(() => {
     if (!available) return () => controller.dispose()
@@ -88,8 +92,11 @@ export function useSideChat(sessionId: string, visible: boolean) {
     remove: (id: string, scope?: SideChatDeleteScope) => {
       const live = useAppStore.getState().health?.capabilities?.side_questions
       if (!canRemove || live?.delete_conversation !== true || scopedRemove !== (live.delete_scope === true)
-        || removesCodexHistory !== (backend === 'codex' && live.delete_codex_thread === true)
-        || scopedRemove !== Boolean(scope) || (scope === 'provider' && !removesCodexHistory)) return Promise.resolve(false)
+        || supportsCodexDeletion !== (live.delete_codex_thread === true)
+        || scopedRemove !== Boolean(scope)) return Promise.resolve(false)
+      const current = controller.activeConversation(id)?.getSnapshot().snapshot
+      if (!current || (scope === 'provider' && !canDeleteCodexHistory(current))
+        || (!scopedRemove && removesCodexHistory !== canDeleteCodexHistory(current))) return Promise.resolve(false)
       return controller.remove(id, scope)
     },
     submit: (question: string) => controller.activeConversation(state.selectedId)?.submit(question) ?? Promise.resolve(false),

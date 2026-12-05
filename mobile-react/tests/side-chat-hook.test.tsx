@@ -130,6 +130,31 @@ test('remove preserves sibling drafts, user selection and subsequent list state 
   assert.equal(current.selectedId, 'three')
 })
 
+test('after a switch to Claude only side chats with saved Codex forks can remove Codex history', async () => {
+  const api = transport()
+  const first = { ...document(), has_codex_forks: true }
+  const liveClaude: SyncedSideChat = { ...document(1, 'chat-a', 'claude-only'), exchanges: [
+    { request_id: 'r', question: 'Claude side question', status: 'running', backend: 'claude', created_at: 'now', updated_at: 'now' },
+  ] }
+  let chats = [first, liveClaude]
+  const deletes: string[] = []
+  api.connection.listSyncedSideChats = async () => chats
+  api.connection.removeSyncedSideChat = async (_session, id, scope) => {
+    deletes.push(`${id}/${scope}`)
+    chats = chats.filter(chat => chat.side_chat_id !== id)
+    return chats
+  }
+  useAppStore.setState({ health: deleteCapabilities })
+  await render()
+  await act(async () => useAppStore.setState({ sessions: useAppStore.getState().sessions.map(s => ({ ...s, backend: 'claude' })) }))
+  assert.equal(current.removesCodexHistory, true)
+  await act(async () => { assert.equal(await current.remove(first.side_chat_id, 'provider'), true) })
+  assert.equal(current.selectedId, liveClaude.side_chat_id)
+  assert.equal(current.removesCodexHistory, false)
+  assert.equal(await current.remove(liveClaude.side_chat_id, 'provider'), false)
+  assert.deepEqual(deletes, [`${first.side_chat_id}/provider`])
+})
+
 test('a lost scoped acknowledgement rechecks the original ID and leaves a fresh last tab', async () => {
   const api = transport(), first = document(), fresh = document(0, 'chat-a', 'replacement')
   let chats = [first], count = 0
@@ -153,6 +178,42 @@ test('a lost scoped acknowledgement rechecks the original ID and leaves a fresh 
     side_questions: { ...deleteCapabilities.capabilities.side_questions, delete_scope: false } } } }))
   assert.equal(await stale(fresh.side_chat_id, 'local'), false)
   assert.equal(count, 2)
+})
+
+test('a list sampled before a lost deletion acknowledgement cannot resurrect its target', async () => {
+  const api = transport(), target = document(), kept = document(1, 'chat-a', 'kept')
+  const stale = deferred<SyncedSideChat[]>(), lost = deferred<SyncedSideChat[]>()
+  const initial = [target, kept]
+  let reads = 0, attempts = 0
+  api.connection.listSyncedSideChats = async () => {
+    reads++
+    if (reads === 1) return initial
+    if (reads === 2) return stale.promise
+    return [kept]
+  }
+  api.connection.removeSyncedSideChat = async (_session, id, scope) => {
+    assert.equal(id, target.side_chat_id)
+    assert.equal(scope, 'local')
+    attempts++
+    return attempts === 1 ? lost.promise : [kept]
+  }
+  useAppStore.setState({ health: deleteCapabilities })
+  await render()
+  let remove!: Promise<boolean>, refresh!: Promise<void>
+  await act(async () => {
+    remove = current.remove(target.side_chat_id, 'local')
+    refresh = current.refresh()
+  })
+  await act(async () => { lost.reject(Error('lost acknowledgement')) })
+  await act(async () => {
+    stale.resolve(initial)
+    await refresh
+    assert.equal(await remove, true)
+  })
+  assert.equal(attempts, 2)
+  assert.equal(reads, 3)
+  assert.deepEqual(current.chats, [kept])
+  assert.equal(current.error, null)
 })
 
 test('initial live mount reads once; only own newer invalidations refresh', async () => {

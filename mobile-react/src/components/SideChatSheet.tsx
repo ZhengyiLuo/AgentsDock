@@ -226,7 +226,7 @@ function SideChatTabs({ state }: { state: SideChatState }) {
   const selectedChat = state.chats[index]
   const name = t('Chat {number}', { number: index + 1 })
   const running = selectedChat?.exchanges.some(exchange => exchange.status === 'running')
-  const offersProvider = state.scopedRemove && state.removesCodexHistory && (selectedChat?.has_codex_forks === true || running)
+  const offersProvider = state.scopedRemove && state.removesCodexHistory
   const deletesProvider = state.removesCodexHistory && (state.scopedRemove ? offersProvider && includeProvider : true)
   const confirmation = deletesProvider
     ? (running ? 'Stop the reply and delete {name} from AgentsDock and Codex, including its Codex subagents?' : 'Delete {name} from AgentsDock and Codex, including its Codex subagents?')
