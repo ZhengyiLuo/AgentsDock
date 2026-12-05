@@ -657,6 +657,9 @@ export function Timeline({ ref, sessionId, panelLayout, panelCovered = false, sc
         contentContainerStyle={contentContainerStyle}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="always"
+        // iOS can treat taps on the workspace header as status-bar taps.
+        // Keep the transcript at the reader's position when opening the menu.
+        scrollsToTop={false}
         onTouchStart={cancelReadingRestore}
         onScrollBeginDrag={handleScrollBeginDrag}
         onScrollEndDrag={handleScrollEndDrag}

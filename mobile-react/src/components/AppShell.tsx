@@ -440,7 +440,7 @@ function AppShellContent() {
           onOpen: () => openWorkspacePage({ kind: 'switcher', fromChat: selected.id }),
         } : undefined}
         onOpenChatWorkspaces={() => openWorkspacePage({ kind: 'for-chat', sessionId: selected.id })}
-        panelLayout={`${compact}:${showInspector}`} panelCovered={options || (Platform.OS !== 'ios' && Boolean(chatWorkspaces.page))}
+        panelLayout={`${compact}:${showInspector}`} panelCovered={options || Boolean(chatWorkspaces.page)}
         compact={compact} inlineInspectorAvailable={chatLayout.inlineInspectorAvailable} onBack={closeMobileChat} onOptions={openOptions} onSearch={openSearch} onToggleInspector={() => setInspectorVisible(value => !value)} onReview={openReview} onSetupServer={() => openServers('add')} onOpenMcp={() => openClaudeMcp(selected.id)} />
     : <NoChat connecting={connecting} onSettings={() => openServers('manage')} />
 

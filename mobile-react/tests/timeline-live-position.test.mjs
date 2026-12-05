@@ -76,6 +76,7 @@ test('workspace navigation and panel reflow keep the same message and reading of
     getLayout: index => measured ? { y: index * cellHeight, height: cellHeight, isHeightMeasured: true } : undefined,
   }
   await act(async () => { tree = create(render(), { createNodeMock: ({ type }) => type === 'List' ? host : null }) })
+  assert.equal(host.props.scrollsToTop, false, 'a workspace header tap must not start native status-bar scrolling')
   const update = () => act(async () => tree.update(render()))
   const drain = async () => {
     while (frames.size) {
