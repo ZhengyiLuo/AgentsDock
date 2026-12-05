@@ -242,10 +242,11 @@ function SideChatQuestionInput({ input, inputMaxHeight, value, ...props }: Pick<
   const colors = usePalette()
   const [height, setHeight] = useState(COMPOSER_INPUT_MIN_HEIGHT)
   const inline = inputMaxHeight !== undefined
+  const intrinsicDraft = Platform.OS === 'ios' && value.length > 0
   return <TextInput ref={input} testID="side-chat-question" {...props} value={value}
     accessibilityLabel="Side chat question" multiline scrollEnabled textAlignVertical="top" placeholderTextColor={colors.muted}
-    onContentSizeChange={inline ? event => setHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height)) : undefined}
-    style={[inline ? [chatComposerStyles.input, { height: Math.min(composerInputHeight(value, height), inputMaxHeight), maxHeight: inputMaxHeight }]
+    onContentSizeChange={inline && Platform.OS !== 'ios' ? event => setHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height)) : undefined}
+    style={[inline ? [chatComposerStyles.input, { height: intrinsicDraft ? undefined : Math.min(composerInputHeight(value, height), inputMaxHeight), maxHeight: inputMaxHeight }]
       : [styles.input, { backgroundColor: colors.background, borderColor: colors.border }], { color: colors.text }]} />
 }
 

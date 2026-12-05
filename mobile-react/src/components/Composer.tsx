@@ -112,7 +112,7 @@ type AttachmentImageSource = { uri: string; headers?: Record<string, string> }
 type ComposerSelection = { start: number; end: number }
 type ComposerMentionTrigger = ChatMentionTrigger | TeamMentionTrigger
 
-export function Composer({ sessionId, keyboardVisible, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat, onInspectGoal, onSendStart }: { sessionId: string; keyboardVisible: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void; onInspectGoal?: () => void; onSendStart?: () => void }) {
+export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat, onInspectGoal, onSendStart }: { sessionId: string; keyboardVisible: boolean; inlineSideChat?: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void; onInspectGoal?: () => void; onSendStart?: () => void }) {
   const welcome = isWelcomeSession(sessionId)
   const colors = usePalette()
   const locale = useLanguageStore(state => state.locale)
@@ -259,6 +259,9 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
   const denseToolbar = compactToolbar && (composerWidth === 0 ? width < 352 : isDenseComposerToolbar(composerWidth))
   const viewportLimits = composerViewportLimits(availableWidth ?? width, viewportHeight ?? height, keyboardVisible, availableHeight)
   const displayedInputHeight = Math.min(composerInputHeight(draft, inputHeight), viewportLimits.inputMaxHeight)
+  // Fabric emits content-size events during layout. Leave a live iOS field
+  // intrinsically sized so typed or wrapped lines can trigger that layout.
+  const intrinsicDraft = inlineSideChat && Platform.OS === 'ios' && draft.length > 0
   const exceptionalChats = references.filter(reference => reference.action !== 'route' || !referenceSupported(reference))
   const exceptionalTeams = teamReferences.filter(reference => !teamReferenceContractSupported(health, reference))
   const suggestionHeight = Math.max(48, Math.min(188, (availableHeight ?? height * 0.65) - displayedInputHeight - 78))
@@ -990,7 +993,7 @@ export function Composer({ sessionId, keyboardVisible, availableWidth, available
             textAlignVertical="top"
             scrollEnabled
             autoCorrect
-            style={[styles.input, { color: colors.text, height: displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
+            style={[styles.input, { color: colors.text, height: intrinsicDraft ? undefined : displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
           />
         </ComposerImagePaste>
         <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>

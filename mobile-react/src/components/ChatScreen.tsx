@@ -172,7 +172,7 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
           scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
           keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
         >
-          <Composer onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
+          <Composer inlineSideChat={paneSize != null} onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
         </ScrollView>
       </View>
     </View>
