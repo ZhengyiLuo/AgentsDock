@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
@@ -6,10 +6,13 @@ import { Check, ChevronDown, ChevronRight, Eraser, Plus, RefreshCw, Send, Square
 import { useSideChat } from '../hooks/useSideChat'
 import { t } from '../i18n'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
+import { COMPOSER_INPUT_MIN_HEIGHT, composerInputHeight, measuredComposerInputHeight } from '../lib/composer-input-size'
+import { COMPOSER_SEND_FACE_SIZE, COMPOSER_SHELL_PADDING, COMPOSER_TOOLBAR_TOUCH_SIZE } from '../lib/composer-toolbar-layout'
 import { sideQuestionLimit, type SyncedSideChat } from '../lib/side-chat'
 import { useAppStore } from '../store/useAppStore'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import { Text, TextInput } from './AppText'
+import { chatComposerStyles } from './chat-composer-styles'
 import { MarkdownContent } from './MarkdownContent'
 import { IconButton, SheetCloseButton } from './ui'
 import { WorkspaceDivider } from './WorkspaceDivider'
@@ -19,6 +22,8 @@ interface SideChatPane {
   minWidth: number
   maxWidth: number
   bottomInset: number
+  compactToolbar: boolean
+  inputMaxHeight: number
   onWidthChange: (width: number) => void
 }
 
@@ -133,15 +138,17 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   }
 
   const clearButton = <IconButton icon={Eraser} label="Clear side chat" testID="side-chat-clear" disabled={!canClear} onPress={confirmClear} />
+  const sendColor = pane && !canSend ? colors.muted : colors.onAccent
+  const sendIcon = submitting ? <ActivityIndicator size="small" color={sendColor} /> : <Send size={pane ? 17 : 16} color={sendColor} />
   const sendButton = (
     <Pressable testID="side-chat-send" accessibilityRole="button" accessibilityLabel={t('Send side question')}
       accessibilityState={{ disabled: !canSend, busy: submitting }} disabled={!canSend} onPress={() => { void send() }}
-      style={({ pressed }) => [styles.send, pane && styles.paneSend, { backgroundColor: colors.blue, opacity: !canSend ? 0.35 : pressed ? 0.65 : 1 }]}>
-      {submitting ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Send size={16} color={colors.onAccent} />}
+      style={({ pressed }) => [pane ? styles.paneSend : [styles.send, { backgroundColor: colors.blue }], { opacity: !pane && !canSend ? 0.35 : pressed ? 0.65 : 1 }]}>
+      {pane ? <View style={[styles.paneSendFace, { backgroundColor: canSend ? colors.blue : colors.raised }]}>{sendIcon}</View> : sendIcon}
       {!pane && <Text style={[styles.actionText, { color: colors.onAccent }]} localize>Send</Text>}
     </Pressable>
   )
-  const content = <>
+  const heading = <>
       <View style={[styles.header, pane && styles.paneHeader, { borderBottomColor: colors.border }]}>
         <View style={styles.headerCopy}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]} localize>Side chat</Text>
@@ -151,7 +158,13 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
         <SheetCloseButton label="Close side chat" testID="side-chat-close" onPress={close} />
       </View>
       {state.multiple && <SideChatTabs state={state} />}
-      <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} automaticOffset>
+    </>
+  const questionInput = <SideChatQuestionInput key={tabId ?? 'loading'} input={input} value={draft} onChangeText={setDraft}
+    autoFocus={inputFocused.current} onFocus={() => { inputFocused.current = true }} onBlur={() => { inputFocused.current = false }}
+    placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} editable={Boolean(tabId) && state.supported && state.available}
+    inputMaxHeight={pane?.inputMaxHeight} />
+  const limitNotice = tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null
+  const body = <>
         <SideChatHistory key={tabId ?? 'loading'} tabId={tabId} positions={historyPositions.current}>
           {(!pane || !exchanges.length) && <Text style={[styles.bodyText, { color: colors.muted }]} localize>Ask using this chat's native context without interrupting the main reply.</Text>}
           {(!pane || !exchanges.length) && <Text style={[styles.caption, { color: colors.muted }]} localize>Side replies may use tools in the same workspace.</Text>}
@@ -178,43 +191,62 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             <Text style={[styles.caption, { color: colors.muted }]} localize>Reload checks the server; it does not resend your question.</Text>
           </View> : null}
         </SideChatHistory>
-        <View style={[styles.composer, pane && { paddingBottom: Math.max(spacing.md, pane.bottomInset) }, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+        <View style={pane ? [styles.paneComposer, { paddingBottom: COMPOSER_SHELL_PADDING + pane.bottomInset }] : [styles.composer, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
           {running ? <View style={styles.runningRow}>
             {!pane && <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>The main chat keeps running. Closing this sheet does not stop the side reply.</Text>}
             <Pressable testID="side-chat-stop" accessibilityRole="button" accessibilityLabel={t('Stop side reply')} accessibilityState={{ disabled: !state.available || busy }} disabled={!state.available || busy} onPress={() => { void state.stop(running.request_id) }} style={({ pressed }) => [styles.stop, { borderColor: colors.controlBorder, opacity: !state.available || busy ? 0.35 : pressed ? 0.65 : 1 }]}>
               <Square size={14} color={colors.text} /><Text style={[styles.actionText, { color: colors.text }]} localize>Stop side reply</Text>
             </Pressable>
           </View> : null}
-          <View style={pane && styles.paneInputRow}>
-            <TextInput ref={input} testID="side-chat-question" key={tabId ?? 'loading'} autoFocus={inputFocused.current}
-            onFocus={() => { inputFocused.current = true }} onBlur={() => { inputFocused.current = false }}
-            accessibilityLabel="Side chat question" placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} value={draft} onChangeText={setDraft} multiline scrollEnabled
-            editable={Boolean(tabId) && state.supported && state.available} textAlignVertical="top" style={[styles.input, pane && styles.paneInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} placeholderTextColor={colors.muted} />
-            {pane && clearButton}
-            {pane && sendButton}
-          </View>
-          {tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null}
-          {!pane && <View style={styles.sendRow}>
-            <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>Replies are saved with this chat on the server.</Text>
-            {clearButton}
-            {sendButton}
-          </View>}
+          {pane ? <>
+            {limitNotice}
+            <View testID="side-chat-pane-composer-card" style={[chatComposerStyles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              {questionInput}
+              <View testID="side-chat-pane-toolbar" style={[chatComposerStyles.toolbar, pane.compactToolbar && chatComposerStyles.toolbarCompact, styles.paneActions]}>
+                {clearButton}
+                {sendButton}
+              </View>
+            </View>
+          </> : <>
+            {questionInput}
+            {limitNotice}
+            <View style={styles.sendRow}>
+              <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>Replies are saved with this chat on the server.</Text>
+              {clearButton}
+              {sendButton}
+            </View>
+          </>}
         </View>
-      </KeyboardAvoidingView>
     </>
   if (pane) return <View testID="side-chat-pane" onAccessibilityEscape={close}
     style={[styles.pane, { width: pane.width, backgroundColor: colors.background, borderLeftColor: colors.border }]}>
-    {content}
+    {heading}
+    <View style={styles.body}>{body}</View>
     <WorkspaceDivider testID="workspace-side-chat-divider" label="Resize side chat" edge="left"
       width={pane.width} minWidth={pane.minWidth} maxWidth={pane.maxWidth} onWidthChange={pane.onWidthChange} />
   </View>
   return <Modal visible animationType="slide" presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'} allowSwipeDismissal onRequestClose={close}>
     <SafeAreaProvider>
       <SafeAreaView testID="side-chat-sheet" accessibilityViewIsModal onAccessibilityEscape={close} style={[styles.sheet, { backgroundColor: colors.background }]} edges={['top', 'bottom', 'left', 'right']}>
-        {content}
+        {heading}
+        <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} automaticOffset>{body}</KeyboardAvoidingView>
       </SafeAreaView>
     </SafeAreaProvider>
   </Modal>
+}
+
+function SideChatQuestionInput({ input, inputMaxHeight, value, ...props }: Pick<ComponentProps<typeof TextInput>,
+  'autoFocus' | 'onFocus' | 'onBlur' | 'onChangeText' | 'placeholder' | 'editable'> & {
+  input: Ref<TextInput>; inputMaxHeight?: number; value: string
+}) {
+  const colors = usePalette()
+  const [height, setHeight] = useState(COMPOSER_INPUT_MIN_HEIGHT)
+  const inline = inputMaxHeight !== undefined
+  return <TextInput ref={input} testID="side-chat-question" {...props} value={value}
+    accessibilityLabel="Side chat question" multiline scrollEnabled textAlignVertical="top" placeholderTextColor={colors.muted}
+    onContentSizeChange={inline ? event => setHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height)) : undefined}
+    style={[inline ? [chatComposerStyles.input, { height: Math.min(composerInputHeight(value, height), inputMaxHeight), maxHeight: inputMaxHeight }]
+      : [styles.input, { backgroundColor: colors.background, borderColor: colors.border }], { color: colors.text }]} />
 }
 
 function SideChatTabs({ state }: { state: SideChatState }) {
@@ -380,9 +412,10 @@ const styles = StyleSheet.create({
   sheet: { flex: 1 },
   pane: { minHeight: 0, flexShrink: 0, borderLeftWidth: StyleSheet.hairlineWidth },
   paneHeader: { minHeight: 68, paddingLeft: spacing.lg, paddingRight: spacing.xs, paddingTop: spacing.xs, paddingBottom: spacing.xs },
-  paneInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs },
-  paneInput: { flex: 1, minWidth: 0 },
-  paneSend: { width: 44, minWidth: 44, paddingHorizontal: 0 },
+  paneComposer: { padding: COMPOSER_SHELL_PADDING, gap: spacing.sm, flexShrink: 0 },
+  paneActions: { justifyContent: 'flex-end' },
+  paneSend: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' },
+  paneSendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   tabsRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   tabs: { flex: 1, minWidth: 0 },

@@ -9,6 +9,7 @@ const chatScreen = fs.readFileSync(path.resolve('src/components/ChatScreen.tsx')
 const sidebar = fs.readFileSync(path.resolve('src/components/Sidebar.tsx'), 'utf8')
 const composer = fs.readFileSync(path.resolve('src/components/Composer.tsx'), 'utf8')
 const composerToolbarLayout = fs.readFileSync(path.resolve('src/lib/composer-toolbar-layout.ts'), 'utf8')
+const composerStyles = fs.readFileSync(path.resolve('src/components/chat-composer-styles.ts'), 'utf8')
 
 function callbackBody(name, nextName) {
   const start = appShell.indexOf(`const ${name} = useCallback`)
@@ -55,7 +56,7 @@ test('iOS composer corrects the app safe-area coordinate space without fallible 
   assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
   assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top \+ viewportTop : 0\}/)
   assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
-  assert.match(composer, /toolbar: \{ minHeight: 48, flexShrink: 0/)
+  assert.match(composerStyles, /toolbar: \{ minHeight: 48, flexShrink: 0/)
   assert.match(composerToolbarLayout, /COMPOSER_COMPACT_TOOLBAR_HEIGHT = 44/)
-  assert.match(composer, /toolbarCompact: \{ minHeight: COMPOSER_COMPACT_TOOLBAR_HEIGHT/)
+  assert.match(composerStyles, /toolbarCompact: \{ minHeight: COMPOSER_COMPACT_TOOLBAR_HEIGHT/)
 })

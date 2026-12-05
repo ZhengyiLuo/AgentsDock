@@ -25,7 +25,6 @@ import { client, useAppStore } from '../store/useAppStore'
 import { useLanguageStore } from '../store/useLanguageStore'
 import { translate } from '../i18n'
 import {
-  COMPOSER_INPUT_MAX_HEIGHT,
   COMPOSER_INPUT_MIN_HEIGHT,
   composerInputHeight,
   composerViewportLimits,
@@ -65,12 +64,9 @@ import {
   COMPOSER_CARD_MAX_HEIGHT,
   COMPOSER_COMPACT_BACKEND_SLOT_WIDTH,
   COMPOSER_COMPACT_TOOLBAR_GAP,
-  COMPOSER_COMPACT_TOOLBAR_HEIGHT,
-  COMPOSER_COMPACT_TOOLBAR_PADDING,
   COMPOSER_DENSE_BACKEND_SLOT_WIDTH,
   COMPOSER_DENSE_TOOLBAR_GAP,
   COMPOSER_DENSE_TOOLBAR_PADDING,
-  COMPOSER_EMPTY_CARD_MIN_HEIGHT,
   COMPOSER_SEND_FACE_SIZE,
   COMPOSER_SHELL_PADDING,
   COMPOSER_STOP_FACE_SIZE,
@@ -81,6 +77,7 @@ import {
 import { isBackendLocked } from '../lib/runtime-catalog'
 import { chatBackendChoice, chatBackendLabel, chatBackendSelection, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
+import { chatComposerStyles } from './chat-composer-styles'
 import type { AgentCrossChatRoute, AgentFile, Backend, ChatReference, ChatReferenceAction, FailedUpload, QueuedRunStatus, QueuedTurn, Session, TeamReference, UploadRef } from '../types'
 import { appendWelcomeExchange, isWelcomeSession } from '../lib/welcome-session'
 import { Text, TextInput } from './AppText'
@@ -2004,15 +2001,15 @@ const styles = StyleSheet.create({
   referenceLabel: { minWidth: 0, maxWidth: 114, flexShrink: 1, fontSize: 10.5, fontWeight: '700' },
   referenceWarning: { minHeight: 24, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4 },
   referenceWarningText: { minWidth: 0, flex: 1, fontSize: 10.5, lineHeight: 14, fontWeight: '600' },
-  composer: { maxHeight: COMPOSER_CARD_MAX_HEIGHT, minHeight: COMPOSER_EMPTY_CARD_MIN_HEIGHT, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  composer: chatComposerStyles.card,
   pasteRecovery: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   pasteRecoveryText: { flex: 1, ...typography.caption },
   pasteRecoveryAction: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   preparingImage: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
   attachmentMenuTrigger: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  input: { ...typography.body, minHeight: COMPOSER_INPUT_MIN_HEIGHT, maxHeight: COMPOSER_INPUT_MAX_HEIGHT, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  toolbar: { minHeight: 48, flexShrink: 0, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  toolbarCompact: { minHeight: COMPOSER_COMPACT_TOOLBAR_HEIGHT, paddingHorizontal: COMPOSER_COMPACT_TOOLBAR_PADDING, gap: COMPOSER_COMPACT_TOOLBAR_GAP },
+  input: chatComposerStyles.input,
+  toolbar: chatComposerStyles.toolbar,
+  toolbarCompact: chatComposerStyles.toolbarCompact,
   toolbarDense: { paddingHorizontal: COMPOSER_DENSE_TOOLBAR_PADDING, gap: COMPOSER_DENSE_TOOLBAR_GAP },
   toolbarActions: { flex: 1, minWidth: 0 },
   toolbarActionsContent: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

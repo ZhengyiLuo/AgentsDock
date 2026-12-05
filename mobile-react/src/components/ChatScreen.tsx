@@ -25,6 +25,8 @@ import { useFileViewer } from './file-viewer/FileViewerContext'
 import { SideChatSheet } from './SideChatSheet'
 import { useSideChatRail } from './WorkspaceSideChatRail'
 import { sideChatPaneSize } from '../lib/side-chat-layout'
+import { composerViewportLimits } from '../lib/composer-input-size'
+import { COMPOSER_SHELL_PADDING, isCompactComposerToolbar } from '../lib/composer-toolbar-layout'
 
 export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspace, onOpenChatWorkspaces, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; timelineRef?: Ref<TimelineHandle>; workspaceSheetOpen?: boolean; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
@@ -146,59 +148,59 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
       <ChatHeader workspace={workspace} onOpenChatWorkspaces={onOpenChatWorkspaces} onInspectCodexControls={inspectCodexControls} sessionId={sessionId} compact={compact} contentWidth={mainWidth} sidebarVisible={sidebarVisible} onToggleSidebar={onToggleSidebar} inlineInspectorAvailable={inlineInspectorAvailable} onBack={onBack} onOptions={onOptions} onSearch={onSearch} onFiles={() => { trackEvent('open_file_clicked'); dismissAppKeyboard(); openWorkspace(sessionId) }} onToggleInspector={onToggleInspector} onSetupServer={onSetupServer} />
       {!welcome && backend ? <RuntimeHealthNotice backend={backend} sessionId={sessionId} /> : null}
       </View>
-      <KeyboardAvoidingView
-            style={styles.body}
-            behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-            enabled={Platform.OS !== 'ios' || iosKeyboard.avoidanceEnabled}
-            // Expo's edge-to-edge Android root deliberately preserves the full
-            // window instead of applying adjustResize padding. Measure this
-            // chat body in screen coordinates and shrink it by the actual IME
-            // overlap so the absolute mobile pane cannot remain under the
-            // keyboard. iOS keeps its explicit, deterministic safe-area offset.
-            automaticOffset={Platform.OS === 'android'}
-            // App.tsx lays this view out below the top safe area, while iOS reports
-            // keyboard frames in full-screen coordinates. Correct that offset or
-            // the composer toolbar can remain underneath the keyboard on notched
-            // and Dynamic Island phones.
-            keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + viewportTop : 0}
-          >
-            <View testID="chat-available-body" style={styles.body} onLayout={event => {
-              const { width, height } = event.nativeEvent.layout
-              const next = { width: Math.floor(width), height: Math.floor(height) }
-              setBodySize(current => current?.width === next.width && current.height === next.height ? current : next)
-            }}>
-            <WorkspaceTranscriptSwipe index={workspace?.index ?? -1} count={workspace?.count ?? 0}
-              onStep={workspace?.onStep} style={styles.timeline}>
-              <Timeline ref={timelineRef} panelLayout={`${sidebarVisible}:${Boolean(rail?.open)}:${paneSize != null}:${Boolean(workspaceSheetOpen)}`} panelCovered={Boolean(rail?.open && !paneSize)} holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
-            </WorkspaceTranscriptSwipe>
-            <ScrollView testID="chat-interaction-shelves" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
-              onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setShelfHeight(current => current === value ? current : value) }}>
-            {!welcome ? <CodexInteractionShelf /> : null}
-            {!welcome ? <ClaudeInteractionShelf /> : null}
-            {!welcome ? <GeminiInteractionShelf sessionId={sessionId} /> : null}
-            </ScrollView>
-            <ScrollView
-              testID="chat-composer-dock"
-              style={[styles.composerDock, { maxHeight: bodyHeight == null ? undefined : Math.max(0, bodyHeight - shelfHeight) }]}
-              contentContainerStyle={{ paddingBottom: dockBottom }}
-              // Very short resized windows cannot fit the minimum input and
-              // touch toolbar together. Keep both reachable by scrolling.
-              scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
-              keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
-            >
-              <Composer onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
-            </ScrollView>
-            </View>
-      </KeyboardAvoidingView>
+      <View testID="chat-available-body" style={styles.body} onLayout={event => {
+        const { width, height } = event.nativeEvent.layout
+        const next = { width: Math.floor(width), height: Math.floor(height) }
+        setBodySize(current => current?.width === next.width && current.height === next.height ? current : next)
+      }}>
+        <WorkspaceTranscriptSwipe index={workspace?.index ?? -1} count={workspace?.count ?? 0}
+          onStep={workspace?.onStep} style={styles.timeline}>
+          <Timeline ref={timelineRef} panelLayout={`${sidebarVisible}:${Boolean(rail?.open)}:${paneSize != null}:${Boolean(workspaceSheetOpen)}`} panelCovered={Boolean(rail?.open && !paneSize)} holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
+        </WorkspaceTranscriptSwipe>
+        <ScrollView testID="chat-interaction-shelves" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
+          onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setShelfHeight(current => current === value ? current : value) }}>
+        {!welcome ? <CodexInteractionShelf /> : null}
+        {!welcome ? <ClaudeInteractionShelf /> : null}
+        {!welcome ? <GeminiInteractionShelf sessionId={sessionId} /> : null}
+        </ScrollView>
+        <ScrollView
+          testID="chat-composer-dock"
+          style={[styles.composerDock, { maxHeight: bodyHeight == null ? undefined : Math.max(0, bodyHeight - shelfHeight) }]}
+          contentContainerStyle={{ paddingBottom: dockBottom }}
+          // Very short resized windows cannot fit the minimum input and
+          // touch toolbar together. Keep both reachable by scrolling.
+          scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
+          keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
+        >
+          <Composer onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
+        </ScrollView>
+      </View>
     </View>
   )
   const content = (
-    <View style={[styles.workspace, { backgroundColor: colors.background }]}>
-      {main}
-      {/* A temporary health/validation loss must not discard the open draft.
-          The hook still gates every mutation on the current verified scope. */}
-      {!welcome && rail?.open ? <SideChatSheet key={sideChatScope} sessionId={sessionId} onClose={rail.close}
-        pane={paneSize ? { ...paneSize, bottomInset: dockBottom, onWidthChange: rail.setPreferredWidth } : undefined} /> : null}
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView
+        style={styles.body}
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        enabled={Platform.OS !== 'ios' || iosKeyboard.avoidanceEnabled}
+        // Both columns share one keyboard-adjusted bottom edge. On Android
+        // measure the pane in screen coordinates; iOS uses its safe-area origin.
+        automaticOffset={Platform.OS === 'android'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + viewportTop : 0}
+      >
+        <View style={styles.workspace}>
+          {main}
+          {/* Keep the open draft through transient health or validation loss. */}
+          {!welcome && rail?.open ? <SideChatSheet key={sideChatScope} sessionId={sessionId} onClose={rail.close}
+            pane={paneSize && mainWidth != null ? {
+              ...paneSize,
+              bottomInset: dockBottom,
+              compactToolbar: isCompactComposerToolbar((bodySize?.width ?? mainWidth) - 2 * COMPOSER_SHELL_PADDING),
+              inputMaxHeight: composerViewportLimits(paneSize.width, viewportHeight ?? bodyHeight ?? 0, composerKeyboardConstrained, composerBodyHeight).inputMaxHeight,
+              onWidthChange: rail.setPreferredWidth,
+            } : undefined} /> : null}
+        </View>
+      </KeyboardAvoidingView>
     </View>
   )
   if (welcome) return content
