@@ -1,10 +1,11 @@
 import { useCallback, useMemo, type ComponentType } from 'react'
-import { Linking, ScrollView, StyleSheet, Text as NativeText, View, type TextStyle } from 'react-native'
+import { Linking, StyleSheet, Text as NativeText, View, type TextStyle } from 'react-native'
 import MarkdownRenderer, { MarkdownIt, type ASTNode, type MarkdownProps, type RenderRules } from 'react-native-markdown-display'
 import { SvgXml } from 'react-native-svg'
 
 import type { ChatReference } from '../types'
 import { SelectableText } from './SelectableText'
+import { TranscriptHorizontalScroll as ScrollView } from './TranscriptHorizontalScroll'
 import { createMarkdownStyle, markdownTableColumnCount, markdownTableMinimumWidth } from '../lib/markdown'
 import { installMathMarkdown } from '../lib/math-markdown'
 import { stableMarkdownAst } from '../lib/markdown-ast'

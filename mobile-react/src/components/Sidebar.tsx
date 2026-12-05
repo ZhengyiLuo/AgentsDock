@@ -3,7 +3,7 @@ import { ActionSheetIOS, ActivityIndicator, Alert, FlatList, Image, Platform, Pr
 import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-controller'
 import { MenuView, type MenuAction, type MenuComponentRef } from '@expo/ui/community/menu'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
-import { ChevronDown, ChevronRight, FolderPlus, MoreHorizontal, Plus, Search, Server, Settings, X } from 'lucide-react-native'
+import { ChevronDown, ChevronRight, FolderPlus, Layers, MoreHorizontal, Plus, Search, Server, Settings, X } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppStore } from '../store/useAppStore'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
@@ -59,7 +59,7 @@ function sessionScopeIsCurrent(scope: ProfileScope, sessionId: string): boolean 
     && state.sessions.some(session => session.id === sessionId)
 }
 
-export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId, onAddServer, onManageServers, onSettings, onNewChat, onOpenChat }: {
+export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId, onAddServer, onManageServers, onSettings, onNewChat, onOpenChat, onEmptyWorkspaces }: {
   compact: boolean
   profiles: readonly ServerProfileListItem[]
   activeProfileId: string | null
@@ -69,6 +69,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   onSettings: () => void
   onNewChat: () => void
   onOpenChat?: () => void
+  onEmptyWorkspaces: () => void
 }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
@@ -438,7 +439,11 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
             <Server size={16} color={colors.onAccent} />
             <Text style={[styles.setupBannerText, { color: colors.onAccent }]} localize>Set up your server</Text>
           </Pressable>
-        </View> : query.trim() ? <Text style={[styles.emptySearch, { color: colors.muted }]}>{t(searchBusy ? 'Searching history…' : 'No matching chats')}</Text> : null}
+        </View> : query.trim() ? <Text style={[styles.emptySearch, { color: colors.muted }]}>{t(searchBusy ? 'Searching history…' : 'No matching chats')}</Text>
+          : !sessions.length ? <Pressable testID="empty-chat-workspaces" accessibilityRole="button" accessibilityLabel={t('Browse all workspaces')}
+            onPress={() => { if (profileScopeCanNavigate(profileScope)) onEmptyWorkspaces() }} style={styles.emptyWorkspaces}>
+            <Layers size={16} color={colors.muted} /><Text style={{ color: colors.text }} localize>Browse all workspaces</Text>
+          </Pressable> : null}
         renderItem={({ item }) => item.kind === 'header' ? <FolderHeader
           item={item}
           profileScope={profileScope}
@@ -818,6 +823,7 @@ const styles = StyleSheet.create({
   searchRetryText: { ...typography.label, fontWeight: fontWeight.semibold },
   chatList: { flex: 1 },
   list: { flexGrow: 1, paddingHorizontal: spacing.sm, paddingBottom: spacing.xl },
+  emptyWorkspaces: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
   emptySearch: { ...typography.body, textAlign: 'center', padding: spacing.xl },
   folderHeaderShell: { minHeight: 44, flexDirection: 'row', alignItems: 'stretch' },
   header: { minHeight: 44, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

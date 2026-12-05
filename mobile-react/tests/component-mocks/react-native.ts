@@ -7,6 +7,17 @@ export const Text = 'Text'
 export const TextInput = 'TextInput'
 export const Pressable = 'Pressable'
 export const ScrollView = 'ScrollView'
+export const KeyboardAvoidingView = 'KeyboardAvoidingView'
+
+export function FlatList({ data, renderItem, keyExtractor, ListEmptyComponent }: {
+  data: unknown[]
+  renderItem: (options: { item: unknown; index: number }) => React.ReactNode
+  keyExtractor: (item: unknown) => string
+  ListEmptyComponent?: React.ReactNode
+}) {
+  return createElement('FlatList', null, data.length ? data.map((item, index) =>
+    createElement('ListItem', { key: keyExtractor(item) }, renderItem({ item, index }))) : ListEmptyComponent)
+}
 export const Switch = 'Switch'
 export const ActivityIndicator = 'ActivityIndicator'
 export const Image = 'Image'
@@ -32,6 +43,13 @@ export const StyleSheet = {
 export const useColorScheme = () => 'dark'
 export const useWindowDimensions = () => ({ width: 390, height: 844, scale: 3, fontScale: 1 })
 export const Keyboard = { dismiss() {} }
+
+type SheetCall = { options: import('react-native').ActionSheetIOSOptions; select: (index: number) => void }
+export const ActionSheetIOS = {
+  last: undefined as SheetCall | undefined,
+  showActionSheetWithOptions(options: SheetCall['options'], select: SheetCall['select']) { this.last = { options, select } },
+}
+export const findNodeHandle = (node: unknown) => node ? 73 : null
 export const Linking = { async openURL(_url: string) {} }
 export const Appearance = { setColorScheme(_scheme: string) {}, getColorScheme() { return 'dark' } }
 export const TurboModuleRegistry = { get(_name: string) { return null }, getEnforcing(_name: string) { return {} } }

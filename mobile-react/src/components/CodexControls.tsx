@@ -57,13 +57,14 @@ import type {
 import { Text, TextInput } from './AppText'
 import { CodexInteractionCard } from './CodexInteractionShelf'
 import { CodexGoalEditor } from './CodexGoalBar'
+import type { ProviderMenuTrigger } from './ChatWorkspaceMenu'
 import { codexStatusLabel, useCodexRuntime } from './CodexRuntimeContext'
 import { IconButton, SheetCloseButton } from './ui'
 
 type NoticeTone = 'success' | 'warning'
 type ChoiceOption = RuntimeOption & { disabled?: boolean }
 
-export function CodexStatusButton({ compact }: { compact: boolean }) {
+export function CodexStatusButton({ compact, renderMenu }: { compact: boolean; renderMenu?: ProviderMenuTrigger }) {
   const colors = usePalette()
   const { supported, loading, runtime, session, error, scopeKey } = useCodexRuntime()
   const lifecycleActive = useAppStore(state => session ? state.activeSessionIds.has(session.id) : false)
@@ -74,18 +75,19 @@ export function CodexStatusButton({ compact }: { compact: boolean }) {
     setOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
   }, [open, supported])
-  if (!supported) return null
+  if (!supported) return renderMenu?.() ?? null
   const pending = runtime?.pending_interactions.length ?? 0
   const { tone, label } = codexControlsPresentation({ runtime, loading, error, lifecycleActive })
   const accent = tone === 'waiting' ? colors.orange : tone === 'error' ? colors.red : tone === 'active' ? colors.green : colors.muted
+  const openControls = () => { setOpen(true); requestAnimationFrame(dismissAppKeyboard) }
   const close = () => { setOpen(false); requestAnimationFrame(dismissAppKeyboard) }
   return (
     <>
-      <Pressable
+      {renderMenu ? renderMenu(openControls, label) : <Pressable
         testID="codex-status"
         accessibilityRole="button"
         accessibilityLabel={`Codex controls: ${label}`}
-        onPress={() => { setOpen(true); requestAnimationFrame(dismissAppKeyboard) }}
+        onPress={openControls}
         style={({ pressed }) => [
           styles.statusButton,
           compact && styles.statusButtonCompact,
@@ -95,7 +97,7 @@ export function CodexStatusButton({ compact }: { compact: boolean }) {
         {loading ? <ActivityIndicator size="small" color={accent} /> : <Bot size={17} color={accent} />}
         {!compact ? <Text style={[styles.statusButtonText, { color: colors.text }]} numberOfLines={1} localize>Codex · {label}</Text> : null}
         {pending ? <View style={[styles.badge, { backgroundColor: colors.orange }]}><Text style={styles.badgeText}>{pending}</Text></View> : null}
-      </Pressable>
+      </Pressable>}
       {open ? <CodexControlsSheet visible onClose={close} /> : null}
     </>
   )

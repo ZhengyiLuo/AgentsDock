@@ -10,8 +10,11 @@ import {
   shouldShowInitialTimelineLoading,
   shouldShowTimelineLatest,
   timelineMaintainVisiblePosition,
+  timelineBookmarkTarget,
   timelineRowSequenceRange,
   timelineTargetIsRepresented,
+  timelineReadingPosition,
+  timelineRestoredRowOffset,
   timelineTargetRowIndex,
 } from './timeline-history-navigation'
 
@@ -121,5 +124,48 @@ assert.equal(
   SEARCH_TIMELINE_MAINTAIN_VISIBLE_POSITION,
   'detached search windows must not let bottom anchoring displace the selected result',
 )
+
+const resizedRows = ['first', 'long', 'last'].map(key => ({ key }))
+const originalLayouts = [{ y: 0, height: 100 }, { y: 100, height: 800 }, { y: 900, height: 100 }]
+const reading = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 2 }, i => originalLayouts[i], 700)
+assert.deepEqual(reading, { kind: 'row', key: 'long', fraction: 0.75, offsetInRow: 600 })
+const prepended = [{ key: 'older' }, ...resizedRows]
+const resized = [{ y: 0, height: 110 }, { y: 110, height: 110 }, { y: 220, height: 500 }, { y: 720, height: 100 }]
+const layoutAt = (index: number) => resized[index]
+assert.equal(timelineRestoredRowOffset(reading!, prepended, layoutAt, 12), 607,
+  'keep the same portion of the top message when it rewraps and earlier messages are inserted')
+assert.equal(timelineRestoredRowOffset(reading!, [{ key: 'other' }], layoutAt, 0), null)
+const belowHeader = timelineReadingPosition(resizedRows, { startIndex: 0, endIndex: 1 }, i => originalLayouts[i], -12)!
+assert.equal(timelineRestoredRowOffset(belowHeader, resizedRows, i => originalLayouts[i], 12), 0)
+assert.equal(timelineReadingPosition([], { startIndex: 0, endIndex: 0 }, () => undefined, 0), null)
+
+// A same-width remount can measure a partially clipped row differently.
+// The first measured row boundary stays at the identical screen coordinate.
+const measured = originalLayouts.map(layout => ({ ...layout, isHeightMeasured: true }))
+const captured = timelineReadingPosition(resizedRows, { startIndex: 1, endIndex: 2 },
+  i => measured[i], 700, { width: 382, height: 480 })!
+assert.deepEqual(captured.nativePoint, { width: 382, key: 'last', offset: -200 })
+const remeasured = [{ y: 0, height: 100 }, { y: 100, height: 810 }, { y: 910, height: 100 }]
+const sameWidth = timelineBookmarkTarget(captured, resizedRows, 382)
+assert.equal(timelineRestoredRowOffset(captured, resizedRows, i => remeasured[i], 0, sameWidth), 710)
+const rotated = timelineBookmarkTarget(captured, prepended, 640)
+assert.equal(timelineRestoredRowOffset(captured, prepended, layoutAt, 12, rotated), 607)
+assert.equal(timelineBookmarkTarget(captured, resizedRows.slice(0, 2), 382).index, 1,
+  'a deleted boundary can still restore the partially visible reading row')
+const tall = timelineReadingPosition(resizedRows, { startIndex: 1, endIndex: 1 }, i => measured[i],
+  200, { width: 382, height: 480 })!
+const tallTarget = timelineBookmarkTarget(tall, resizedRows, 382)
+assert.equal(timelineRestoredRowOffset(tall, resizedRows, i => remeasured[i], 0, tallTarget), 200,
+  'a viewport-filling row retains its original pixel offset at the same width')
+
+// The rendered range can be ahead of a native fling or behind a large jump.
+const flingRows = Array.from({ length: 90 }, (_, index) => ({ key: `row-${index}` }))
+const flingLayout = (index: number) => ({ y: index * 100, height: 94 })
+for (const range of [{ startIndex: 88, endIndex: 89 }, { startIndex: 74, endIndex: 80 }]) {
+  assert.deepEqual(timelineReadingPosition(flingRows, range, flingLayout, 8125),
+    { kind: 'row', key: 'row-81', offsetInRow: 25, fraction: 25 / 94 })
+}
+assert.deepEqual(timelineReadingPosition(flingRows, { startIndex: 88, endIndex: 89 }, flingLayout, 8198),
+  { kind: 'row', key: 'row-82', offsetInRow: -2, fraction: 0 }, 'preserve a real separator gap')
 
 console.log('timeline history navigation tests passed')

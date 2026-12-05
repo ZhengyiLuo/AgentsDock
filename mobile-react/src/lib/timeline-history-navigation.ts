@@ -19,10 +19,87 @@ export const SEARCH_TIMELINE_MAINTAIN_VISIBLE_POSITION = {
   disabled: true,
 } as const
 
-export function timelineMaintainVisiblePosition(searchTargetAlignmentLocked: boolean) {
+const BOOKMARK_TIMELINE_MAINTAIN_VISIBLE_POSITION = { autoscrollToBottomThreshold: -1 } as const
+
+export function timelineMaintainVisiblePosition(searchTargetAlignmentLocked: boolean, reopeningBookmark = false) {
   return searchTargetAlignmentLocked
     ? SEARCH_TIMELINE_MAINTAIN_VISIBLE_POSITION
-    : LIVE_TIMELINE_MAINTAIN_VISIBLE_POSITION
+    : reopeningBookmark ? BOOKMARK_TIMELINE_MAINTAIN_VISIBLE_POSITION : LIVE_TIMELINE_MAINTAIN_VISIBLE_POSITION
+}
+
+export type TimelineReadingPosition =
+  | { kind: 'latest' }
+  | { kind: 'row'; key: string; fraction: number; offsetInRow: number; nativePoint?: { width: number; key: string; offset: number } }
+
+// Anchor the text at the top of the viewport. A negative offset preserves the
+// visible part of the list header or the gap before the next row.
+export function timelineReadingPosition(
+  rows: readonly { key: string }[],
+  visible: { startIndex: number; endIndex: number },
+  layoutAt: (index: number) => { y: number; height: number; isHeightMeasured?: boolean } | undefined,
+  viewportTop: number,
+  viewport?: { width: number; height: number },
+): Extract<TimelineReadingPosition, { kind: 'row' }> | null {
+  const anchor = (index: number, layout: { y: number; height: number }) => {
+    const offsetInRow = viewportTop - layout.y
+    const position = { kind: 'row' as const, key: rows[index]!.key, fraction: Math.max(0, offsetInRow / layout.height), offsetInRow }
+    if (!viewport) return position
+    // A measured row boundary is a stable screen landmark. Virtualized rows
+    // above it can have different estimated heights when reopened from the top.
+    for (let i = index; i < rows.length; i++) {
+      const cell = layoutAt(i)
+      if (!cell || cell.y >= viewportTop + viewport.height) break
+      if (cell.isHeightMeasured && cell.y >= viewportTop) {
+        return { ...position, nativePoint: { width: viewport.width, key: rows[i]!.key, offset: viewportTop - cell.y } }
+      }
+    }
+    // A single tall row can cover the entire viewport.
+    return { ...position, nativePoint: { width: viewport.width, key: position.key, offset: offsetInRow } }
+  }
+  // FlashList's predicted visible indices can disagree with UIKit's offset
+  // during a fling. Accept a negative offset only in the first-item header
+  // or a gap actually bounded by the previous row.
+  for (let index = Math.max(0, visible.startIndex); index <= Math.min(rows.length - 1, visible.endIndex); index++) {
+    const layout = layoutAt(index)
+    if (!layout || layout.height <= 0 || viewportTop >= layout.y + layout.height) continue
+    if (viewportTop < layout.y && index > 0) {
+      const previous = layoutAt(index - 1)
+      if (!previous || previous.height <= 0 || viewportTop < previous.y + previous.height) break
+    }
+    return anchor(index, layout)
+  }
+  // The projected range missed the viewport. Use the first row whose bottom
+  // crosses the actual offset. Incomplete layout information is not a bookmark.
+  let low = 0
+  let high = rows.length - 1
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2)
+    const layout = layoutAt(middle)
+    if (!layout || layout.height <= 0) return null
+    if (viewportTop >= layout.y + layout.height) low = middle + 1
+    else high = middle - 1
+  }
+  const layout = low < rows.length ? layoutAt(low) : undefined
+  return layout && layout.height > 0 ? anchor(low, layout) : null
+}
+
+export function timelineBookmarkTarget(position: Extract<TimelineReadingPosition, { kind: 'row' }>,
+  rows: readonly { key: string }[], width: number) {
+  const point = position.nativePoint
+  if (point && Math.abs(point.width - width) < 2) {
+    const index = rows.findIndex(row => row.key === point.key)
+    if (index >= 0) return { index, pixelOffset: point.offset }
+  }
+  return { index: rows.findIndex(row => row.key === position.key), pixelOffset: null }
+}
+
+export function timelineRestoredRowOffset(position: Extract<TimelineReadingPosition, { kind: 'row' }>,
+  rows: readonly { key: string }[], layoutAt: (index: number) => { y: number; height: number } | undefined,
+  firstItemOffset: number, target = timelineBookmarkTarget(position, rows, 0)) {
+  const layout = target.index >= 0 ? layoutAt(target.index) : undefined
+  if (!layout || layout.height <= 0) return null
+  const delta = target.pixelOffset ?? (position.offsetInRow < 0 ? position.offsetInRow : position.fraction * layout.height)
+  return Math.max(0, firstItemOffset + layout.y + delta)
 }
 
 /**
