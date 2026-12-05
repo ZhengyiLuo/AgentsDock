@@ -70,7 +70,7 @@ import { normalizeServerURL } from '../lib/format'
 import { isUserQueuedTurn } from '../lib/queue'
 import { createUploadFormData } from '../lib/upload-form'
 import { teamNetworkRequestPath } from '../lib/team-network'
-import { isSideChatIdentifier, parseSyncedSideChat, parseSyncedSideChats, validateSideQuestionInput, SIDE_CHAT_MAX_RESPONSE_BYTES, type SideQuestionInput, type SyncedSideChat } from '../lib/side-chat'
+import { isSideChatIdentifier, parseSyncedSideChat, parseSyncedSideChats, validateSideQuestionInput, SIDE_CHAT_MAX_RESPONSE_BYTES, type SideChatDeleteScope, type SideQuestionInput, type SyncedSideChat } from '../lib/side-chat'
 
 interface SessionResponse {
   session: Session
@@ -429,6 +429,16 @@ export class AgentServerClient {
       throw new Error('side_question_invalid_response')
     }
     return result
+  }
+  async removeSyncedSideChat(sessionId: string, sideChatId: string, scope?: SideChatDeleteScope): Promise<SyncedSideChat[]> {
+    if (!isSideChatIdentifier(sideChatId) || (scope !== undefined && scope !== 'local' && scope !== 'provider')) {
+      throw new Error('side_question_invalid_request')
+    }
+    const route = `side-chats/${encodeURIComponent(sideChatId)}/conversation${scope ? `/${scope}` : ''}`
+    const result = await this.syncedSideChatRequest(sessionId, route, { method: 'DELETE' }, 200)
+    const remaining = parseSyncedSideChats(result, sessionId)
+    if (remaining.some(chat => chat.side_chat_id === sideChatId)) throw new Error('side_question_invalid_response')
+    return remaining
   }
   async clearSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
     if (!isSideChatIdentifier(sideChatId)) throw new Error('side_question_invalid_request')

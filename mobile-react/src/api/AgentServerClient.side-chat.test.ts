@@ -183,3 +183,31 @@ await test('collection, create, per-tab reads and cancellation use the same nati
   assert.deepEqual(paths, ['GET side-chats', 'POST side-chats', 'GET side-chats/new-tab',
     'DELETE side-chat/requests/request?side_chat_id=new-tab', 'GET side-chats/wrong-tab'])
 })
+
+await test('remove targets one conversation with exactly the requested deletion scope and validates its acknowledgement', async () => {
+  const paths: string[] = []
+  const collection = { session_id: 'chat-a', side_chats: [snapshot] }
+  let result: unknown = collection
+  await wire((req, res) => {
+    assert.equal(req.method, 'DELETE')
+    assert.equal(req.headers['x-agentsdock-token'], 'fixture-only-token')
+    paths.push(req.url!)
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(result))
+  }, async client => {
+    for (const scope of [undefined, 'local', 'provider'] as const) {
+      assert.deepEqual(await client.removeSyncedSideChat('chat-a', 'side-b', scope), [snapshot])
+    }
+    result = { ...collection, session_id: 'different' }
+    await assert.rejects(client.removeSyncedSideChat('chat-a', 'side-b', 'local'), /invalid_response/)
+    result = collection
+    await assert.rejects(client.removeSyncedSideChat('chat-a', 'side-a'), /invalid_response/)
+    await assert.rejects(client.removeSyncedSideChat('bad/id', 'side-b'), /invalid_request/)
+    await assert.rejects(client.removeSyncedSideChat('chat-a', '../side-b'), /invalid_request/)
+    // Exercise type-unsafe runtime callers as well.
+    await assert.rejects(client.removeSyncedSideChat('chat-a', 'side-b', 'all' as 'local'), /invalid_request/)
+  })
+  const prefix = '/gateway/api/sessions/chat-a/side-chats/'
+  assert.deepEqual(paths, ['side-b/conversation', 'side-b/conversation/local', 'side-b/conversation/provider',
+    'side-b/conversation/local', 'side-a/conversation'].map(path => prefix + path))
+})
