@@ -17,6 +17,8 @@ const health = {
 const document = (revision = 1, session = 'chat-a', side = 'side-a'): SyncedSideChat => ({
   session_id: session, side_chat_id: side, revision, last_request_id: null, exchanges: [],
 })
+const deleteCapabilities = { ...health, capabilities: { side_questions: { ...health.capabilities.side_questions,
+  multiple: true, delete_conversation: true, delete_scope: true, delete_codex_thread: true } } }
 const deferred = <T,>() => {
   let resolve!: (value: T) => void
   let reject!: (error: unknown) => void
@@ -88,6 +90,69 @@ test('hidden and unsupported views perform no reads, subscriptions, or mutations
   assert.equal(current.supported, false)
   assert.deepEqual(api.calls, { reads: [], submits: [], stops: [], clears: [] })
   assert.equal(api.observers.size, 0)
+})
+
+test('remove preserves sibling drafts, user selection and subsequent list state across a stale read', async () => {
+  const api = transport()
+  const initial = ['one', 'two', 'three', 'four'].map(id => ({ ...document(1, 'chat-a', id), conversation_id: 'tab_' + id }))
+  let chats = initial
+  const oldRead = deferred<SyncedSideChat[]>(), deleting = deferred<SyncedSideChat[]>()
+  let deferRead = false
+  const requests: unknown[] = []
+  api.connection.listSyncedSideChats = async () => deferRead ? oldRead.promise : chats
+  api.connection.readSyncedSideChat = async (_session, id) => chats.find(chat => chat.side_chat_id === id)!
+  api.connection.removeSyncedSideChat = async (...args) => { requests.push(args); return deleting.promise }
+  useAppStore.setState({ health: deleteCapabilities })
+  await render()
+  await act(async () => current.select('two'))
+  current.drafts.set('two', 'discard on confirmation')
+  current.drafts.set('three', 'keep this')
+  let refresh!: Promise<void>, remove!: Promise<boolean>
+  deferRead = true
+  await act(async () => { refresh = current.refresh() })
+  await act(async () => { remove = current.remove('two', 'local') })
+  assert.equal(current.removingId, 'two')
+  assert.equal(await current.remove('two', 'local'), false)
+  await act(async () => current.select('four'))
+  chats = initial.filter(chat => chat.side_chat_id !== 'two')
+  await act(async () => { deleting.resolve(chats); assert.equal(await remove, true) })
+  deferRead = false
+  await act(async () => { oldRead.resolve(initial); await refresh })
+  assert.deepEqual(requests, [['chat-a', 'two', 'local']])
+  assert.equal(current.selectedId, 'four')
+  assert.deepEqual(current.chats, chats)
+  assert.equal(current.drafts.has('two'), false)
+  assert.equal(current.drafts.get('three'), 'keep this')
+  await act(async () => {
+    api.connection.removeSyncedSideChat = async () => [initial[0], initial[2]]
+    assert.equal(await current.remove('four', 'local'), true)
+  })
+  assert.equal(current.selectedId, 'three')
+})
+
+test('a lost scoped acknowledgement rechecks the original ID and leaves a fresh last tab', async () => {
+  const api = transport(), first = document(), fresh = document(0, 'chat-a', 'replacement')
+  let chats = [first], count = 0
+  api.connection.listSyncedSideChats = async () => chats
+  api.connection.removeSyncedSideChat = async (_session, id, scope) => {
+    assert.equal(id, first.side_chat_id); assert.equal(scope, 'local')
+    count++
+    chats = [fresh]
+    if (count === 1) throw Error('lost acknowledgement')
+    return chats
+  }
+  useAppStore.setState({ health: deleteCapabilities })
+  await render()
+  current.drafts.set(first.side_chat_id, 'old draft')
+  await act(async () => { assert.equal(await current.remove(first.side_chat_id, 'local'), true) })
+  assert.equal(count, 2)
+  assert.equal(current.selectedId, fresh.side_chat_id)
+  assert.equal(current.drafts.size, 0)
+  const stale = current.remove
+  await act(async () => useAppStore.setState({ health: { ...deleteCapabilities, capabilities: {
+    side_questions: { ...deleteCapabilities.capabilities.side_questions, delete_scope: false } } } }))
+  assert.equal(await stale(fresh.side_chat_id, 'local'), false)
+  assert.equal(count, 2)
 })
 
 test('initial live mount reads once; only own newer invalidations refresh', async () => {

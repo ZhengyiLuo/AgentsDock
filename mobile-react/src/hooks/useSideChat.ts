@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { AppState as NativeAppState } from 'react-native'
 import { client, useAppStore } from '../store/useAppStore'
-import { sideChatSupported, sideQuestionLimit } from '../lib/side-chat'
+import { sideChatSupported, sideQuestionLimit, type SideChatDeleteScope } from '../lib/side-chat'
 import { SideChatCollectionController, type SideChatSelection } from '../lib/side-chat-collection'
 
 // Keep selection and uncertain request IDs when the sheet closes. Histories
@@ -40,6 +40,10 @@ export function useSideChat(sessionId: string, visible: boolean) {
   }, [connection, ownerKey])
   const supported = sideChatSupported(health, backend)
   const multiple = supported && health?.capabilities?.side_questions?.multiple === true
+  const capability = health?.capabilities?.side_questions
+  const canRemove = multiple && capability?.delete_conversation === true
+  const scopedRemove = capability?.delete_scope === true
+  const removesCodexHistory = backend === 'codex' && capability?.delete_codex_thread === true
   const available = Boolean(visible && supported && profileId && selected === sessionId
     && connected && !connecting && !switching && !adopting && connection.isValidated)
   const limit = sideQuestionLimit(health)
@@ -78,9 +82,16 @@ export function useSideChat(sessionId: string, visible: boolean) {
   }, [available, controller, syncStatus])
 
   return {
-    ...state, supported, available, multiple, drafts: memory.drafts,
+    ...state, supported, available, multiple, canRemove, scopedRemove, removesCodexHistory, drafts: memory.drafts,
     offline: !health || !connected || connecting || Boolean(switching) || adopting || !connection.isValidated,
     refresh: controller.refresh, create: controller.create, select: controller.select,
+    remove: (id: string, scope?: SideChatDeleteScope) => {
+      const live = useAppStore.getState().health?.capabilities?.side_questions
+      if (!canRemove || live?.delete_conversation !== true || scopedRemove !== (live.delete_scope === true)
+        || removesCodexHistory !== (backend === 'codex' && live.delete_codex_thread === true)
+        || scopedRemove !== Boolean(scope) || (scope === 'provider' && !removesCodexHistory)) return Promise.resolve(false)
+      return controller.remove(id, scope)
+    },
     submit: (question: string) => controller.activeConversation(state.selectedId)?.submit(question) ?? Promise.resolve(false),
     stop: (requestId: string) => controller.activeConversation(state.selectedId)?.stop(requestId) ?? Promise.resolve(),
     clear: () => controller.activeConversation(state.selectedId)?.clear() ?? Promise.resolve(),

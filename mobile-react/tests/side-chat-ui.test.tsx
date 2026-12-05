@@ -50,9 +50,54 @@ beforeEach(() => {
   useAppearanceStore.setState({ preference: 'dark' })
   state = { supported: true, available: true, offline: false, loading: false, mutating: false, error: null, snapshot,
     multiple: false, chats: [snapshot], selectedId: null, creating: false, drafts: new Map(), select: () => {}, create: async () => {},
+    canRemove: false, scopedRemove: false, removesCodexHistory: false, removingId: null, remove: async () => false,
     refresh: async () => { refreshes++ }, submit: async question => { questions.push(question); return true }, stop: async id => { stops.push(id) }, clear: async () => { clears++ } }
 })
 afterEach(async () => { for (const tree of mounted.splice(0)) await act(async () => { tree.unmount() }) })
+
+test('only the active tab offers Remove; cancelling keeps its draft and changing tabs dismisses confirmation', async () => {
+  const second = { ...snapshot, side_chat_id: 'second' }
+  const removed: unknown[] = []
+  state = { ...state, multiple: true, chats: [snapshot, second], selectedId: 'side-a', canRemove: true, scopedRemove: true,
+    remove: async (id, scope) => { removed.push([id, scope]); return true } }
+  const tree = await mount()
+  await type(tree, 'keep this draft')
+  assert.equal(node(tree, 'side-chat-remove').props.accessibilityLabel, 'Remove Chat 1')
+  await press(tree, 'side-chat-remove')
+  await press(tree, 'side-chat-remove-cancel')
+  assert.equal(node(tree, 'side-chat-question').props.value, 'keep this draft')
+  assert.deepEqual(removed, [])
+  await press(tree, 'side-chat-remove')
+  await update(tree, { selectedId: 'second', snapshot: second })
+  assert.equal(nodes(tree, 'side-chat-remove-confirm').length, 0)
+  assert.equal(node(tree, 'side-chat-remove').props.accessibilityLabel, 'Remove Chat 2')
+  await press(tree, 'side-chat-remove')
+  assert.equal(nodes(tree, 'side-chat-remove-provider').length, 0)
+  await press(tree, 'side-chat-remove-confirm')
+  assert.deepEqual(removed, [['second', 'local']])
+  assert.equal(clears, 0)
+})
+
+test('running Codex side chat defaults to local removal and provider history requires opt-in', async () => {
+  const live = { ...snapshot, exchanges: [running] }
+  const scopes: unknown[] = []
+  state = { ...state, multiple: true, chats: [live], snapshot: live, selectedId: live.side_chat_id, canRemove: true,
+    scopedRemove: true, removesCodexHistory: true, remove: async (_id, scope) => { scopes.push(scope); return true } }
+  const tree = await mount()
+  await press(tree, 'side-chat-remove')
+  assert.match(JSON.stringify(node(tree, 'side-chat-remove-notice').props.children[0].props.children), /Stop the reply and remove Chat 1/)
+  assert.equal(node(tree, 'side-chat-remove-provider').props.accessibilityState.checked, false)
+  await press(tree, 'side-chat-remove-confirm')
+  await press(tree, 'side-chat-remove')
+  await press(tree, 'side-chat-remove-provider')
+  assert.match(JSON.stringify(tree.toJSON()), /including its Codex subagents/)
+  await press(tree, 'side-chat-remove-confirm')
+  assert.deepEqual(scopes, ['local', 'provider'])
+  await update(tree, { canRemove: false })
+  await press(tree, 'side-chat-remove')
+  assert.equal(nodes(tree, 'side-chat-remove-confirm').length, 0)
+  assert.match(JSON.stringify(tree.toJSON()), /Update AgentsServer to remove side chats/)
+})
 
 test('empty panel is explicit about native context; typing invokes no network action', async () => {
   const tree = await mount()

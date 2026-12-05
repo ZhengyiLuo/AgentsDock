@@ -35,11 +35,14 @@ export interface SideChatActivityItem {
   tool?: string
 }
 
+export type SideChatDeleteScope = 'local' | 'provider'
+
 export interface SyncedSideChat {
   session_id: string
   side_chat_id: string
   revision: number
   conversation_id?: string
+  has_codex_forks?: boolean
   created_at?: string
   last_request_id: string | null
   model?: string
@@ -103,6 +106,7 @@ export function parseSyncedSideChat(value: unknown, sessionId: string): SyncedSi
     || !Number.isSafeInteger(chat.revision) || chat.revision! < 0
     || (chat.last_request_id !== null && !isSideChatIdentifier(chat.last_request_id)) || !Array.isArray(chat.exchanges)
     || [chat.model, chat.effort, chat.created_at].some(item => item !== undefined && typeof item !== 'string')
+    || (chat.has_codex_forks !== undefined && typeof chat.has_codex_forks !== 'boolean')
     || (chat.conversation_id !== undefined && (typeof chat.conversation_id !== 'string' || !/^[a-zA-Z0-9_-]{1,133}$/.test(chat.conversation_id)))) {
     throw new Error('side_question_invalid_response')
   }

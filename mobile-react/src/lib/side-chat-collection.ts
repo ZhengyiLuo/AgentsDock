@@ -1,9 +1,10 @@
 import { newSideChatRequestId, SideChatController, type SideChatPendingReceipt, type SideChatState, type SideChatTransport } from './side-chat-controller'
-import type { SyncedSideChat } from './side-chat'
+import type { SideChatDeleteScope, SyncedSideChat } from './side-chat'
 
 export interface SideChatCollectionTransport extends SideChatTransport {
   listSyncedSideChats(sessionId: string): Promise<SyncedSideChat[]>
   createSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat>
+  removeSyncedSideChat(sessionId: string, sideChatId: string, scope?: SideChatDeleteScope): Promise<SyncedSideChat[]>
 }
 
 export interface SideChatSelection {
@@ -17,10 +18,11 @@ export interface SideChatCollectionState extends SideChatState {
   chats: SyncedSideChat[]
   selectedId: string | null
   creating: boolean
+  removingId: string | null
 }
 
 const emptyState: SideChatCollectionState = {
-  snapshot: null, loading: false, mutating: false, error: null, chats: [], selectedId: null, creating: false,
+  snapshot: null, loading: false, mutating: false, error: null, chats: [], selectedId: null, creating: false, removingId: null,
 }
 const chatKey = (chat: SyncedSideChat) => chat.conversation_id ?? chat.side_chat_id
 
@@ -34,6 +36,7 @@ export class SideChatCollectionController {
   private membershipVersion = 0
   private collectionError: string | null = null
   private creating = false
+  private removingId: string | null = null
   private batch = false
   private active = false
   private epoch = 0
@@ -53,6 +56,7 @@ export class SideChatCollectionController {
     this.state = { ...(selected || emptyState),
       chats: Array.from(this.entries.values()).flatMap(entry => entry.getSnapshot().snapshot ?? []),
       selectedId: selected?.snapshot?.side_chat_id ?? null, creating: this.creating,
+      removingId: this.removingId,
       loading: Boolean(selected?.loading || (!selected && this.listRead)),
       error: this.collectionError ?? selected?.error ?? null,
     }
@@ -75,7 +79,7 @@ export class SideChatCollectionController {
     }
   }
   activeConversation(id: string | null): SideChatController | undefined {
-    if (!this.current() || !this.selected || !id) return
+    if (!this.current() || !this.selected || !id || this.removingId === id) return
     const entry = this.entries.get(this.selected)
     return entry?.getSnapshot().snapshot?.side_chat_id === id ? entry : undefined
   }
@@ -123,6 +127,81 @@ export class SideChatCollectionController {
     }
   }
 
+  private applyList(chats: SyncedSideChat[]) {
+    this.batch = true
+    try {
+      const previous = [...this.entries.keys()]
+      const next = new Map<string, SideChatController>()
+      for (const chat of chats) {
+        const key = chatKey(chat), entry = this.entry(key)
+        entry.accept(chat)
+        next.set(key, entry)
+      }
+      for (const [key, entry] of this.entries) {
+        if (next.has(key)) continue
+        const id = entry.getSnapshot().snapshot?.side_chat_id
+        if (id) this.memory.drafts.delete(id)
+        entry.dispose()
+        this.memory.receipts.delete(key)
+      }
+      this.entries = next
+      let selected = this.memory.selected
+      if (!selected || !next.has(selected)) {
+        const index = selected ? previous.indexOf(selected) : -1
+        selected = undefined
+        for (let distance = 1; index >= 0 && distance < previous.length && !selected; distance++) {
+          selected = [previous[index + distance], previous[index - distance]].find(key => next.has(key))
+        }
+      }
+      this.memory.selected = this.selected = selected ?? next.keys().next().value
+      if (previous.length !== next.size || [...next.keys()].some((key, index) => previous[index] !== key)) this.membershipVersion++
+      this.collectionError = null
+    } finally { this.batch = false }
+    this.notify()
+  }
+
+  remove = async (id: string, scope?: SideChatDeleteScope): Promise<boolean> => {
+    const target = this.activeConversation(id)?.getSnapshot()
+    if (!this.multiple || !target?.snapshot || target.mutating || this.removingId || this.creating) return false
+    const key = chatKey(target.snapshot), epoch = this.epoch, version = ++this.membershipVersion
+    const current = () => this.current() && epoch === this.epoch
+    const request = () => this.transport.removeSyncedSideChat(this.sessionId, id, scope)
+    this.removingId = id
+    this.collectionError = null
+    this.notify()
+    try {
+      let acknowledged = false
+      let providerFailed = false
+      try {
+        const chats = await request()
+        if (!current()) return false
+        acknowledged = true
+        if (version === this.membershipVersion) this.applyList(chats)
+        else await this.refresh()
+      } catch (error) {
+        if (!current()) return false
+        providerFailed = error instanceof Error && 'status' in error && error.status === 502
+        await this.refresh()
+      }
+      if (!current() || this.collectionError) return false
+      if (this.entries.has(key) || this.entryForId(id)) {
+        this.collectionError = providerFailed ? 'Codex could not confirm deletion. Try removing the side chat again.' : 'Could not remove side chat. Please try again.'
+        return false
+      }
+      // A missing tab proves local removal only. Repeating the scoped request
+      // checks the server's recorded deletion scope after a lost acknowledgement.
+      if (scope && !acknowledged) {
+        try { await request() } catch {
+          if (current()) this.collectionError = 'The tab is gone. The server could not confirm what happened to its provider history.'
+          return false
+        }
+      }
+      return current()
+    } finally {
+      if (current()) { this.removingId = null; this.notify() }
+    }
+  }
+
   refresh = (): Promise<void> => {
     if (!this.current()) return Promise.resolve()
     if (!this.multiple) return this.entry('default').refresh()
@@ -136,23 +215,7 @@ export class SideChatCollectionController {
         const chats = await this.transport.listSyncedSideChats(this.sessionId)
         if (!current()) return
         if (version !== this.membershipVersion) { this.dirty = true; continue }
-        this.batch = true
-        try {
-          const next = new Map<string, SideChatController>()
-          for (const chat of chats) {
-            const key = chatKey(chat), entry = this.entry(key)
-            entry.accept(chat)
-            next.set(key, entry)
-          }
-          for (const [key, entry] of this.entries) {
-            if (!next.has(key)) { entry.dispose(); this.memory.receipts.delete(key) }
-          }
-          this.entries = next
-          this.selected = this.memory.selected && next.has(this.memory.selected) ? this.memory.selected : next.keys().next().value
-          this.memory.selected = this.selected
-          this.collectionError = null
-        } finally { this.batch = false }
-        this.notify()
+        this.applyList(chats)
       } while (this.dirty && current())
     }
     this.listRead = Promise.resolve().then(read).catch(err => {
@@ -184,6 +247,7 @@ export class SideChatCollectionController {
     this.entries.clear()
     this.listRead = null
     this.creating = false
+    this.removingId = null
     this.dirty = false
     this.state = emptyState
   }

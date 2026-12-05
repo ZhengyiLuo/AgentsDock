@@ -1295,6 +1295,9 @@ export interface SideQuestionsCapability {
   native_context?: boolean
   sync?: boolean
   multiple?: boolean
+  delete_conversation?: boolean
+  delete_scope?: boolean
+  delete_codex_thread?: boolean
   runtime_settings?: boolean
 }
 

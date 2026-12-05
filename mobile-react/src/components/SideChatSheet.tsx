@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { ChevronDown, ChevronRight, Plus, RefreshCw, Send, Square, Trash2 } from 'lucide-react-native'
+import { Check, ChevronDown, ChevronRight, Eraser, Plus, RefreshCw, Send, Square, Trash2 } from 'lucide-react-native'
 import { useSideChat } from '../hooks/useSideChat'
 import { t } from '../i18n'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -75,7 +75,7 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   const running = exchanges.find(exchange => exchange.status === 'running')
   const question = draft.trim()
   const tooLong = Array.from(question).length > questionLimit
-  const busy = state.mutating || submitting
+  const busy = state.mutating || submitting || (tabId !== null && state.removingId === tabId)
   const canSend = state.supported && state.available && state.snapshot !== null && !state.loading && !busy && !running && Boolean(question) && !tooLong
   const canClear = state.available && !state.loading && !busy && !running && exchanges.length > 0
   useEffect(() => {
@@ -114,7 +114,7 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
     const sideChatId = state.snapshot?.side_chat_id
     const revision = state.snapshot?.revision
     const dismiss = () => { confirmingClear.current = false }
-    Alert.alert(t('Clear side chat?'), t('This removes this side conversation from all connected devices. The main chat is unchanged.'), [
+    Alert.alert(t('Clear side chat?'), t('Clear the messages in this side chat on all connected devices?'), [
       { text: t('Cancel'), style: 'cancel', onPress: dismiss },
       { text: t('Clear side chat'), style: 'destructive', onPress: () => {
         if (!confirmingClear.current) return
@@ -132,6 +132,7 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
     ], { cancelable: true, onDismiss: dismiss })
   }
 
+  const clearButton = <IconButton icon={Eraser} label="Clear side chat" testID="side-chat-clear" disabled={!canClear} onPress={confirmClear} />
   const sendButton = (
     <Pressable testID="side-chat-send" accessibilityRole="button" accessibilityLabel={t('Send side question')}
       accessibilityState={{ disabled: !canSend, busy: submitting }} disabled={!canSend} onPress={() => { void send() }}
@@ -147,7 +148,6 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
           <Text numberOfLines={pane ? 1 : 2} style={[styles.caption, { color: colors.muted }]}>{title}</Text>
         </View>
         <IconButton icon={RefreshCw} label="Refresh side chat" testID="side-chat-refresh" disabled={!state.available || state.loading || busy} onPress={() => { void state.refresh() }} />
-        <IconButton icon={Trash2} label="Clear side chat" testID="side-chat-clear" disabled={!canClear} onPress={confirmClear} />
         <SheetCloseButton label="Close side chat" testID="side-chat-close" onPress={close} />
       </View>
       {state.multiple && <SideChatTabs state={state} />}
@@ -171,7 +171,7 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             </Pressable> : null}
           </View>)}
           {state.error ? <View testID="side-chat-error" accessibilityLiveRegion="polite" style={[styles.notice, { borderColor: colors.border }]}>
-            <Text style={[styles.bodyText, { color: colors.red }]}>{state.error}</Text>
+            <Text style={[styles.bodyText, { color: colors.red }]}>{t(state.error)}</Text>
             <Pressable testID="side-chat-retry" accessibilityRole="button" accessibilityState={{ disabled: !state.available || state.loading || busy }} disabled={!state.available || state.loading || busy} onPress={() => { void state.refresh() }} style={styles.retry}>
               <Text style={[styles.actionText, { color: colors.blue }]} localize>Reload side chat</Text>
             </Pressable>
@@ -190,11 +190,13 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             onFocus={() => { inputFocused.current = true }} onBlur={() => { inputFocused.current = false }}
             accessibilityLabel="Side chat question" placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} value={draft} onChangeText={setDraft} multiline scrollEnabled
             editable={Boolean(tabId) && state.supported && state.available} textAlignVertical="top" style={[styles.input, pane && styles.paneInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]} placeholderTextColor={colors.muted} />
+            {pane && clearButton}
             {pane && sendButton}
           </View>
           {tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null}
           {!pane && <View style={styles.sendRow}>
             <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>Replies are saved with this chat on the server.</Text>
+            {clearButton}
             {sendButton}
           </View>}
         </View>
@@ -217,6 +219,24 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
 
 function SideChatTabs({ state }: { state: SideChatState }) {
   const colors = usePalette()
+  const [removeTarget, setRemoveTarget] = useState<string | null>(null)
+  const [includeProvider, setIncludeProvider] = useState(false)
+  useLayoutEffect(() => { setRemoveTarget(null); setIncludeProvider(false) }, [state.selectedId])
+  const index = state.chats.findIndex(chat => chat.side_chat_id === state.selectedId)
+  const selectedChat = state.chats[index]
+  const name = t('Chat {number}', { number: index + 1 })
+  const running = selectedChat?.exchanges.some(exchange => exchange.status === 'running')
+  const offersProvider = state.scopedRemove && state.removesCodexHistory && (selectedChat?.has_codex_forks === true || running)
+  const deletesProvider = state.removesCodexHistory && (state.scopedRemove ? offersProvider && includeProvider : true)
+  const confirmation = deletesProvider
+    ? (running ? 'Stop the reply and delete {name} from AgentsDock and Codex, including its Codex subagents?' : 'Delete {name} from AgentsDock and Codex, including its Codex subagents?')
+    : (running ? 'Stop the reply and remove {name} from AgentsDock?' : 'Remove {name} from AgentsDock?')
+  const deleting = state.removingId !== null
+  const confirmRemove = async () => {
+    if (!removeTarget || removeTarget !== state.selectedId || !state.available || !state.canRemove || deleting) return
+    const scope = state.scopedRemove ? (deletesProvider ? 'provider' : 'local') : undefined
+    if (await state.remove(removeTarget, scope)) setRemoveTarget(current => current === removeTarget ? null : current)
+  }
   const list = useRef<ScrollView>(null)
   const frames = useRef(new Map<string, { x: number; width: number }>())
   const viewport = useRef({ width: 0, x: 0 })
@@ -229,8 +249,8 @@ function SideChatTabs({ state }: { state: SideChatState }) {
     }
   }, [state.selectedId])
   useLayoutEffect(revealSelection, [revealSelection])
-  const canCreate = state.available && !state.creating && state.chats.length > 0
-  return <View style={[styles.tabsRow, { borderBottomColor: colors.border }]}>
+  const canCreate = state.available && !state.creating && !deleting && state.chats.length > 0
+  return <><View style={[styles.tabsRow, { borderBottomColor: colors.border }]}>
     <ScrollView ref={list} horizontal accessibilityRole="tablist" accessibilityLabel={t('Side chats')} testID="side-chat-tabs"
       style={styles.tabs} contentContainerStyle={styles.tabsContent} showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="always" keyboardDismissMode="none" scrollEventThrottle={16}
@@ -241,17 +261,22 @@ function SideChatTabs({ state }: { state: SideChatState }) {
         const selected = id === state.selectedId
         const running = chat.exchanges.some(exchange => exchange.status === 'running')
         const label = t('Chat {number}', { number: index + 1 })
-        return <Pressable key={chat.conversation_id ?? id} testID={`side-chat-tab-${id}`} accessibilityRole="tab" accessibilityLabel={label}
+        return <View key={chat.conversation_id ?? id} style={styles.tabGroup}
+          onLayout={event => { frames.current.set(id, event.nativeEvent.layout); if (selected) revealSelection() }}>
+          <Pressable testID={`side-chat-tab-${id}`} accessibilityRole="tab" accessibilityLabel={label}
           accessibilityValue={running ? { text: t('Working') } : undefined}
           accessibilityState={{ selected, disabled: !state.available }} disabled={!state.available}
-          onLayout={event => { frames.current.set(id, event.nativeEvent.layout); if (selected) revealSelection() }}
           onPress={() => { if (!selected) state.select(id) }}
           style={({ pressed }) => [styles.tabHit, { opacity: pressed ? 0.65 : 1 }]}>
           <View style={[styles.tabFace, { backgroundColor: selected ? colors.raised : 'transparent', borderColor: selected ? colors.border : 'transparent' }]}>
             <Text numberOfLines={1} style={[styles.tabText, { color: selected ? colors.text : colors.muted }]}>{label}</Text>
             {running ? <ActivityIndicator testID={`side-chat-tab-running-${id}`} size="small" color={colors.blue} /> : null}
           </View>
-        </Pressable>
+          </Pressable>
+          {selected && <IconButton icon={Trash2} size={16} testID="side-chat-remove" label={t('Remove {name}', { name: label })}
+            disabled={!state.available || state.creating || deleting || state.mutating}
+            onPress={() => { setIncludeProvider(false); setRemoveTarget(current => current === id ? null : id) }} />}
+        </View>
       })}
     </ScrollView>
     <Pressable testID="side-chat-new" accessibilityRole="button" accessibilityLabel={t('New side chat')}
@@ -260,6 +285,27 @@ function SideChatTabs({ state }: { state: SideChatState }) {
       {state.creating ? <ActivityIndicator size="small" color={colors.blue} /> : <Plus size={18} color={colors.text} />}
     </Pressable>
   </View>
+    {removeTarget !== null && removeTarget === state.selectedId && <View testID="side-chat-remove-notice" style={[styles.removeNotice, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
+      <Text accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.text }]}>{state.canRemove
+        ? t(confirmation, { name }) : t('Update AgentsServer to remove side chats. You can still clear their messages.')}</Text>
+      {state.canRemove && <>
+        {offersProvider && <Pressable testID="side-chat-remove-provider" accessibilityRole="checkbox" accessibilityState={{ checked: includeProvider, disabled: deleting }}
+          disabled={deleting} onPress={() => setIncludeProvider(value => !value)} style={styles.providerChoice}>
+          {includeProvider ? <Check size={16} color={colors.blue} /> : <Square size={16} color={colors.muted} />}
+          <Text style={[styles.bodyText, { color: colors.text }]} localize>Also delete from Codex</Text>
+        </Pressable>}
+        <View style={styles.removeActions}>
+          <Pressable accessibilityRole="button" testID="side-chat-remove-cancel" disabled={deleting} onPress={() => setRemoveTarget(null)} style={styles.retry}>
+            <Text style={[styles.actionText, { color: colors.text }]} localize>Cancel</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" testID="side-chat-remove-confirm" accessibilityState={{ busy: deleting, disabled: deleting || !state.available }}
+            disabled={deleting || !state.available} onPress={() => { void confirmRemove() }} style={styles.retry}>
+            {deleting ? <ActivityIndicator color={colors.red} /> : <Text style={[styles.actionText, { color: colors.red }]} localize>Remove</Text>}
+          </Pressable>
+        </View>
+      </>}
+    </View>}
+  </>
 }
 
 type HistoryPosition = { atBottom: boolean; offset: number }
@@ -342,6 +388,10 @@ const styles = StyleSheet.create({
   tabs: { flex: 1, minWidth: 0 },
   tabsContent: { alignItems: 'center', gap: spacing.xs },
   tabHit: { minHeight: 44, justifyContent: 'center' },
+  tabGroup: { flexDirection: 'row', alignItems: 'center' },
+  removeNotice: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xs },
+  providerChoice: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  removeActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
   tabFace: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, minHeight: 30, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sm },
   tabText: { fontSize: 13, fontWeight: fontWeight.semibold },
   newTab: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
