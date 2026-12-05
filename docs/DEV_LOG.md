@@ -1,5 +1,24 @@
 # Public development log
 
+## 2026-12-04 — Remove a mobile side chat and keep the workspace dropdown steady
+
+- Tap the trash button beside the selected Side chat tab to remove it from
+  AgentsDock. When a saved Codex fork is available on a server with deletion
+  scopes, **Also delete from Codex** includes its provider history. **Clear**
+  beside **Send** empties the conversation and keeps its tab.
+- The workspace dropdown keeps the visible messages in place as it opens and
+  closes. On the folded and unfolded Duo, the transcript now ignores the
+  system scroll-to-top gesture that also received taps on the workspace name.
+- Recordings of the release bundle on both Duo simulator displays covered
+  light and dark appearance, an open keyboard, and the latest message. In all
+  332 frames where the sheet left the transcript visible, its text stayed in place.
+- On both displays, cancelling a removal kept the saved messages, and
+  confirming removed only the selected side chat. The surviving tab and its
+  history were still present after reopening. Removing the final tab opened
+  a fresh, empty conversation.
+- TestFlight 0.1.4 (227) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/9e11972b70cd7d88147822caa3e0037ee3ba0e39)
+
 ## 2026-12-04 — Keep the chat in place when opening the workspace switcher
 
 - Opening the workspace dropdown keeps the chat at its current position,
