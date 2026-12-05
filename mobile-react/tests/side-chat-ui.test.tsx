@@ -11,7 +11,7 @@ import { useAppearanceStore } from '../src/store/useAppearanceStore'
 import { useLanguageStore } from '../src/store/useLanguageStore'
 import { dark, light, spacing } from '../src/theme'
 import { resetComponentStore } from './component-mocks/app-store'
-import { Alert, Keyboard, StyleSheet } from './component-mocks/react-native'
+import { Alert, Keyboard, Platform, StyleSheet } from './component-mocks/react-native'
 import { KeyboardController } from './component-mocks/native-wrappers'
 
 type State = ReturnType<typeof useSideChat>
@@ -353,35 +353,54 @@ test('inline side chat puts a full-width field above the same toolbar height as 
   assert.equal(StyleSheet.flatten(node(tree, 'side-chat-pane-toolbar').props.style)?.minHeight, 48)
 })
 
-test('inline drafts grow to the available height and release that space when shortened or switched', async () => {
+test('nonempty iOS side drafts use intrinsic text height within the available space', async () => {
   const other = { ...snapshot, side_chat_id: 'side-b' }
   state = { ...state, multiple: true, chats: [snapshot, other], selectedId: snapshot.side_chat_id }
   const tree = await mount()
   await act(async () => tree.update(content(undefined, pane)))
-  const height = () => StyleSheet.flatten(node(tree, 'side-chat-question').props.style)?.height
-  const measure = async (height: number) => {
-    await act(async () => node(tree, 'side-chat-question').props.onContentSizeChange({ nativeEvent: { contentSize: { width: 220, height } } }))
-  }
+  const field = () => StyleSheet.flatten(node(tree, 'side-chat-question').props.style)
   const draft = 'First line\nSecond line\nThird line'
   await type(tree, draft)
-  await measure(96)
-  assert.equal(height(), 96)
-  await measure(180)
-  assert.equal(height(), pane.inputMaxHeight)
+  assert.equal(field()?.height, undefined)
+  assert.equal(field()?.minHeight, COMPOSER_INPUT_MIN_HEIGHT)
+  assert.equal(field()?.maxHeight, pane.inputMaxHeight)
   const keyboardPane = { ...pane, bottomInset: 0, inputMaxHeight: 58 }
   await act(async () => tree.update(content(undefined, keyboardPane)))
   assert.equal(StyleSheet.flatten(node(tree, 'side-chat-pane-composer-card').parent?.props.style)?.paddingBottom, COMPOSER_SHELL_PADDING)
-  assert.equal(height(), keyboardPane.inputMaxHeight)
+  assert.equal(field()?.height, undefined)
+  assert.equal(field()?.maxHeight, keyboardPane.inputMaxHeight)
   assert.equal(node(tree, 'side-chat-question').props.scrollEnabled, true)
   state = { ...state, selectedId: other.side_chat_id, snapshot: other }
   await act(async () => tree.update(content(undefined, keyboardPane)))
-  assert.equal(height(), COMPOSER_INPUT_MIN_HEIGHT)
+  assert.equal(field()?.height, COMPOSER_INPUT_MIN_HEIGHT)
   assert.equal(node(tree, 'side-chat-question').props.value, '')
   assert.equal(state.drafts.get(snapshot.side_chat_id), draft)
   await type(tree, 'Short')
-  await measure(66)
+  assert.equal(field()?.height, undefined)
   await type(tree, '')
-  assert.equal(height(), COMPOSER_INPUT_MIN_HEIGHT)
+  assert.equal(field()?.height, COMPOSER_INPUT_MIN_HEIGHT)
+})
+
+test('Android bounds measured side input height and restores the empty field', async () => {
+  const previous = Platform.OS
+  Platform.OS = 'android'
+  try {
+    const tree = await mount()
+    await act(async () => tree.update(content(undefined, pane)))
+    const height = () => StyleSheet.flatten(node(tree, 'side-chat-question').props.style)?.height
+    const measure = async (height: number) => {
+      await act(async () => node(tree, 'side-chat-question').props.onContentSizeChange({ nativeEvent: { contentSize: { width: 220, height } } }))
+    }
+    await type(tree, 'First line\nSecond line\nThird line')
+    await measure(94.5)
+    assert.equal(height(), 95)
+    await measure(200)
+    assert.equal(height(), pane.inputMaxHeight)
+    await type(tree, '')
+    assert.equal(height(), COMPOSER_INPUT_MIN_HEIGHT)
+  } finally {
+    Platform.OS = previous
+  }
 })
 
 test('resizing and folding an open side chat retain the draft and the same send action', async () => {
