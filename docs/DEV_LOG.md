@@ -1,5 +1,18 @@
 # Public development log
 
+## 2026-12-05 — Align the main and side chat composers on Duo
+
+- With Side Chat open beside a conversation, both message boxes now use a
+  full-width typing field above their controls. The Send buttons share one
+  row, and the two panes follow the keyboard together. A multiline draft grows
+  upward in its own pane.
+- On the unfolded Duo simulator, identical text and both Send buttons aligned
+  with the keyboard open and closed. Checks covered a resized pane, rotation,
+  the folded cover and tabletop mode. Each Send button delivered its message
+  once to the intended conversation on an isolated server.
+- TestFlight 0.1.4 (228) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/a5edff508db3ef96170efebeb7fdf256ff34e52e)
+
 ## 2026-12-04 — Remove a mobile side chat and keep the workspace dropdown steady
 
 - Tap the trash button beside the selected Side chat tab to remove it from
