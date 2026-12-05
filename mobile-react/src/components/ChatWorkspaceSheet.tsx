@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { AccessibilityInfo, ActivityIndicator, Animated, FlatList, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { FullWindowOverlay } from 'react-native-screens'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Check, ChevronLeft, ChevronRight, Layers, MessageSquare, Plus, RefreshCw, Search, type LucideIcon } from 'lucide-react-native'
 import { availableWorkspaceSlot, workspaceChatIds, type SharedWorkspace } from '../lib/chat-workspaces'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -20,8 +22,7 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const { catalog, setPage } = navigation
   const dropdown = useWorkspaceDropdown()
   const tools = useSyncExternalStore(dropdown.subscribe, dropdown.snapshot)
-  const pendingTool = useRef<{ id: string; owner: string } | null>(null)
-  const [dismissing, setDismissing] = useState(false)
+  const dispatchedTool = useRef(false)
   const fromChat = 'fromChat' in page ? page.fromChat : undefined
   const groupDropdown = page.kind === 'switcher' && Boolean(fromChat && navigation.active)
   const sessions = useAppStore(state => state.sessions)
@@ -42,7 +43,7 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const [error, setError] = useState('')
   const inFlight = useRef(false)
   const operation = useRef(0)
-  useEffect(() => () => { operation.current++; pendingTool.current = null }, [])
+  useEffect(() => () => { operation.current++ }, [])
   const memberIds = workspace ? workspaceChatIds(workspace) : []
   const currentMember = workspace && navigation.active?.id === workspace.id ? navigation.members[navigation.index] : undefined
   const matches = useMemo(() => {
@@ -86,22 +87,24 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
     }
   }
 
-  // Present chat details, search and provider sheets after UIKit finishes
-  // dismissing this sheet. Recheck the owning chat and server at dispatch.
-  function finishTool() {
-    const tool = pendingTool.current
-    if (!tool) return
-    pendingTool.current = null
-    setPage(null)
-    dropdown.run(tool.id, tool.owner)
-  }
   function selectTool(id: string) {
     const owner = dropdown.owner()
-    if (!owner || pendingTool.current) return
-    pendingTool.current = { id, owner }
-    if (Platform.OS === 'ios') setDismissing(true)
-    else finishTool()
+    if (!owner || dispatchedTool.current) return
+    dispatchedTool.current = true
+    // The window overlay has no presenting controller to dismiss. React removes
+    // it in the same commit that presents the selected chat's guarded action.
+    setPage(null)
+    dropdown.run(id, owner)
   }
+
+  const backAction = useRef(back)
+  backAction.current = back
+  const headerSwipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 7 && gesture.dy > Math.abs(gesture.dx),
+    onPanResponderRelease: (_event, gesture) => {
+      if (gesture.dy > 44 || (gesture.dy > 12 && gesture.vy > 0.65)) backAction.current()
+    },
+  }), [])
 
   const nameChanged = page.kind === 'rename' ? !!workspace && input.trim() !== page.initialTitle : !!input.trim()
   function saveName() {
@@ -122,25 +125,27 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
   const notice = catalog.status === 'unsupported' ? t('Update AgentsServer to use chat workspaces.')
     : catalog.status === 'offline' ? t('Reconnect to change workspaces.')
     : catalog.status === 'error' ? t('Could not load workspaces.') : ''
-  return <Modal visible={!dismissing} onDismiss={finishTool} animationType="slide" presentationStyle="pageSheet" onRequestClose={back} supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>
+  return <WorkspaceSheetPresentation onBack={back}>
     <PageSheetSafeArea testID="chat-workspaces-sheet" accessibilityViewIsModal onAccessibilityEscape={back} top={Platform.OS !== 'ios'} style={{ backgroundColor: colors.background }}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.fill}>
-        <View style={styles.handle} accessibilityElementsHidden />
-        <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
-          {!rootPage ? <IconButton icon={ChevronLeft} testID="workspace-sheet-back" label="Back" onPress={back} /> : null}
-          <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]} numberOfLines={1}>{title}</Text>
-          {groupDropdown && navigation.active ? <Pressable testID="workspace-manage-chats" accessibilityRole="button"
-            onPress={() => navigation.active && navigate({ kind: 'members', id: navigation.active.id, fromChat })}
-            style={({ pressed }) => [styles.textButton, { opacity: pressed ? 0.65 : 1 }]}>
-            <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Manage chats')}</Text>
-          </Pressable> : null}
-          {page.kind === 'members' && workspace ? <Pressable testID="workspace-rename" accessibilityRole="button"
-            accessibilityLabel={t('Rename workspace')} disabled={!writable} accessibilityState={{ disabled: !writable }}
-            onPress={() => navigate({ kind: 'rename', id: workspace.id, initialTitle: workspace.title?.trim() || '', fromChat })}
-            style={({ pressed }) => [styles.textButton, { opacity: !writable ? 0.48 : pressed ? 0.65 : 1 }]}>
-            <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Rename')}</Text>
-          </Pressable> : null}
-          <SheetCloseButton testID="workspace-sheet-close" onPress={() => navigate(null)} />
+        <View {...(Platform.OS === 'ios' ? headerSwipe.panHandlers : {})} testID="workspace-sheet-grip">
+          <View style={styles.handle} accessibilityElementsHidden />
+          <View style={[styles.sheetHeader, { borderColor: colors.border }]}>
+            {!rootPage ? <IconButton icon={ChevronLeft} testID="workspace-sheet-back" label="Back" onPress={back} /> : null}
+            <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]} numberOfLines={1}>{title}</Text>
+            {groupDropdown && navigation.active ? <Pressable testID="workspace-manage-chats" accessibilityRole="button"
+              onPress={() => navigation.active && navigate({ kind: 'members', id: navigation.active.id, fromChat })}
+              style={({ pressed }) => [styles.textButton, { opacity: pressed ? 0.65 : 1 }]}>
+              <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Manage chats')}</Text>
+            </Pressable> : null}
+            {page.kind === 'members' && workspace ? <Pressable testID="workspace-rename" accessibilityRole="button"
+              accessibilityLabel={t('Rename workspace')} disabled={!writable} accessibilityState={{ disabled: !writable }}
+              onPress={() => navigate({ kind: 'rename', id: workspace.id, initialTitle: workspace.title?.trim() || '', fromChat })}
+              style={({ pressed }) => [styles.textButton, { opacity: !writable ? 0.48 : pressed ? 0.65 : 1 }]}>
+              <Text style={[styles.rowTitle, { color: colors.blue }]}>{t('Rename')}</Text>
+            </Pressable> : null}
+            <SheetCloseButton testID="workspace-sheet-close" onPress={() => navigate(null)} />
+          </View>
         </View>
         {notice || error ? <View style={styles.notice}>
           <Text accessibilityLiveRegion="polite" style={[styles.fill, { color: colors.muted }]}>{error || notice}</Text>
@@ -236,7 +241,35 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
         </ScrollView>}
       </KeyboardAvoidingView>
     </PageSheetSafeArea>
-  </Modal>
+  </WorkspaceSheetPresentation>
+}
+
+function WorkspaceSheetPresentation({ children, onBack }: { children: ReactNode; onBack: () => void }) {
+  if (Platform.OS !== 'ios') return <Modal visible animationType="slide" onRequestClose={onBack}>{children}</Modal>
+  return <WorkspaceWindowOverlay onBack={onBack}>{children}</WorkspaceWindowOverlay>
+}
+
+function WorkspaceWindowOverlay({ children, onBack }: { children: ReactNode; onBack: () => void }) {
+  const insets = useSafeAreaInsets()
+  const [opacity] = useState(() => new Animated.Value(0))
+  useLayoutEffect(() => {
+    let active = true
+    const fade = Animated.timing(opacity, { toValue: 1, duration: 130, useNativeDriver: true, isInteraction: false })
+    fade.start()
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
+      if (active && reduced) { fade.stop(); opacity.setValue(1) }
+    })
+    return () => { active = false; fade.stop() }
+  }, [opacity])
+  // This host sits above the entire app window, including the Duo rail. The
+  // presenting chat keeps its native bounds, mounted cells and scroll owner.
+  return <FullWindowOverlay unstable_accessibilityContainerViewIsModal>
+    <Animated.View testID="workspace-window-overlay" accessibilityViewIsModal onAccessibilityEscape={onBack}
+      style={[styles.windowOverlay, { opacity, paddingTop: Math.max(spacing.sm, insets.top) }]}>
+      <Pressable testID="workspace-sheet-backdrop" accessible={false} onPress={onBack} style={StyleSheet.absoluteFill} />
+      <View style={styles.windowCard}>{children}</View>
+    </Animated.View>
+  </FullWindowOverlay>
 }
 
 function chatCount(count: number) {
@@ -262,6 +295,8 @@ function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: 
 
 const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
+  windowOverlay: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: spacing.sm, backgroundColor: 'rgba(0,0,0,0.2)' },
+  windowCard: { flex: 1, width: '100%', maxWidth: 650, maxHeight: 900, borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
   handle: { width: 36, height: 5, borderRadius: 4, backgroundColor: '#88888866', marginTop: 8, alignSelf: 'center' },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth },
   heading: { ...typography.title, fontWeight: '700', flex: 1 },

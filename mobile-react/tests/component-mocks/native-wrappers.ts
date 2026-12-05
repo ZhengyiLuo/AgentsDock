@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
+export const FullWindowOverlay = 'FullWindowOverlay'
 export const SafeAreaProvider = 'SafeAreaProvider'
 export const SafeAreaView = 'SafeAreaView'
 export const LayoutGeometryObserver = 'LayoutGeometryObserver'
