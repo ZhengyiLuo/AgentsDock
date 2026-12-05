@@ -4,10 +4,12 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { AppTypographyProvider } from '../src/components/AppText'
 import { SideChatSheetView } from '../src/components/SideChatSheet'
 import type { useSideChat } from '../src/hooks/useSideChat'
+import { COMPOSER_INPUT_MIN_HEIGHT } from '../src/lib/composer-input-size'
+import { COMPOSER_COMPACT_TOOLBAR_HEIGHT, COMPOSER_EMPTY_CARD_MIN_HEIGHT, COMPOSER_SHELL_PADDING, COMPOSER_TOOLBAR_TOUCH_SIZE } from '../src/lib/composer-toolbar-layout'
 import type { SyncedSideChat } from '../src/lib/side-chat'
 import { useAppearanceStore } from '../src/store/useAppearanceStore'
 import { useLanguageStore } from '../src/store/useLanguageStore'
-import { dark, light } from '../src/theme'
+import { dark, light, spacing } from '../src/theme'
 import { resetComponentStore } from './component-mocks/app-store'
 import { Alert, Keyboard, StyleSheet } from './component-mocks/react-native'
 import { KeyboardController } from './component-mocks/native-wrappers'
@@ -17,6 +19,7 @@ type Exchange = SyncedSideChat['exchanges'][number]
 const snapshot: SyncedSideChat = { session_id: 'chat-a', side_chat_id: 'side-a', revision: 0, last_request_id: null, exchanges: [] }
 const completed: Exchange = { request_id: 'request-a', question: 'What did the tool return?', answer: 'The tool returned a result.', status: 'completed', created_at: '', updated_at: '' }
 const running: Exchange = { ...completed, answer: undefined, status: 'running' }
+const pane = { width: 290, minWidth: 252, maxWidth: 390, bottomInset: 34, compactToolbar: true, inputMaxHeight: 120, onWidthChange: () => {} }
 let state: State
 let refreshes = 0
 let clears = 0
@@ -310,10 +313,80 @@ test('shared typography, palette and Chinese labels remain wired to the producti
 })
 
 
+test('inline side chat puts a full-width field above the same toolbar height as the main chat', async () => {
+  state.snapshot = { ...snapshot, exchanges: [completed] }
+  resetComponentStore({ fontScale: 1.4 })
+  const tree = await mount()
+  await act(async () => tree.update(content(undefined, pane)))
+  const card = node(tree, 'side-chat-pane-composer-card')
+  const toolbar = node(tree, 'side-chat-pane-toolbar')
+  const input = node(tree, 'side-chat-question')
+  assert.equal(tree.root.findAllByType('KeyboardAvoidingView').length, 0, 'inline chat shares the workspace keyboard host')
+  const children = card.findAll(child => typeof child.type === 'string' && [input.props.testID, toolbar.props.testID].includes(child.props.testID))
+  assert.deepEqual(children.map(child => child.props.testID), ['side-chat-question', 'side-chat-pane-toolbar'])
+  assert.equal(toolbar.findAll(child => child === input).length, 0)
+  assert.equal(StyleSheet.flatten(card.parent?.props.style)?.paddingBottom, COMPOSER_SHELL_PADDING + pane.bottomInset)
+  assert.equal(StyleSheet.flatten(card.props.style)?.flexDirection ?? 'column', 'column')
+  assert.equal(StyleSheet.flatten(card.props.style)?.minHeight, COMPOSER_EMPTY_CARD_MIN_HEIGHT)
+  assert.equal(StyleSheet.flatten(toolbar.props.style)?.flexDirection, 'row')
+  assert.equal(StyleSheet.flatten(toolbar.props.style)?.minHeight, COMPOSER_COMPACT_TOOLBAR_HEIGHT)
+  const fieldStyle = StyleSheet.flatten(input.props.style)
+  assert.equal(fieldStyle?.height, COMPOSER_INPUT_MIN_HEIGHT)
+  assert.equal(fieldStyle?.paddingTop, spacing.md)
+  assert.equal(fieldStyle?.paddingHorizontal, spacing.lg)
+  assert.equal(fieldStyle?.fontSize, 21)
+  for (const [id, label] of [['side-chat-clear', 'Clear side chat'], ['side-chat-send', 'Send side question']]) {
+    const button = node(tree, id)
+    assert.ok(toolbar.findAll(child => child === button).length > 0)
+    assert.equal(button.props.accessibilityRole, 'button')
+    assert.equal(button.props.accessibilityLabel, label)
+    const style = StyleSheet.flatten(typeof button.props.style === 'function' ? button.props.style({ pressed: false }) : button.props.style)
+    assert.ok(Number(style?.height ?? style?.minHeight) >= COMPOSER_TOOLBAR_TOUCH_SIZE)
+  }
+  await press(tree, 'side-chat-clear')
+  assert.equal(Alert.__calls[0].title, 'Clear side chat?')
+  await act(async () => Alert.__calls[0].buttons?.find(button => button.style === 'cancel')?.onPress?.())
+  await type(tree, 'Still in the same side chat')
+  await press(tree, 'side-chat-send')
+  assert.deepEqual(questions, ['Still in the same side chat'])
+  await act(async () => tree.update(content(undefined, { ...pane, compactToolbar: false })))
+  assert.equal(StyleSheet.flatten(node(tree, 'side-chat-pane-toolbar').props.style)?.minHeight, 48)
+})
+
+test('inline drafts grow to the available height and release that space when shortened or switched', async () => {
+  const other = { ...snapshot, side_chat_id: 'side-b' }
+  state = { ...state, multiple: true, chats: [snapshot, other], selectedId: snapshot.side_chat_id }
+  const tree = await mount()
+  await act(async () => tree.update(content(undefined, pane)))
+  const height = () => StyleSheet.flatten(node(tree, 'side-chat-question').props.style)?.height
+  const measure = async (height: number) => {
+    await act(async () => node(tree, 'side-chat-question').props.onContentSizeChange({ nativeEvent: { contentSize: { width: 220, height } } }))
+  }
+  const draft = 'First line\nSecond line\nThird line'
+  await type(tree, draft)
+  await measure(96)
+  assert.equal(height(), 96)
+  await measure(180)
+  assert.equal(height(), pane.inputMaxHeight)
+  const keyboardPane = { ...pane, bottomInset: 0, inputMaxHeight: 58 }
+  await act(async () => tree.update(content(undefined, keyboardPane)))
+  assert.equal(StyleSheet.flatten(node(tree, 'side-chat-pane-composer-card').parent?.props.style)?.paddingBottom, COMPOSER_SHELL_PADDING)
+  assert.equal(height(), keyboardPane.inputMaxHeight)
+  assert.equal(node(tree, 'side-chat-question').props.scrollEnabled, true)
+  state = { ...state, selectedId: other.side_chat_id, snapshot: other }
+  await act(async () => tree.update(content(undefined, keyboardPane)))
+  assert.equal(height(), COMPOSER_INPUT_MIN_HEIGHT)
+  assert.equal(node(tree, 'side-chat-question').props.value, '')
+  assert.equal(state.drafts.get(snapshot.side_chat_id), draft)
+  await type(tree, 'Short')
+  await measure(66)
+  await type(tree, '')
+  assert.equal(height(), COMPOSER_INPUT_MIN_HEIGHT)
+})
+
 test('resizing and folding an open side chat retain the draft and the same send action', async () => {
   const tree = await mount()
   await type(tree, 'Keep this draft when I fold the phone')
-  const pane = { width: 290, minWidth: 252, maxWidth: 390, bottomInset: 34, onWidthChange: () => {} }
   for (const width of [290, 355]) {
     await act(async () => { tree.update(content(undefined, { ...pane, width })) })
     assert.equal(nodes(tree, 'side-chat-pane').length, 1)
@@ -371,8 +444,7 @@ test('tab controls remain reachable in an inline pane and localized drafts survi
   state = { ...state, multiple: true, selectedId: snapshot.side_chat_id, chats: [snapshot, other] }
   useLanguageStore.setState({ locale: 'zh-CN' })
   const tree = await mount()
-  const pane = { width: 252, minWidth: 252, maxWidth: 390, bottomInset: 34, onWidthChange: () => {} }
-  await act(async () => tree.update(content(undefined, pane)))
+  await act(async () => tree.update(content(undefined, { ...pane, width: 252 })))
   assert.equal(node(tree, 'side-chat-tabs').props.horizontal, true)
   assert.equal(node(tree, 'side-chat-tab-side-b').props.accessibilityRole, 'tab')
   assert.equal(node(tree, 'side-chat-tab-side-b').props.accessibilityLabel, '对话 2')
