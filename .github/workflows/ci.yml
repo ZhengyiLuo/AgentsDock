@@ -269,6 +269,12 @@ jobs:
           node scripts/run-history-tests.mjs src/store/useAppStore.timeline-recovery.test.ts --native-mocks
           node --test tests/markdown-reconciliation.test.mjs tests/markdown-content-compact.test.mjs tests/timeline-text-selection.test.mjs tests/team-network-ui-contract.test.mjs tests/button-wiring.test.mjs tests/interaction-reliability.test.mjs
         working-directory: mobile-react
+      - name: Verify mobile task completion notifications
+        run: |
+          node scripts/run-history-tests.mjs src/lib/notification-levels.test.ts
+          node scripts/run-history-tests.mjs src/lib/remote-push.test.ts --native-mocks
+          node scripts/run-history-tests.mjs src/store/useAppStore.notifications.test.ts --native-mocks
+        working-directory: mobile-react
       - run: node scripts/run-history-tests.mjs src/lib/team-references.test.ts
         working-directory: mobile-react
       - name: Verify cross-chat protocol, projection, and store races

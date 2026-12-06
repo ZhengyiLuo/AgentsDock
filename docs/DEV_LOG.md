@@ -1,5 +1,129 @@
 # Public development log
 
+## 2026-12-06 - Android notification candidate verification
+
+- Rebuilt the current notification source as an ARM64 sideload Debug Dev APK
+  using JDK 17 and the configured Android SDK, then installed it on the API 34
+  Google Play emulator without clearing app data.
+- Submitted a real Codex task through the app UI. The system banner showed the
+  chat-first Chinese completion title; expanding the notification group and
+  tapping that notification reopened the chat with its reply and composer.
+- The candidate does not include Firebase native configuration. This verifies
+  local notification behavior only, not background/closed-app FCM delivery.
+  PR submission is for review; no merge, release or TestFlight upload is included.
+
+## 2026-12-06 - Notification PR preparation checks
+
+- Fetched main and confirmed the branch base matches it (zero commits ahead or
+  behind before committing the notification work). Prepared an English PR draft;
+  no PR creation, merge, production deployment or store release in this step.
+- Basic checks passed: eight notification policy tests, twelve server push tests,
+  nine release-manifest tests, thirteen language-preference/multi-server contracts,
+  eight localization tests, plus push registration, notification store and server
+  removal regression scripts. TypeScript, Python compilation and installer/deploy
+  shell syntax also passed.
+- Language changes now update registration for the connected compatible server;
+  writes are serialized, and reconnect waits for persisted language hydration.
+  Regression coverage checks a delayed Chinese write followed by English, and a
+  queued server notification using the latest registered language. Other/offline
+  servers refresh on reconnection; delivered notices are not rewritten.
+- Earlier real simulator task/UI checks and physical iPhone diagnostic receipts
+  remain supporting evidence, not closed-app end-to-end delivery acceptance.
+  Android FCM, production APNs association, privacy disclosure review and physical
+  device background/closed-app task-to-push navigation remain release gates.
+
+## 2026-12-06 - Chat-first notification titles
+
+- Put the chat name before the notification status in local event/summary notices
+  and server completion pushes. Existing provider approval/input request notices
+  now use `Action required`, localized as the existing Chinese action-needed copy.
+  Explicit Agent priority, routing keys, unread handling and delivery triggers are
+  unchanged. Action-required remote delivery is not added by this wording change.
+- Eight mobile policy tests, eleven server push tests and the store notification
+  regression suite passed, covering both languages, title order, provider request
+  types, imported-history exclusion and chat/navigation identity correspondence.
+
+## 2026-12-06 - Named completion notification regression checks
+
+- Repeated real UI-submitted Codex tasks on iOS 26.5 and Android API 34. Captured
+  the iOS Notification Center alert and Android foreground banner, both containing
+  the actual test chat name. English and Chinese copy were visible respectively.
+  Both alerts opened the chat through the OS notification UI (right-swipe on iOS,
+  individual notification tap after expanding the Android group).
+- Added regression coverage for short, Chinese and long chat names in localized
+  completion titles, plus distinct server notifications retaining their own chat
+  names and navigation identities. Seven mobile policy and eleven server push
+  tests passed, as did registration/store regressions, TypeScript and diff checks.
+- Earlier physical-device diagnostic pushes intentionally used a generic connection
+  test title, not a task-completion title. No new production title or routing logic
+  was changed in this check. One iOS UI send retry was necessary; server events and
+  native notification records confirmed the successful retry before screenshotting.
+  These simulator checks do not prove closed-app remote delivery. Physical iPhone
+  end-to-end task push acceptance and Android FCM setup remain pending.
+
+## 2026-12-06 - Completion notification simulator navigation verification
+
+- Verified the notification branch on base `64a0038` with its uncommitted push
+  changes. A real Codex task submitted through the iOS simulator produced a local
+  completion notification containing the chat title. An Expo-shaped APNs fixture
+  opened the target chat from the background. For cold start, first selected a
+  different test chat, terminated the app, then opened the injected system alert;
+  the target session identity, existing reply and composer were verified. The
+  simulator's Notification Center required a right-swipe open action in repeated
+  background and cold checks; direct-tap acceptance remains for the physical
+  device. Another chat's manually unread state remained intact in both the mobile
+  store and server after opening the target notification. These injected alerts
+  bypass Expo/APNs delivery.
+- Corrected the local test fixture to put routing data in the iOS Expo `body`
+  dictionary. Persisted the simulator's Dev Metro address: command-line launch
+  arguments were lost on notification launch, causing a missing-bundle red screen.
+  Documented both test-environment requirements; no production routing or sync
+  logic was changed during this verification.
+- The Android API 34 emulator completed a real UI-submitted Codex task, displayed
+  the Chinese completion banner with the chat name, and opened the chat after
+  expanding the OS notification group and tapping the individual notification.
+  This verifies local notification navigation, not FCM delivery.
+- Dev APNs credentials were associated in EAS by the account owner. Direct Expo
+  diagnostic sends returned successful tickets and receipts, and the user confirmed
+  receipt on the attached iPhone. This does not yet establish the full server-task
+  to closed-app notification to chat-navigation path on a physical device.
+- Re-ran ten server push tests, six mobile notification-policy tests, push
+  registration and store regressions, eight multi-server isolation contracts,
+  eight localization tests and TypeScript checking; all passed. Physical iPhone
+  end-to-end task delivery remains the next acceptance step. Android Firebase/FCM
+  configuration and remote delivery, and production iOS credential association,
+  remain pending. No release, merge or production server deployment was performed.
+
+## 2026-12-06 - Expo remote completion push preparation
+
+- Synced the mobile notification branch to main `64a0038`. Added authenticated,
+  identity-bound Expo device registration, expiring subscriptions and a durable
+  bounded server outbox for successful chat-turn completion. Sending and receipt
+  checks run independently of the mobile connection. Failure backoff, invalid
+  device removal, title-only payloads, and foreground/presented-alert deduplication
+  preserve chat synchronization and unread behavior. Publisher keys stay in EAS.
+- Linked an Expo project and documented separate Dev/production APNs and Firebase
+  configuration, native rebuild requirements, privacy review, delivery limits and
+  the real-device acceptance matrix. No publisher push keys were added to source.
+- Ten push tests and nine release-manifest tests passed, along with the six mobile
+  policy tests, push-registration and store regressions, server-removal and
+  multi-server fixtures, eight localization checks, TypeScript, Python compilation
+  and shell syntax. Mocked Expo responses cover failure and receipts; they do not
+  establish APNs/FCM delivery. Live isolated HTTP checks accepted native registration
+  and deletion and rejected missing credentials, browser transport and wrong identity.
+- A real Codex turn from the iOS simulator completed through the updated isolated
+  server. The rebuilt Android ARM64 sideload Debug app completed another real turn
+  and passed its system-banner assertion. An attached iPhone obtained an Expo token,
+  but a direct Expo diagnostic was rejected with `InvalidCredentials` because APNs
+  credentials are missing. Firebase native configuration and FCM credentials also
+  remain unconfigured.
+- A terminated iOS simulator displayed an injected alert in Notification Center;
+  this bypasses Expo/APNs and is presentation evidence only. Notification-center
+  automation expanded the group but did not establish cold-start navigation.
+  Background/closed-app remote delivery and iOS tap acceptance remain blocked or
+  unverified. Availability: local source and Dev tests only; not release-ready,
+  not merged, and no production server deployment or app-store upload.
+
 ## 2026-12-06 — Update continuation history and installer lock handoff
 
 - Claude's server-generated update continuation no longer creates an empty user-message ownership credit during provider-history reconciliation. Subsequent live replies and queued exchanges match their native occurrences. Native internal-input filtering still requires exact source, run and checkpoint proof; genuine repeated human messages and distinct later replies remain visible.
@@ -8,6 +132,30 @@
 - Replaying the same captured pre-refresh test state through the locally installed server fix and the actual desktop history-refresh action removed the redundant reply/queued-exchange imports. Repeated refresh, app reload and a deliberately repeated human request preserved the expected occurrences. This is a real-transcript replay, not a newly published signed update containing the fix; exactly-once external tool effects are not claimed.
 - Real isolated installer runs exercised existing installation roots with `0755` and `0750` modes, pre-takeover rejection with incumbent health preserved, and successful retry. Deterministic interleavings cover both Python and shell release boundaries. The 352 focused server tests, Python compilation, shell syntax and dependency lock checks passed. Availability: local server fix; no new public release.
 - Offline acceptance fixtures now pin their synthetic installer bytes within each test instead of treating mutable source as a previously published release. Historical production installer pins are unchanged, and a negative regression rejects unreviewed bytes even when both archives and their source agree. All 201 release-tooling Python tests passed.
+
+## 2026-12-06 - Mobile foreground task-completion notifications
+
+- Based on main `4b45100`, mobile requests a system notification with the chat
+  name after a successful chat turn, including the currently open chat. Progress,
+  imported history, failed/stopped turns and internal operations do not announce
+  success. Stream and summary discovery use the same per-run identity. Delivery
+  does not mark unopened chats read or change explicit Agent attention levels.
+- Real Codex turns through an isolated beta.13 server produced iOS English and
+  Android Chinese system notifications. Repeated turns produced distinct notices;
+  native notification-center inspection confirmed the chat identity. An iOS
+  foreground banner was captured, Android's foreground-banner assertion passed,
+  and tapping an Android notification returned to the chat. iOS notification-tap
+  navigation remains unverified; automation could expand the system group but
+  did not establish the subsequent navigation. The attached iPhone was locked.
+- Six notification-policy tests, the store notification and multi-server
+  integration suites, eight localization tests, TypeScript and the Android
+  ARM64 sideload Debug build passed. Store fixtures cover deduplication, failure,
+  textless completion, unread preservation and stale server responses. Only Codex
+  had live-provider acceptance; other providers share the tested event policy.
+- Availability: local development source and simulator installs only. No release
+  or server deployment. This is local notification delivery while the app receives
+  events, not APNs/FCM push. Suspended/killed delivery and every turn between list
+  polls remain outside this implementation; background acceptance is pending.
 
 ## 2026-12-02 — Accept the paired beta.13 desktop and server build
 

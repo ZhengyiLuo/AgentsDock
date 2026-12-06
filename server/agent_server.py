@@ -78,6 +78,7 @@ import chat_mailbox
 import external_chat_peers
 import workspace_git
 import workspace_intelligence
+import mobile_push
 import codex_auth
 import codex_provider
 from codex_response_stream import CustomCodexAppServerManager
@@ -391,6 +392,7 @@ def resolve_state_dir() -> Path:
 
 
 STATE_DIR = resolve_state_dir()
+MOBILE_PUSH = mobile_push.MobilePush(STATE_DIR / "mobile-push.sqlite3")
 SERVER_INSTANCE_NAME = server_instances.instance_name(os.environ.get("AGENTS_SERVER_INSTANCE", "default"))
 TMUX_INSTANCE_ARGS = () if SERVER_INSTANCE_NAME == "default" else ("-L", f"agents-server-{SERVER_INSTANCE_NAME}")
 # Claim state before identity/database initialization in the supported CLI.
@@ -17303,6 +17305,11 @@ async def append_event(
         if event_files_belong_to_session(event, session_id) and is_client_visible_event(event):
             safe_event = client_safe_event(event)
             await HUB.broadcast(session_id, safe_event)
+    # Push delivery is independent of WebSockets and never waits on Expo here.
+    try:
+        await MOBILE_PUSH.enqueue(event, str((STORE.sessions.get(session_id) or {}).get("title") or "Chat"))
+    except Exception:
+        logger.warning("Mobile push enqueue failed; chat event remains committed")
     # Terminal cross-chat cleanup may append lifecycle rows to this same chat;
     # run it only after releasing the per-chat event delivery lock.
     if event_type == "turn_stopped":
@@ -81174,10 +81181,12 @@ async def lifespan(app: FastAPI):
         abandoned_compaction_count,
         removed_authority_files,
     )
+    MOBILE_PUSH.start()
     try:
         yield
     finally:
         SERVER_SHUTTING_DOWN = True
+        await MOBILE_PUSH.close()
         await bounded_shutdown_phase("side-questions", asyncio.gather(
             SIDE_QUESTIONS.close(), close_generated_session_titles(),
         ))
@@ -81366,6 +81375,7 @@ class AgentsServerCORSMiddleware(CORSMiddleware):
 
 
 app = FastAPI(title="AgentsServer", lifespan=lifespan)
+app.include_router(mobile_push.router(MOBILE_PUSH, lambda: bool(AGENT_TOKEN), server_identity))
 app.add_middleware(
     AgentsServerCORSMiddleware,
     allow_origins=["*"],
@@ -82009,6 +82019,16 @@ def secure_peer_attachment_read_transport_error(
 
 @app.middleware("http")
 async def require_agent_token(request: Request, call_next):
+    if request.url.path.startswith("/api/mobile-push/"):
+        if not AGENT_TOKEN or not request_exact_native_token_header_authorized(request):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        if privileged_native_browser_request_forbidden(request):
+            return JSONResponse({"detail": "forbidden"}, status_code=403)
+        size, error = bounded_request_content_length(request, max_body_bytes=4096)
+        if error is None:
+            error = await prebuffer_bounded_request_body(request, max_body_bytes=4096, declared_size=size)
+        if error:
+            return JSONResponse({"detail": error[1]}, status_code=error[0])
     # The connector has its own narrow credential. Never fall through to the
     # normal admin/client bearer or accept that bearer as a substitute here.
     external_chat_route = request.url.path.startswith("/api/external-chat")
@@ -85070,6 +85090,7 @@ async def health() -> dict[str, Any]:
                 "max_message_chars": EMERGENCY_MESSAGE_MAX_CHARS,
                 "max_requests_per_run": NOTIFICATION_REQUESTS_PER_RUN,
             },
+            "mobile_completion_push_v1": {"available": bool(AGENT_TOKEN), "version": 1, "transport": "expo"},
             "cross_chat_handoffs_v1": cross_chat_handoffs_capability(),
             "codex_controls": {
                 "available": CODEX_TRANSPORT != CODEX_TRANSPORT_EXEC,
