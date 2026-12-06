@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-06 — Refresh the next stable release preparation
+
+- Bring the existing stable-preparation branch up to main, including the beta.13 line and #203. Refresh the plan and draft notes against published stable 1.0.11 and beta.13.
+- Target 1.0.13 because an older, immutable 1.0.12 candidate already has signed draft assets. Preserve those assets and their original acceptance record; do not overwrite or publish them as current main.
+- Record the remaining new-version harness registration, installer pin review, exact signed-package builds and native upgrade acceptance. This is documentation preparation only: no version/build reservation, artifact upload, release publication or service deployment.
+
 ## 2026-12-06 — Update continuation history and installer lock handoff
 
 - Claude's server-generated update continuation no longer creates an empty user-message ownership credit during provider-history reconciliation. Subsequent live replies and queued exchanges match their native occurrences. Native internal-input filtering still requires exact source, run and checkpoint proof; genuine repeated human messages and distinct later replies remain visible.
