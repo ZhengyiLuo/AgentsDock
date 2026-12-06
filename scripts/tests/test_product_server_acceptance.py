@@ -1193,13 +1193,22 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         installed_executables.discard("agentsdock_team_hub")  # directory, not runtime file
         self.assertEqual(installed_executables, package_executables | {"agent_server.py"})
 
-    def staging_case(self, root, version="1.0.12-beta.12"):
+    def staging_case(self, root, version="1.0.12-beta.12", *, pin_fixture=True, installer_bytes=None):
         home, work, bundle = root / "account", root / "agentsdock-acceptance-fixture", root / "bundle"
         home.mkdir(mode=0o700)
         work.mkdir(mode=0o700)
-        installer = (Path(MOD.__file__).resolve().parents[1] / "server/install.sh").read_bytes()
+        installer = (installer_bytes if installer_bytes is not None else
+                     (Path(MOD.__file__).resolve().parents[1] / "server/install.sh").read_bytes())
+        if pin_fixture:
+            # These offline unit archives have synthetic source/receipts, not
+            # published beta.12 bytes. Scope their reviewed digest to this test
+            # module instance; never update a frozen production release pin
+            # merely because the working install.sh changed.
+            pin = patch.object(MOD, "BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256", MOD.sha(installer))
+            pin.start()
+            self.addCleanup(pin.stop)
         receipt = {"sourceSha": "a" * 40, "version": version, "track": "beta" if "-beta." in version else "stable"}
-        # Package real audited installer bytes but NEVER execute the installer.
+        # Package fixture installer bytes but NEVER execute the installer.
         for distribution, manifest, archive_name, member_name in (
             ("npm", "agents-server-npm-manifest.json", f"server-{version}.tgz", "package/server/install.sh"),
             ("legacy", "agents-server-manifest.json", f"agents-server-{version}.tar.gz", f"agents-server-{version}/install.sh"),
@@ -1452,11 +1461,11 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         self.assertEqual(MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256,
                          "5776115d6a61620189128578ca9facf0bbcdd5ebf496c8e1f1f55127dc10d301")
         self.assertEqual(MOD.BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256,
-                         MOD.sha((MOD.ROOT / "server/install.sh").read_bytes()))
+                         "a4d8d44a346c9a3f9490636c15e6a5d5ceb2e94bf2aee944b1b2585d5a87fffc")
         self.assertEqual(MOD.BETA1125_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
         self.assertEqual(MOD.BETA1126_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
         self.assertEqual(MOD.BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256, MOD.BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256)
-        # Current installer bytes must not be relabelled as an earlier release
+        # Unit-pinned installer bytes must not be relabelled as an earlier release
         # or an unreviewed future beta. Their frozen branches retain old pins.
         for version in ("1.0.8-beta.5", "1.0.9", "1.0.9-beta.1", "1.0.13", "1.0.10-beta.7",
                         "1.0.10-beta.1", "1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4",
@@ -1480,6 +1489,22 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                     MOD.BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256):
             self.assertTrue(MOD.verify_root_normalization(before, {**before, "rootMode": 0o700},
                                 pin)["signedInstallerRootNormalizationObserved"])
+
+    def test_unreviewed_installer_does_not_inherit_frozen_beta_pins(self):
+        installer = (MOD.ROOT / "server/install.sh").read_bytes() + b"\n# unreviewed unit fixture\n"
+        for version in ("1.0.12-beta.12", "1.0.12-beta.13"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                args, _, receipt, *_ = self.staging_case(
+                    Path(temporary).resolve(), version, pin_fixture=False, installer_bytes=installer,
+                )
+                canonical = Path(temporary) / "canonical"
+                (canonical / "server").mkdir(parents=True)
+                (canonical / "server/install.sh").write_bytes(installer)
+                # Both archives and their canonical source agree. The frozen
+                # production digest must still reject these unreviewed bytes.
+                with patch.object(MOD, "ROOT", canonical), \
+                        self.assertRaisesRegex(RuntimeError, "not the reviewed exact implementation"):
+                    MOD.root_normalization_contract(args.bundle, receipt)
 
     def test_native_root_observation_refuses_replacement_inode_and_symlink(self):
         with tempfile.TemporaryDirectory() as temporary:
