@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowDown, ArrowUp, Info, Square } from 'lucide-react'
+import { ArrowDown, ArrowUp, Eraser, Info, Square } from 'lucide-react'
 import { t } from '@shared/i18n'
-import { sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, sideQuestionLimit, sideQuestionsAvailable, type SideQuestionScope } from '@shared/side-questions'
+import { sideChatMultipleAvailable, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, sideQuestionLimit, sideQuestionsAvailable, type SideQuestionScope } from '@shared/side-questions'
 import type { Session } from '@shared/types'
 import { useLocale } from '../lib/i18n'
 import { SideChatController } from '../lib/side-chat'
@@ -29,6 +29,7 @@ export function SideQuestionPanel({ session, scope, controller, active = true, f
   const supported = !window.agentsDock.sharedChat && Boolean(window.agentsDock.sideQuestions) && sideQuestionsAvailable(health, session.backend)
   const online = supported && connected && !switchingProfileId && Boolean(scope.profileId)
   const sync = sideChatSyncAvailable(health)
+  const multiple = sideChatMultipleAvailable(health)
   const runtimeSettingsAvailable = sideChatRuntimeSettingsAvailable(health, session.backend)
   const sideModel = snapshot.runtimeSettings?.model ?? snapshot.model ?? (snapshot.exchanges.length ? undefined : session.model ?? undefined)
   const sideEffort = snapshot.runtimeSettings?.effort ?? snapshot.effort ?? (snapshot.exchanges.length ? undefined : session.effort ?? undefined)
@@ -36,7 +37,7 @@ export function SideQuestionPanel({ session, scope, controller, active = true, f
   useEffect(() => {
     if (!active || !online) return
     return controller.connect(scope, session)
-  }, [active, online, sync, controller, scope.profileId, scope.profileGeneration, scope.serverIdentity, session.id])
+  }, [active, online, sync, multiple, controller, scope.profileId, scope.profileGeneration, scope.serverIdentity, session.id])
   const limit = sideQuestionLimit(health)
   const length = Array.from(snapshot.draft.trim()).length
   useEffect(() => {
@@ -132,6 +133,11 @@ export function SideQuestionPanel({ session, scope, controller, active = true, f
         <div className="side-chat-composer-actions">
           {runtimeSettingsAvailable && <SideChatRuntimeMenu session={session} model={sideModel} effort={sideEffort}
             onChange={settings => controller.setRuntimeSettings(scope, session, settings)} />}
+          <button type="button" className="side-chat-clear" aria-label={t('sideChat.clear')}
+            title={t('sideChat.clearDescription')} disabled={sync && !ready}
+            onClick={() => controller.clear(scope, session.id)}>
+            <Eraser size={14} /><span>{t('sideChat.clearLabel')}</span>
+          </button>
           {snapshot.pending
             ? <button type="button" className="side-chat-send" aria-label={t('sideChat.cancel')} title={t('sideChat.cancel')}
               onClick={() => { void controller.cancel(scope, session.id, true) }}><Square size={12} fill="currentColor" /></button>

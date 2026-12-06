@@ -704,6 +704,7 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
         messages: list[object] | None = None,
         *,
         handle: FakeClaudeRun | None = None,
+        options_mock: Mock | None = None,
     ) -> tuple[AsyncMock, AsyncMock, Mock, Mock]:
         manager = FakeClaudeManager(handle or FakeClaudeRun(messages))
         append_event = AsyncMock(return_value={})
@@ -721,7 +722,7 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
         ), patch.object(
             agent_server,
             "build_claude_sdk_options",
-            return_value=(object(), "config", "/usr/bin/claude"),
+            options_mock or Mock(return_value=(object(), "config", "/usr/bin/claude")),
         ), patch.object(
             agent_server,
             "claude_sdk_manager",
@@ -791,6 +792,13 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
                 Path(self.cwd) / ".manifest.json",
             )
         return append_event, append_finished, runtime_success, runtime_failure
+
+    async def test_scheduled_sdk_run_uses_unattended_process_options(self) -> None:
+        agent_server.RUN_METADATA["run-claude"] = {"purpose": "scheduled_job", "job_id": "job-test"}
+        options = Mock(return_value=(object(), "config", "/usr/bin/claude"))
+        terminal = {"type": "result", "result": "Scheduled result", "session_id": "provider"}
+        await self._run_sdk_terminal_case([terminal], options_mock=options)
+        self.assertTrue(options.call_args.kwargs["unattended"])
 
     async def test_goal_receipt_settles_exact_operation_without_becoming_provider_output(self) -> None:
         receipt = ClaudeSDKGoalReceipt("queued-goal", "Hooks are restricted")
@@ -2197,6 +2205,28 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
                 "system-prompt-snapshot": "off",
             },
         )
+
+    async def test_unattended_options_keep_provider_tool_and_isolate_interactive_tool_policy(self) -> None:
+        session = {**self.session, "claude_permission_mode": "default"}
+        with (
+            patch.object(agent_server, "claude_sdk_cli_path", return_value="/usr/bin/claude"),
+            patch.object(agent_server, "resolve_claude_resume_provider", return_value=("same-provider", None)),
+            patch.object(agent_server, "create_claude_agent_options", side_effect=lambda **kwargs: kwargs),
+        ):
+            interactive, normal_key, _ = agent_server.build_claude_sdk_options(
+                "chat-claude", session, self.cwd, Path(self.cwd) / "manifest.json",
+            )
+            scheduled, scheduled_key, _ = agent_server.build_claude_sdk_options(
+                "chat-claude", session, self.cwd, Path(self.cwd) / "manifest.json", unattended=True,
+            )
+        self.assertNotEqual(normal_key, scheduled_key)
+        self.assertNotIn("disallowed_tools", interactive)
+        self.assertEqual(scheduled["disallowed_tools"], ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"])
+        self.assertEqual(scheduled["permission_mode"], "default")
+        self.assertEqual(scheduled["resume"], "same-provider")
+        self.assertIn(agent_server.CLAUDE_PROVIDER_MCP_SERVER_NAME, scheduled["mcp_servers"])
+        self.assertIn(agent_server.CLAUDE_PROVIDER_MCP_TOOL_NAME, scheduled["allowed_tools"])
+        self.assertEqual(session["claude_permission_mode"], "default")
 
     async def test_sdk_options_explicitly_shadow_server_secrets(self) -> None:
         captured_options: dict[str, object] = {}
@@ -6724,8 +6754,8 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(runner, 0.5)
 
         self.assertTrue(any(
-            call.args[1] == "turn_deferred"
-            for call in append_event.await_args_list
+            call.args[1] == "turn_deferred" and call.args[2].get("send_when_idle") is True
+            for call in self.append_durable_event.await_args_list
         ))
 
     async def test_deletion_cleanup_waits_for_one_approval_not_sdk_receiver(self) -> None:
@@ -7043,6 +7073,42 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(getattr(result, "interrupt", False))
         self.assertFalse(agent_server.CLAUDE_PENDING_INTERACTIONS)
 
+    async def test_scheduled_permissions_never_wait_or_expand_captured_permission_mode(self) -> None:
+        manager = FakeClaudeManager()
+        manager.active_run_id = "run-claude"
+        agent_server.CLAUDE_SDK_MANAGER = manager
+        agent_server.RUN_METADATA["run-claude"] = {"purpose": "scheduled_job"}
+        self.session["claude_permission_mode"] = "bypassPermissions"
+        for mode in ("default", "acceptEdits", "dontAsk", "bypassPermissions"):
+            for tool in ("AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Write"):
+                with self.subTest(mode=mode, tool=tool):
+                    agent_server.ACTIVE = {"chat-claude": {
+                        "run_id": "run-claude", "backend": agent_server.BACKEND_CLAUDE,
+                        "transport": agent_server.CLAUDE_TRANSPORT_AGENT_SDK,
+                        "interactive_agent_sdk": True,
+                        "claude_sdk_owner_token": manager.owner_token,
+                        "claude_permission_run_id": "run-claude",
+                        "claude_permissions_open": True, "claude_permission_mode": mode,
+                    }}
+                    events, metadata = AsyncMock(), AsyncMock()
+                    with (
+                        patch.dict(sys.modules, fake_claude_sdk_modules()),
+                        patch.object(agent_server, "append_event", events),
+                        patch.object(agent_server, "update_claude_pending_session_metadata", metadata),
+                    ):
+                        result = await asyncio.wait_for(agent_server.handle_claude_tool_permission(
+                            "chat-claude", tool, {}, {"tool_use_id": "scheduled-tool"},
+                            owner_token=manager.owner_token,
+                        ), 0.2)
+                    if mode == "bypassPermissions" and tool == "Write":
+                        self.assertIsInstance(result, FakePermissionResultAllow)
+                    else:
+                        self.assertIsInstance(result, FakePermissionResultDeny)
+                        self.assertFalse(result.interrupt)
+                    self.assertFalse(agent_server.CLAUDE_PENDING_INTERACTIONS)
+                    events.assert_not_awaited()
+                    metadata.assert_not_awaited()
+
     async def test_no_prompt_modes_skip_questions_without_pending_interaction(self) -> None:
         manager = FakeClaudeManager()
         manager.active_run_id = "run-claude"
@@ -7257,16 +7323,98 @@ class ClaudeSDKRunnerTests(unittest.IsolatedAsyncioTestCase):
         stop.assert_not_called()
         self.assertEqual(handle.interrupt_calls, 0)
 
-    async def test_followup_new_route_never_falls_back_to_destructive_stop(self):
+    async def test_followup_separate_turn_action_sends_next_without_stop_or_error(self):
         handle, queue, request, manager = self.followup_fixture()
-        request["selected"]["chat_references"] = [{"session_id": "new-peer"}]
-        agent_server.QUEUED_TURNS["chat-claude"] = deque([request["selected"]])
+        selected = request["selected"]
+        selected["team_references"] = [{"id": "team"}]
+        selected["_paused_after_stop"] = True
+        neighbor = {"queued_id": "earlier", "prompt": "Earlier", "_paused_after_stop": True}
+        agent_server.QUEUED_TURNS["chat-claude"] = deque([neighbor, selected])
         with patch.object(agent_server, "stop_turn", AsyncMock()) as stop:
-            with self.assertRaises(HTTPException):
-                await agent_server._run_queued_turn_now_once("chat-claude", "queued-followup")
-        self.assertEqual(len(agent_server.QUEUED_TURNS["chat-claude"]), 1)
+            result = await agent_server._run_queued_turn_now_once("chat-claude", "queued-followup")
+        self.assertTrue(result["deferred"])
+        self.assertTrue(result["send_when_idle"])
+        self.assertFalse(selected["_paused_after_stop"])
+        self.assertTrue(neighbor["_paused_after_stop"])
+        self.assertEqual(list(agent_server.QUEUED_TURNS["chat-claude"]), [selected, neighbor])
+        self.assertTrue(self.append_durable_event.await_args.args[2]["send_when_idle"])
         stop.assert_not_called()
         self.assertEqual(handle.interrupt_calls, 0)
+
+    async def test_followup_startup_releases_stop_hold_and_readiness_sends_once(self):
+        handle, queue, request, manager = self.followup_fixture()
+        active = agent_server.ACTIVE["chat-claude"]
+        active["provider_turn_ready"] = False
+        selected = request["selected"]
+        selected["_paused_after_stop"] = True
+        agent_server.QUEUED_TURNS["chat-claude"] = deque([selected])
+        with patch.object(agent_server, "stop_turn", AsyncMock()) as stop:
+            result = await agent_server._run_queued_turn_now_once("chat-claude", "queued-followup")
+        self.assertTrue(result["send_when_idle"])
+        self.assertFalse(selected["_paused_after_stop"])
+        stop.assert_not_called()
+        with patch.object(agent_server, "run_queued_turn_now", AsyncMock()) as deliver:
+            await agent_server.mark_claude_sdk_turn_ready_after_ack("chat-claude", "run-claude", handle)
+            agent_server.schedule_requested_claude_followup("chat-claude")
+            await active["claude_send_now_task"]
+        deliver.assert_awaited_once_with("chat-claude", "queued-followup")
+
+    async def test_followup_send_now_during_stop_cleanup_remains_armed(self):
+        handle, queue, request, manager = self.followup_fixture()
+        selected = request["selected"]
+        selected["_paused_after_stop"] = True
+        agent_server.QUEUED_TURNS["chat-claude"] = deque([selected])
+        with patch.object(agent_server, "stop_cleanup_in_progress", return_value=True), patch.object(agent_server, "stop_turn", AsyncMock()) as stop:
+            result = await agent_server._run_queued_turn_now_once("chat-claude", "queued-followup")
+        self.assertTrue(result["send_when_idle"])
+        self.assertFalse(selected["_paused_after_stop"])
+        stop.assert_not_called()
+
+    async def test_followup_readiness_does_not_override_later_stop(self):
+        handle, queue, request, manager = self.followup_fixture()
+        active = agent_server.ACTIVE["chat-claude"]
+        request["selected"]["_claude_send_on_ready"] = True
+        agent_server.QUEUED_TURNS["chat-claude"] = deque([request["selected"]])
+        with patch.object(agent_server, "run_queued_turn_now", AsyncMock()) as deliver:
+            agent_server.schedule_requested_claude_followup("chat-claude")
+            active["stop_requested"] = True
+            await active["claude_send_now_task"]
+        deliver.assert_not_called()
+
+    async def test_followup_explicit_local_reference_keeps_native_run(self):
+        handle, queue, request, manager = self.followup_fixture()
+        request["selected"]["chat_references"] = [{"session_id": "peer", "action": "route", "grant_intent": True}]
+        prepared = {"routes": ()}
+        with patch.object(agent_server, "prepare_codex_goal_route_steer", AsyncMock(return_value=prepared)) as prepare, patch.object(agent_server, "commit_codex_goal_route_steer", AsyncMock(return_value=True)) as commit, patch.object(agent_server, "stop_turn", AsyncMock()) as stop:
+            result = await agent_server.send_claude_followup("chat-claude", "run-claude", manager, handle, "owner", "provider", queue, request)
+        self.assertTrue(result["native_followup"])
+        prepare.assert_awaited_once_with("chat-claude", "run-claude", request["selected"])
+        commit.assert_awaited_once_with("chat-claude", "run-claude", prepared)
+        stop.assert_not_called()
+        self.assertEqual(handle.interrupt_calls, 0)
+
+    async def test_followup_selected_skill_uses_native_prompt_without_stop(self):
+        handle, queue, request, manager = self.followup_fixture()
+        request["selected"].update({"prompt": "/review inspect my changes",
+            "skill_selection": {"id": "pcmd_" + "a" * 32, "revision": "pcmdrev_" + "b" * 32}})
+        with patch.object(agent_server, "resolve_provider_command_selection", AsyncMock()) as resolve, patch.object(agent_server, "stop_turn", AsyncMock()) as stop:
+            result = await agent_server.send_claude_followup("chat-claude", "run-claude", manager, handle, "owner", "provider", queue, request)
+        self.assertTrue(result["native_followup"])
+        resolve.assert_awaited_once()
+        self.assertEqual(resolve.await_args.kwargs["prompt"], "/review inspect my changes")
+        self.assertIn("/review inspect my changes", manager.steer_run.await_args.args[1])
+        stop.assert_not_called()
+
+    async def test_followup_readiness_does_not_send_into_replacement_run(self):
+        handle, queue, request, manager = self.followup_fixture()
+        active = agent_server.ACTIVE["chat-claude"]
+        request["selected"]["_claude_send_on_ready"] = True
+        agent_server.QUEUED_TURNS["chat-claude"] = deque([request["selected"]])
+        with patch.object(agent_server, "run_queued_turn_now", AsyncMock()) as deliver:
+            agent_server.schedule_requested_claude_followup("chat-claude")
+            active["run_id"] = "run-replacement"
+            await active["claude_send_now_task"]
+        deliver.assert_not_called()
 
     async def test_followup_runner_streams_children_during_ack_and_commits_before_terminal(self):
         await self.followup_runner_scenario(cancel_before_delivery=False)

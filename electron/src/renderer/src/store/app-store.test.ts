@@ -3722,6 +3722,24 @@ describe('chat selection', () => {
     expect(analytics.trackEvent.mock.calls.filter(([name]) => name === 'split_view_opened')).toHaveLength(1)
   })
 
+  it('retains a chat when provider deletion fails without invoking local deletion', async () => {
+    const remove = vi.fn()
+    const removeWithProvider = vi.fn().mockRejectedValueOnce(new Error('Native provider unavailable')).mockResolvedValueOnce(false)
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { sessions: { remove, removeWithProvider } } })
+    const scope = { profileId: 'local', profileGeneration: 1, serverIdentity: null }
+    useAppStore.setState({ activeProfileId: 'local', profileGeneration: 1, switchingProfileId: null,
+      profiles: [profileFor('local')], selectedSessionId: 'chat-a', sessions: [sessionFor('chat-a')] })
+    const store = useAppStore.getState()
+    await expect(store.deleteSession('chat-a', { ...scope, profileGeneration: 9 })).resolves.toBe(false)
+    expect(removeWithProvider).not.toHaveBeenCalled()
+    await expect(store.deleteSession('chat-a', scope)).resolves.toBe(false)
+    expect(useAppStore.getState().error).toBe('Native provider unavailable')
+    await expect(store.deleteSession('chat-a', scope)).resolves.toBe(false)
+    expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(['chat-a'])
+    expect(removeWithProvider.mock.calls).toEqual([[scope, 'chat-a'], [scope, 'chat-a']])
+    expect(remove).not.toHaveBeenCalled()
+  })
+
   it('subscribes a prefetched fallback that becomes visible after deleting the sole pane', async () => {
     const fallbackId = 'prefetched-fallback-c'
     const subscribe = vi.fn().mockResolvedValue(undefined)
@@ -6061,7 +6079,71 @@ describe('server profile switching', () => {
     expect(useAppStore.getState().snapshots['same-id']).toBe(current)
   })
 
-  it('waits for synchronous draft flush registrations and atomically replaces profile-scoped state', async () => {
+  it('removing the target of an unfinished switch supersedes its late response', async () => {
+    const a = profileFor('profile-a'), b = profileFor('profile-b')
+    let finish!: (payload: ReturnType<typeof profileBootstrap>) => void
+    const switching = new Promise<ReturnType<typeof profileBootstrap>>(resolve => { finish = resolve })
+    const remove = vi.fn().mockResolvedValue(true)
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: {
+      servers: { switch: vi.fn().mockReturnValue(switching), remove },
+      bootstrap: vi.fn().mockResolvedValue(profileBootstrap(a, [a], 3, sessionFor('chat-a'))),
+      timeline: { cached: vi.fn().mockResolvedValue(snapshot('chat-a', [])), subscribe: vi.fn().mockResolvedValue(undefined) },
+      native: { setBadge: vi.fn().mockResolvedValue(undefined) }
+    } as unknown as AgentsDockAPI })
+    useAppStore.setState({ profiles: [a, b], activeProfileId: a.id, profileGeneration: 1,
+      switchingProfileId: null, selectedSessionId: 'chat-a', sessions: [sessionFor('chat-a')], snapshots: {} })
+    let flushCount = 0
+    const flush = (event: globalThis.Event) => {
+      const detail = (event as CustomEvent<{ waitUntil: (promise: Promise<void>) => void }>).detail
+      detail.waitUntil(++flushCount === 1 ? Promise.resolve() : Promise.reject(new Error('Server profile switch superseded this operation.')))
+    }
+    window.addEventListener('agentsdock:flush-draft', flush)
+    try {
+      const original = useAppStore.getState().switchServer(b.id)
+      await vi.waitFor(() => expect(window.agentsDock.servers.switch).toHaveBeenCalled())
+      expect(await useAppStore.getState().removeServer(b.id)).toBe(true)
+      finish(profileBootstrap(b, [a, b], 2, sessionFor('chat-b')))
+      expect(await original).toBe(false)
+      expect(remove).toHaveBeenCalledWith(b.id)
+      expect(useAppStore.getState().activeProfileId).toBe(a.id)
+      expect(useAppStore.getState().profiles.map(profile => profile.id)).toEqual([a.id])
+      expect(flushCount).toBe(1)
+    } finally { window.removeEventListener('agentsdock:flush-draft', flush) }
+  })
+  it('removing a switching server still waits for the original draft save', async () => {
+    const a = profileFor('profile-a'), b = profileFor('profile-b')
+    let finishSave!: () => void
+    const saving = new Promise<void>(resolve => { finishSave = resolve })
+    const remove = vi.fn().mockResolvedValue(true)
+    const switchProfile = vi.fn()
+    const flush = vi.fn((event: globalThis.Event) => {
+      (event as CustomEvent<{ waitUntil: (promise: Promise<void>) => void }>).detail.waitUntil(saving)
+    })
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: {
+      servers: { switch: switchProfile, remove },
+      bootstrap: vi.fn().mockResolvedValue(profileBootstrap(a, [a], 3, sessionFor('chat-a'))),
+      timeline: { cached: vi.fn().mockResolvedValue(snapshot('chat-a', [])), subscribe: vi.fn().mockResolvedValue(undefined) },
+      native: { setBadge: vi.fn().mockResolvedValue(undefined) }
+    } as unknown as AgentsDockAPI })
+    useAppStore.setState({ profiles: [a, b], activeProfileId: a.id, profileGeneration: 1,
+      switchingProfileId: null, selectedSessionId: 'chat-a', sessions: [sessionFor('chat-a')], snapshots: {} })
+    window.addEventListener('agentsdock:flush-draft', flush)
+    try {
+      const switching = useAppStore.getState().switchServer(b.id)
+      await vi.waitFor(() => expect(flush).toHaveBeenCalledTimes(1))
+      const removing = useAppStore.getState().removeServer(b.id)
+      await Promise.resolve()
+      expect(remove).not.toHaveBeenCalled()
+      finishSave()
+      expect(await switching).toBe(false)
+      expect(await removing).toBe(true)
+      expect(flush).toHaveBeenCalledTimes(1)
+      expect(switchProfile).not.toHaveBeenCalled()
+      expect(remove).toHaveBeenCalledWith(b.id)
+      expect(useAppStore.getState().activeProfileId).toBe(a.id)
+    } finally { window.removeEventListener('agentsdock:flush-draft', flush) }
+  })
+  it.each(['switch', 'remove'] as const)('%s waits for drafts and atomically replaces profile-scoped state', async action => {
     const profileA = profileFor('profile-a')
     const profileB = profileFor('profile-b')
     let finishDraftPersistence!: () => void
@@ -6084,7 +6166,8 @@ describe('server profile switching', () => {
     Object.defineProperty(window, 'agentsDock', {
       configurable: true,
       value: {
-        servers: { switch: switchProfile },
+        servers: { switch: switchProfile, remove: switchProfile },
+        bootstrap: vi.fn().mockResolvedValue(profileBootstrap(profileB, [profileB], 2, targetSnapshot.session)),
         timeline: { cached: vi.fn().mockResolvedValue(targetSnapshot), subscribe: vi.fn().mockResolvedValue(undefined) },
         native: { setBadge: vi.fn().mockResolvedValue(undefined) }
       } as unknown as AgentsDockAPI
@@ -6104,10 +6187,10 @@ describe('server profile switching', () => {
     })
 
     try {
-      const switching = useAppStore.getState().switchServer(profileB.id)
+      const switching = action === 'switch' ? useAppStore.getState().switchServer(profileB.id) : useAppStore.getState().removeServer(profileA.id)
       await Promise.resolve()
       expect(switchProfile).not.toHaveBeenCalled()
-      expect(useAppStore.getState().switchingProfileId).toBe(profileB.id)
+      expect(useAppStore.getState().switchingProfileId).toBe(action === 'switch' ? profileB.id : profileA.id)
 
       finishDraftPersistence()
       await Promise.resolve()
@@ -6116,7 +6199,7 @@ describe('server profile switching', () => {
       await switching
 
       const state = useAppStore.getState()
-      expect(switchProfile).toHaveBeenCalledWith(profileB.id)
+      expect(switchProfile).toHaveBeenCalledWith(action === 'switch' ? profileB.id : profileA.id)
       expect(state.activeProfileId).toBe(profileB.id)
       expect(state.profileGeneration).toBe(2)
       expect(state.switchingProfileId).toBeNull()

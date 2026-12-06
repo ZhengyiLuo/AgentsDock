@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Plus, X } from 'lucide-react'
@@ -17,6 +17,8 @@ export function ChatWorkspaceTabs() {
   const [announcement, setAnnouncement] = useState('')
   const tabsRef = useRef<HTMLDivElement>(null)
   const dragScope = useRef<string | null>(null)
+  const pointerOutsideRail = useRef(false)
+  const dragScrollLeft = useRef(0)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const title = (workspace: ChatWorkspace) => workspace.title
     || (workspace.id === 'workspace-main' || workspace.id.startsWith('workspace-main:') ? t('chatWorkspace.default') : '')
@@ -32,7 +34,8 @@ export function ChatWorkspaceTabs() {
     const tabs = tabsRef.current
     if (!tabs) return
     const revealActiveTab = () => {
-      if (!tabs.isConnected || dragScope.current) return
+      const tabs = tabsRef.current
+      if (!tabs || !tabs.isConnected || dragScope.current) return
       const selected = tabs.querySelector<HTMLElement>('.chat-workspace-tab.active')
       if (!selected) return
       const viewport = tabs.getBoundingClientRect()
@@ -45,6 +48,15 @@ export function ChatWorkspaceTabs() {
     observer.observe(tabs)
     return () => observer.disconnect()
   }, [activeId, workspaces.length])
+
+  const constrainDrag: Modifier = ({ transform, draggingNodeRect }) => {
+    const rail = tabsRef.current
+    if (!rail || !draggingNodeRect) return { ...transform, y: 0 }
+    const viewport = rail.getBoundingClientRect()
+    const minX = viewport.left - draggingNodeRect.left
+    const maxX = Math.max(minX, viewport.right - draggingNodeRect.right)
+    return { ...transform, x: Math.min(maxX, Math.max(minX, transform.x)), y: 0 }
+  }
 
   const move = (id: string, targetId: string) => {
     const state = useAppStore.getState()
@@ -59,7 +71,8 @@ export function ChatWorkspaceTabs() {
   const finishDrag = ({ active, over }: DragEndEvent) => {
     const ownsDrag = dragScope.current === scope()
     dragScope.current = null
-    if (ownsDrag && over) move(String(active.id), String(over.id))
+    if (ownsDrag && !pointerOutsideRail.current && over) move(String(active.id), String(over.id))
+    else if (ownsDrag && tabsRef.current) tabsRef.current.scrollLeft = dragScrollLeft.current
   }
   const keyDown = (event: KeyboardEvent<HTMLButtonElement>, id: string) => {
     const index = workspaces.findIndex(workspace => workspace.id === id)
@@ -85,15 +98,21 @@ export function ChatWorkspaceTabs() {
 
   return <div className="workspace-tab-controls">
     {!workspaces.length && <span className="workspace-empty-label">{t('chatWorkspace.tabs')}</span>}
-    <DndContext sensors={sensors} collisionDetection={args => {
+    <DndContext sensors={sensors} modifiers={[constrainDrag]}
+      autoScroll={{ canScroll: element => element === tabsRef.current && !pointerOutsideRail.current }} collisionDetection={args => {
       const point = args.pointerCoordinates
       const rect = tabsRef.current?.getBoundingClientRect()
-      if (point && rect && (point.x < rect.left || point.x > rect.right || point.y < rect.top || point.y > rect.bottom)) return []
+      // Retain the bounded transform while outside instead of snapping the
+      // dragged tab back into scrolled content. Only accept drops inside.
+      pointerOutsideRail.current = Boolean(point && rect && (point.x < rect.left || point.x > rect.right || point.y < rect.top || point.y > rect.bottom))
       return closestCenter(args)
     }}
       accessibility={{ screenReaderInstructions: { draggable: t('chatWorkspace.reorderHint') } }}
-      onDragStart={() => { dragScope.current = scope() }} onDragEnd={finishDrag}
-      onDragCancel={() => { dragScope.current = null }}>
+      onDragStart={() => { dragScope.current = scope(); pointerOutsideRail.current = false; dragScrollLeft.current = tabsRef.current?.scrollLeft ?? 0 }} onDragEnd={finishDrag}
+      onDragCancel={() => {
+        if (dragScope.current === scope() && tabsRef.current) tabsRef.current.scrollLeft = dragScrollLeft.current
+        dragScope.current = null
+      }}>
       <div ref={tabsRef} className="chat-workspace-tabs" role="tablist" aria-label={t('chatWorkspace.tabs')}>
         <SortableContext items={workspaces.map(workspace => workspace.id)} strategy={horizontalListSortingStrategy}>
           {workspaces.map(workspace => <WorkspaceTab key={workspace.id} workspace={workspace} title={title(workspace)}

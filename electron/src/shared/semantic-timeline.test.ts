@@ -597,6 +597,18 @@ describe('timeline semantic units', () => {
     ])
   })
 
+  it('groups a manual compaction diagnostic with its own operation on history reload', () => {
+    const units = timelineSemanticUnits([
+      event(1, 'codex_compaction_started', { operation_id: 'manual' }),
+      event(2, 'error', { run_id: 'manual', purpose: 'codex_compaction', message: 'Disconnected' }),
+      event(3, 'codex_compaction_completed', { operation_id: 'manual', status: 'failed' }),
+      event(4, 'error', { run_id: 'chat-run', message: 'Independent turn failure' })
+    ])
+    expect(units.map(unit => [unit.key, unit.events.map(packet => packet.seq)])).toEqual([
+      ['codex:compaction:manual', [1, 2, 3]], ['event:event-4', [4]]
+    ])
+  })
+
   it('keeps separate native compaction items in the same turn distinct', () => {
     const units = timelineSemanticUnits([
       event(1, 'codex_compaction_started', {

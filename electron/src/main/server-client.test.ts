@@ -33,6 +33,24 @@ describe('AgentServerClient network diagnostics', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    { contentType: 'text/plain; charset=utf-8', body: 'Execution service unavailable', message: '503 Execution service unavailable', executionUnavailable: true },
+    { contentType: 'text/plain', body: 'private proxy diagnostics', message: '503 Service Unavailable', executionUnavailable: false },
+    { contentType: 'application/json', body: JSON.stringify({ detail: { message: 'Custom endpoint failed', action: 'Check provider status' } }), message: 'Custom endpoint failed Check provider status', executionUnavailable: false }
+  ])('records a turn 503 without logging the draft or retrying ($message)', async ({ contentType, body, message, executionUnavailable }) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(body, {
+      status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': contentType }
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new AgentServerClient('http://example.test:7850', 'private token')
+    await expect(client.sendTurn('chat', 'private draft', [])).rejects.toMatchObject({ status: 503, message })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(appLog).toHaveBeenCalledWith('transport', 'turn submission received HTTP 503', {
+      origin: 'http://example.test:7850', path: '/api/sessions/chat/turns', durationMs: expect.any(Number), executionUnavailable
+    })
+    expect(JSON.stringify(vi.mocked(appLog).mock.calls)).not.toMatch(/private|Check provider status/)
+  })
+
   it('records nested socket codes without secrets and preserves the original failure without retrying', async () => {
     const socket = Object.assign(new Error('secret token and request body'), { code: 'ECONNRESET', syscall: 'read' })
     const cause = Object.assign(new AggregateError([socket], 'private query'), { code: 'UND_ERR_SOCKET' })
@@ -85,6 +103,31 @@ async function incomingBody(request: IncomingMessage): Promise<string> {
   for await (const chunk of request) chunks.push(Buffer.from(chunk))
   return Buffer.concat(chunks).toString('utf8')
 }
+
+describe('main-chat provider deletion', () => {
+  it('accepts only a provider acknowledgement from the dedicated authenticated native route', async () => {
+    const paths: string[] = []
+    let status = 404
+    let reply: object = { detail: 'Not Found' }
+    await withLocalHTTPServer((request, response) => {
+      paths.push(`${request.method} ${request.url}`)
+      expect(request.headers['x-agentsdock-token']).toBe('qa-token')
+      expect(request.headers['sec-fetch-mode']).toBeUndefined()
+      response.writeHead(status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(reply))
+    }, async baseURL => {
+      const client = new AgentServerClient(baseURL, 'qa-token')
+      await expect(client.deleteSessionWithProvider('chat')).rejects.toThrow(/not found/i)
+      status = 200
+      reply = { ok: true, deleted: true }
+      await expect(client.deleteSessionWithProvider('chat')).rejects.toThrow(/did not confirm/)
+      reply = { ok: true, deleted: false, provider_history_deleted: true }
+      await expect(client.deleteSessionWithProvider('chat')).resolves.toBe(true)
+      await expect(client.deleteSessionWithProvider('a/../other')).rejects.toThrow(/Invalid chat ID/)
+    })
+    expect(paths).toEqual(Array(3).fill('POST /api/sessions/chat/delete-with-provider'))
+  })
+})
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = []
@@ -1870,6 +1913,7 @@ describe('AgentServerClient live stream', () => {
     const stop = client.stream('chat', 5, event => received.push(event), () => {}, undefined, undefined, undefined, changed, usage)
     const socket = FakeWebSocket.instances[0]
     socket.emit('message', JSON.stringify({ type: 'side_chat_updated', session_id: 'chat', revision: 6, seq: 999 }))
+    socket.emit('message', JSON.stringify({ type: 'side_chat_updated', session_id: 'chat', revision: 7, side_chat_id: 'second', seq: 1000 }))
     socket.emit('message', JSON.stringify({ type: 'side_chat_updated', session_id: 'other', revision: 7 }))
     socket.emit('message', JSON.stringify({ type: 'side_chat_updated', session_id: 'chat', revision: -1 }))
     socket.emit('message', JSON.stringify({ type: 'provider_usage_changed', session_id: 'chat', backend: 'claude', seq: 998 }))
@@ -1877,7 +1921,7 @@ describe('AgentServerClient live stream', () => {
     socket.emit('message', JSON.stringify({ id: 'e6', session_id: 'chat', seq: 6, type: 'assistant_text', ts: 'now' }))
     socket.emit('close')
     vi.advanceTimersByTime(500)
-    expect(changed).toHaveBeenCalledExactlyOnceWith(6)
+    expect(changed.mock.calls).toEqual([[6, undefined], [7, 'second']])
     expect(usage).toHaveBeenCalledExactlyOnceWith('claude')
     expect(received).toHaveLength(1)
     expect(String(FakeWebSocket.instances[1].url)).toContain('after=6')

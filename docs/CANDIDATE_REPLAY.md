@@ -7,6 +7,74 @@ All candidate receipts and observations remain `publicationEligible: false`;
 observations also remain `releaseAcceptance: false`. A successful job does not
 turn blocked or unobserved scenarios into full release acceptance.
 
+## 1.0.12-beta.8 preparation
+
+The beta.8 candidate uses the same independently pinned stable 1.0.11 and
+beta.6 incumbents below, with both 0755 and 0750 installation roots. Its
+installer is unchanged. This adds only the exact beta.8 association; prior
+candidate identities and receipts remain frozen. Use separately collected
+beta.8 package receipts. All scoped acceptance limitations remain explicit.
+
+## Stable 1.0.12 preparation
+
+The stable candidate reuses the independently pinned `stable111` and `beta1126`
+incumbents below, with both `0755` and `0750` roots. Stable clients retain Stable;
+beta.6 clients retain Beta and discover the newer stable candidate. Beta.6's
+server-first preparation and offline refusal remain part of its journey. The
+legacy, fresh and failure-recovery cases remain separate observations.
+
+Stable source and packages have their own identities; no beta.7 artifact or
+receipt is promoted. The installer is byte-identical to the reviewed beta.7
+installer. Tests add this exact version association while retaining historical
+baseline identities and rejecting unreviewed versions. These are disposable
+acceptance fixtures, not extra app restrictions or publication permission.
+Native stable-package receipts are pending. Existing scoped receipt flags and
+unobserved provider-history, active-work, reboot and Windows boundaries remain.
+
+## 1.0.12-beta.7 rehearsal preparation
+
+The exact beta.7 candidate adds `stable111` and `beta1126`, each with both
+`0755` and `0750` installation-root modes, beside the retained legacy, fresh
+and recovery cases. Stable 1.0.11 users explicitly select Beta; existing beta.6
+users retain Beta. Beta.6 includes server preparation before app replacement,
+so its native journey exercises the server-first and offline-refusal checks.
+The historical beta.6 associations with `stable111` and `beta1124`, originally
+reviewed in `54dd6442`, are restored unchanged; beta.5 and older pins remain frozen.
+
+The public beta.6 incumbent is build 1275 from
+`0e46b3f81e98596da3d91c73137f89efeee05686`. Independently downloaded inputs are:
+
+| Input | SHA-256 |
+| --- | --- |
+| Desktop `SHA256SUMS` | `077e92c9fc82d27d183694bfa4e40d5253d5ccd1bf229d88e537fc9557d7dc01` |
+| Universal Mac ZIP | `2ce798d1f0720cbd546ce7bc5e2ac6e040396330446f30a06f8408c34d65b1d7` |
+| `beta-mac.yml` | `9c6614ed4489a156be3a3cf671be48cb0bc52c349a8287613ad64d8951656973` |
+| Signed npm descriptor | `6289ad62804f6c7a64ac41f9a2361d0fed42bb99a1427840e9f42db0892eafd9` |
+| Descriptor signature | `b2cf9b4eccbc052024822e9524c310c3d03639ffb1bc691d59435b03690c8840` |
+| Npm archive, 3,940,071 bytes | `064f2599a18052f2105b3c0fce83ad926ced974e9fd130a7da2b9fed79c2e90b` |
+
+The official-registry archive passes the existing release-key signature, source,
+size and hash checks. The complete Mac ZIP matches the pinned checksum inventory
+and contains native build 1275. The public stable 1.0.11 descriptor, signature,
+registry archive, complete Mac ZIP, checksum inventory and channel metadata
+were downloaded again and retain their original pins; its native build is 1268. These checks establish incumbent identities;
+they do not execute an update or validate the new candidate.
+
+Beta.7 retains the entire reviewed beta.3 installer, SHA-256
+`5776115d6a61620189128578ca9facf0bbcdd5ebf496c8e1f1f55127dc10d301`,
+also byte-identical to the published beta.6 installer. The added association is
+exact-version only. Source, signature, runner, immutable-receipt, scope and
+ownership guards remain enforced. Dispatch with `candidate-replay-v1.0.12-beta.7`
+and that candidate's independently verified receipt/bundle hashes after its
+packages exist; prior receipts cannot be reused.
+
+Preparation checks: 122 Node harness/guard tests and 100 Python harness tests
+pass. These tests use synthetic fixtures and do not launch installed apps or
+services. Exact-package native runs are still pending. Scoped reports retain
+`publicationEligible: false` and `releaseAcceptance: false`; populated provider
+history migration, active/queued-work recovery, reboot and native Windows updater
+behavior require separate evidence.
+
 ## 1.0.12-beta.5 rehearsal preparation
 
 Native replacement waits retain bounded state/category comparisons and the
@@ -870,3 +938,29 @@ tightens legacy `0755`/`0750` permissions to `0700` under its installation lock;
 it does not restore broader permissions after failure. The harness permits
 only that exact transition (or retained `0700`), bound to the verified installer
 bytes, while keeping the other native preservation checks exact.
+
+## 1.0.12-beta.8 rehearsal results
+
+Frozen artifact source `71b179a39e35688da75b1ca743d17b44c9c120e3`, build 1278,
+passed all platform preparation jobs in attempt 2. The private replay receipt is
+`9c7c0cc6d36638467916a0673f9f5c7db352f62062e6ba6aad2b28ed6bb89660`;
+its bundle is `0ed5aad67cc49147ea66c55aa8a4e0d8b1db9ac826c73116b711d452f2871670`.
+The complete desktop SHA256SUMS is
+`4bbad136f4013732fcdb16e818e7e88c52af8cccb264e7dd569f96552481b3bd`.
+
+[Mac run 46111733369](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46111733369)
+and [Linux run 46111735340](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/46111735340),
+both attempt 1, completed all 13 scoped jobs successfully. Their original 13 ZIPs
+match GitHub artifact digests; 31 reports bind the exact source/receipt and retain
+publicationEligible/releaseAcceptance false. Six positive upgrade reports keep
+populated native provider-history acceptance blocked; fresh setup and busy drain
+retain their real-provider, interactive setup, reboot and active/queued-work gaps.
+Do not describe successful scoped jobs as full production acceptance.
+
+The exact packaged Mac app/server also passed offscreen production UI/IPC/HTTP
+journeys for chat/file splits in both themes, goal details, controlled Stop
+cleanup for both providers, delayed Claude confirmation, Side chat resizing and
+offline connection actions. Provider callbacks were synthetic. Live Claude
+latency and interruption parity remain unverified. The available test login must
+be renewed before that acceptance can continue. No public publication or
+production-service deployment is recorded by these results.

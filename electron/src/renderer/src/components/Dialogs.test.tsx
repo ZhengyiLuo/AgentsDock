@@ -237,7 +237,9 @@ describe('AppSettingsDialog', () => {
   })
 
   it('lists saved servers and only offers setup before any server is configured', async () => {
-    const updateStatus: AppUpdateStatus = { state: 'idle', channel: 'direct', track: 'stable', currentVersion: '0.2.0' }
+    const updateStatus: AppUpdateStatus = { state: 'idle', channel: 'direct', track: 'stable', currentVersion: '0.2.0',
+      serverUpdates: [{ profileId: 'saved', name: 'Saved server', serverIdentity: null, targetVersion: '0.1.27',
+        phase: 'updating', message: 'Applying server update.' }] }
     const install = vi.fn()
     Object.defineProperty(window, 'agentsDock', {
       configurable: true,
@@ -263,8 +265,11 @@ describe('AppSettingsDialog', () => {
     await screen.findByText('Version 0.2.0')
     fireEvent.click(screen.getByRole('button', { name: 'Updates' }))
     expect(screen.queryByText('Server update controls')).not.toBeInTheDocument()
-    expect(screen.getByText('Saved server')).toBeInTheDocument()
-    expect(screen.getByText('AgentsServer 0.1.26')).toBeInTheDocument()
+    const savedRow = screen.getByText('Saved server').closest('.app-settings-row') as HTMLElement
+    expect(within(savedRow).getByText(saved.serverUrl)).toBeVisible()
+    expect(within(savedRow).getByText('AgentsServer 0.1.26')).toBeVisible()
+    expect(within(savedRow).getByText('Applying server update.')).toBeVisible()
+    expect(screen.getByText('My server').closest('.app-settings-row')?.parentElement).toBe(savedRow.parentElement)
     expect(screen.queryByRole('button', { name: /Set up your server|Install or update AgentsServer/ })).not.toBeInTheDocument()
 
     act(() => useAppStore.setState({ activeProfileId: saved.id, health: { ok: true, server_version: '0.1.27' } }))

@@ -737,6 +737,8 @@ export interface QueuedTurn extends SharedChatAttribution {
   pause_reason?: 'stopped' | 'delivery_uncertain' | null
   /** The server has reserved this row for provider handoff; it is no longer mutable queue work. */
   promoted?: boolean | null
+  /** Force Send is waiting for the current turn's interrupt to finish. */
+  send_when_idle?: boolean
 }
 
 /** Exact durable owner expected when skipping a queued cross-chat delivery. */
@@ -1019,6 +1021,7 @@ export interface QueuedRunNowResponse {
   queued_id?: string | null
   interrupted?: boolean
   deferred?: boolean
+  send_when_idle?: boolean
   retryable?: boolean
   delivery_uncertain?: boolean
   native_steer?: boolean
@@ -1063,6 +1066,7 @@ export interface ProviderHistoryOrigin {
 }
 
 export interface Event extends SharedChatAttribution {
+  send_when_idle?: boolean
   /** Server-authored update recovery boundary, not a newly submitted user message. */
   server_update_restart_request_id?: string | null
   seq: number
@@ -1795,6 +1799,7 @@ export interface SessionForkCompletedPrefixCapability {
 }
 
 export interface HealthCapabilities {
+  provider_history_delete?: { backends: Backend[]; available?: boolean; version?: number }
   provider_usage?: { available: boolean; version: number; backends?: Backend[] }
   subagent_limit_v1?: { version: number; backends?: Backend[] }
   codex_provider_v1?: { available?: boolean; version?: number; per_chat?: boolean; per_chat_models?: boolean; model_discovery?: boolean; model_compatibility?: boolean }
@@ -2098,7 +2103,22 @@ export interface ServerUpdateStatus {
 export type AppUpdateState = 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'not-available' | 'error'
 export type AppUpdateChannel = 'development' | 'direct' | 'app-store'
 export type AppUpdateTrack = 'stable' | 'beta'
+export interface FinishServerUpdateRequest {
+  /** Explicit consent to interrupt work even when it cannot be resumed automatically. */
+  force?: boolean
+  profileId: string
+  serverIdentity: string
+  targetVersion: string
+  confirmed: true
+  /** The reservation shown in the confirmation, never an arbitrary cancel target. */
+  scheduleId?: string
+  operationTargetVersion?: string
+  serverInstanceId?: string
+}
 export interface CoordinatedServerUpdate {
+  /** Live server-reported work delaying activation; absent when unknown. */
+  blockerCounts?: ServerUpdateBlockerCounts
+  preparationPhase?: ServerUpdateStatus['preparation_phase']
   profileId: string
   name: string
   serverIdentity: string | null
@@ -2113,6 +2133,11 @@ export interface CoordinatedServerUpdate {
   scheduleId?: string
   operationTargetVersion?: string
   operationOwned?: boolean
+  /** Explicit user consent for this server identity and signed target only. */
+  updateRequested?: boolean
+  forceUpdateRequested?: boolean
+  replaceReservation?: { scheduleId: string; version: string; instanceId: string }
+  continuationAvailable?: boolean
   /** Exact pending reservation already sent to the restart endpoint. */
   forceRequestedScheduleId?: string
   forceRequestId?: string
@@ -2602,8 +2627,9 @@ export interface NativeFileRef {
 }
 
 export interface AppEventMap {
+  'server:workspace-layout': import('./workspace-layout').WorkspaceNotice
   'provider-usage:changed': { profileId: string; profileGeneration: number; serverIdentity?: string | null; sessionId: string; backend: 'codex' | 'claude' }
-  'side-chat:changed': { profileId: string; profileGeneration: number; sessionId: string; revision: number }
+  'side-chat:changed': { profileId: string; profileGeneration: number; sessionId: string; revision: number; sideChatId?: string }
   'app:storage': { full: boolean }
   'team:mail-hints': MailHintProjection
   'app:language': LanguageSettingsSnapshot

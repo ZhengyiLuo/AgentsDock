@@ -48,9 +48,12 @@ const api: AgentsDockAPI = {
     action: (scope, sessionId, input) => ipcRenderer.invoke('workspace-git:action', scope, sessionId, input)
   },
   sideQuestions: {
-    read: (scope, sessionId) => ipcRenderer.invoke('side-chat:read', scope, sessionId),
+    list: (scope, sessionId) => ipcRenderer.invoke('side-chat:list', scope, sessionId),
+    create: (scope, sessionId, sideChatId) => ipcRenderer.invoke('side-chat:create', scope, sessionId, sideChatId),
+    read: (scope, sessionId, sideChatId) => ipcRenderer.invoke('side-chat:read', scope, sessionId, ...(sideChatId ? [sideChatId] : [])),
     submit: (scope, sessionId, input) => ipcRenderer.invoke('side-chat:submit', scope, sessionId, input),
-    stop: (scope, sessionId, requestId) => ipcRenderer.invoke('side-chat:stop', scope, sessionId, requestId),
+    stop: (scope, sessionId, requestId, sideChatId) => ipcRenderer.invoke('side-chat:stop', scope, sessionId, requestId, ...(sideChatId ? [sideChatId] : [])),
+    remove: (...args) => ipcRenderer.invoke('side-chat:remove', ...args),
     clear: (scope, sessionId, sideChatId) => ipcRenderer.invoke('side-chat:clear', scope, sessionId, sideChatId),
     ask: (scope, sessionId, input) => ipcRenderer.invoke('side-questions:ask', scope, sessionId, input),
     cancel: (scope, sessionId, requestId) => ipcRenderer.invoke('side-questions:cancel', scope, sessionId, requestId),
@@ -164,6 +167,7 @@ const api: AgentsDockAPI = {
     install: () => ipcRenderer.invoke('updates:install'),
     cancel: () => ipcRenderer.invoke('updates:cancel'),
     retryServers: profileId => ipcRenderer.invoke('updates:retry-servers', profileId),
+    finishServerUpdate: request => ipcRenderer.invoke('updates:finish-server', request),
     setTrack: track => ipcRenderer.invoke('updates:set-track', track)
   },
   settings: {
@@ -210,6 +214,7 @@ const api: AgentsDockAPI = {
     update: (sessionId, patch, expectedScope) => ipcRenderer.invoke('sessions:update', sessionId, patch, ...(expectedScope ? [expectedScope] : [])),
     reloadProvider: sessionId => ipcRenderer.invoke('sessions:provider:reload', sessionId),
     remove: sessionId => ipcRenderer.invoke('sessions:remove', sessionId),
+    removeWithProvider: (scope, sessionId) => ipcRenderer.invoke('sessions:remove-with-provider', scope, sessionId),
     discardEmpty: (scope, sessionId, updatedAt) => ipcRenderer.invoke('sessions:discard-empty', scope, sessionId, updatedAt),
     fork: sessionId => ipcRenderer.invoke('sessions:fork', sessionId),
     reorder: (sessionId, relativeTo, placement, targetFolder) => ipcRenderer.invoke('sessions:reorder', sessionId, relativeTo, placement, targetFolder),
@@ -441,6 +446,12 @@ const api: AgentsDockAPI = {
     list: (scope, sessionId) => ipcRenderer.invoke('pins:list', scope, sessionId),
     put: (scope, item) => ipcRenderer.invoke('pins:put', scope, item),
     remove: (scope, sessionId, itemId) => ipcRenderer.invoke('pins:remove', scope, sessionId, itemId)
+  },
+  workspaceLayouts: {
+    read: scope => ipcRenderer.invoke('workspace-layout:read', scope),
+    save: (scope, revision, document) => ipcRenderer.invoke('workspace-layout:save', scope, revision, document),
+    watch: scope => ipcRenderer.invoke('workspace-layout:watch', scope),
+    unwatch: scope => ipcRenderer.invoke('workspace-layout:unwatch', scope)
   },
   preferences: {
     get: (key, fallback) => ipcRenderer.invoke('preferences:get', key, fallback),

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ServerError } from './server-client'
+import { TURN_SEND_UNAVAILABLE } from '../shared/server-errors'
 import type { AppService } from './service'
 import type { AppUpdateManager } from './updater'
 import type { LazyTeamHubService } from './team-hub-lazy-service'
@@ -87,6 +89,20 @@ describe('Team Hub IPC registration', () => {
       expect(methods[name]).toHaveBeenCalledExactlyOnceWith(...args)
       expect(() => harness.handlers.get(`side-chat:${operation}`)?.({ sender: { id: 2, getURL: () => 'https://untrusted.test/' },
         senderFrame: { url: 'https://untrusted.test/', parent: null } }, ...args)).toThrow('untrusted renderer')
+    }
+  })
+
+  it('routes only trusted native clients to multiple side-chat methods', async () => {
+    const methods = { removeSyncedSideChat: vi.fn(), listSyncedSideChats: vi.fn(), createSyncedSideChat: vi.fn(), readSyncedSideChat: vi.fn(), stopSyncedSideChat: vi.fn() }
+    registerIpc(methods as unknown as AppService, {} as AppUpdateManager)
+    const scope = { profileId: 'server-a', profileGeneration: 7, serverIdentity: 'verified-a' }
+    const cases = [['remove', 'removeSyncedSideChat', ['second']], ['list', 'listSyncedSideChats', []], ['create', 'createSyncedSideChat', ['second']],
+      ['read', 'readSyncedSideChat', ['second']], ['stop', 'stopSyncedSideChat', ['request-a', 'second']]] as const
+    for (const [operation, name, args] of cases) {
+      await harness.handlers.get(`side-chat:${operation}`)?.(trustedEvent, scope, 'chat-a', ...args)
+      expect(methods[name]).toHaveBeenCalledExactlyOnceWith(scope, 'chat-a', ...args)
+      expect(() => harness.handlers.get(`side-chat:${operation}`)?.({ sender: { id: 2, getURL: () => 'https://untrusted.test/' },
+        senderFrame: { url: 'https://untrusted.test/', parent: null } }, scope, 'chat-a', ...args)).toThrow('untrusted renderer')
     }
   })
 
@@ -710,6 +726,21 @@ describe('turn capability IPC registration', () => {
     await harness.handlers.get('turns:send')?.(trustedEvent, input)
 
     expect(sendTurn).toHaveBeenCalledWith(input)
+  })
+
+  it.each([
+    [new ServerError(503, '503 Service Unavailable'), TURN_SEND_UNAVAILABLE],
+    [new ServerError(503, '503 '), TURN_SEND_UNAVAILABLE],
+    [new ServerError(503, '503 Execution service unavailable'), TURN_SEND_UNAVAILABLE],
+    [new ServerError(503, 'The provider is restarting.', { message: 'The provider is restarting.' }), 'The provider is restarting.'],
+    [new ServerError(503, '503 Service Unavailable', { code: 'provider_failure' }), '503 Service Unavailable'],
+    [new ServerError(401, '503 Service Unavailable'), '503 Service Unavailable']
+  ] as const)('marks only a bare HTTP 503 from turn admission: %s', async (error, expected) => {
+    const sendTurn = vi.fn().mockRejectedValue(error)
+    registerIpc({ sendTurn } as unknown as AppService, {} as AppUpdateManager)
+    const request = harness.handlers.get('turns:send')!(trustedEvent, { sessionId: 'chat', prompt: 'Hello', fileIds: [] })
+    await expect(request).rejects.toHaveProperty('message', expected)
+    expect(sendTurn).toHaveBeenCalledOnce()
   })
 
   it('passes the exact async message revision through queued edit IPC', async () => {

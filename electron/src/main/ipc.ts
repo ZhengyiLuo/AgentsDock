@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { AppService } from './service'
+import { ServerError } from './server-client'
+import { TURN_SEND_UNAVAILABLE } from '../shared/server-errors'
 import { appLog } from './logger'
 import type { AppUpdateManager } from './updater'
 import { ServerSetupManager } from './server-setup'
@@ -76,9 +78,12 @@ export function registerIpc(
   handle('workspace-git:diff', (scope, sessionId, path, view) => service.workspaceGitDiff(scope, sessionId, path, view))
   handle('workspace-git:conflict', (scope, sessionId, path) => service.workspaceGitConflict(scope, sessionId, path))
   handle('workspace-git:action', (scope, sessionId, input) => service.workspaceGitAction(scope, sessionId, input))
-  handle('side-chat:read', (scope, sessionId) => service.readSyncedSideChat(scope, sessionId))
+  handle('side-chat:list', (scope, sessionId) => service.listSyncedSideChats(scope, sessionId))
+  handle('side-chat:create', (scope, sessionId, sideChatId) => service.createSyncedSideChat(scope, sessionId, sideChatId))
+  handle('side-chat:read', (scope, sessionId, sideChatId) => sideChatId ? service.readSyncedSideChat(scope, sessionId, sideChatId) : service.readSyncedSideChat(scope, sessionId))
   handle('side-chat:submit', (scope, sessionId, input) => service.submitSyncedSideChat(scope, sessionId, input))
-  handle('side-chat:stop', (scope, sessionId, requestId) => service.stopSyncedSideChat(scope, sessionId, requestId))
+  handle('side-chat:stop', (scope, sessionId, requestId, sideChatId) => sideChatId ? service.stopSyncedSideChat(scope, sessionId, requestId, sideChatId) : service.stopSyncedSideChat(scope, sessionId, requestId))
+  handle('side-chat:remove', (...args: Parameters<AppService['removeSyncedSideChat']>) => service.removeSyncedSideChat(...args))
   handle('side-chat:clear', (scope, sessionId, sideChatId) => service.clearSyncedSideChat(scope, sessionId, sideChatId))
   handle('side-questions:ask', (scope, sessionId, input) => service.askSideQuestion(scope, sessionId, input))
   handle('side-questions:cancel', (scope, sessionId, requestId) => service.cancelSideQuestion(scope, sessionId, requestId))
@@ -238,6 +243,7 @@ export function registerIpc(
   handle('updates:install', () => updater.install())
   handle('updates:cancel', () => updater.cancel())
   handle('updates:retry-servers', profileId => updater.retryServers(profileId))
+  handle('updates:finish-server', request => updater.finishServerUpdate(request))
   handle('updates:set-track', track => updater.setTrack(track))
   handle('settings:get', () => service.publicSettings())
   handle('settings:apply', settings => service.applySettings(settings))
@@ -285,6 +291,7 @@ export function registerIpc(
   handle('sessions:update', (sessionId, patch, expectedScope) => service.updateSession(sessionId, patch, expectedScope))
   handle('sessions:provider:reload', sessionId => service.reloadProvider(sessionId))
   handle('sessions:remove', sessionId => service.removeSession(sessionId))
+  handle('sessions:remove-with-provider', (scope, sessionId) => service.removeSession(sessionId, { providerScope: scope }))
   handle('sessions:discard-empty', (scope, sessionId, updatedAt) => service.discardEmptySession(scope, sessionId, updatedAt))
   handle('sessions:fork', sessionId => service.forkSession(sessionId))
   handle('sessions:reorder', (sessionId, relativeTo, placement, targetFolder) => service.reorderSession(sessionId, relativeTo, placement, targetFolder))
@@ -316,7 +323,18 @@ export function registerIpc(
   handle('timeline:view-state:save', (scope, state) => service.saveViewState(scope, state))
   handle('diffs:get', (sessionId, runId) => service.codeDiff(sessionId, runId))
 
-  handle('turns:send', input => service.sendTurn(input))
+  handle('turns:send', async input => {
+    try {
+      return await service.sendTurn(input)
+    } catch (error) {
+      // Electron drops HTTP status and structured details when rejecting an invoke.
+      if (error instanceof ServerError && error.status === 503 && error.detail == null
+        && /^503(?: Service Unavailable| Execution service unavailable)?$/i.test(error.message.trim())) {
+        throw new Error(TURN_SEND_UNAVAILABLE)
+      }
+      throw error
+    }
+  })
   handle('turns:stop', sessionId => service.stopTurn(sessionId))
 
   handle('codex:server-goals:get', () => service.codexServerGoals())
@@ -504,6 +522,10 @@ export function registerIpc(
   handle('pins:list', (scope, sessionId) => service.pins(scope, sessionId))
   handle('pins:put', (scope, item) => service.putPin(scope, item))
   handle('pins:remove', (scope, sessionId, itemId) => service.removePin(scope, sessionId, itemId))
+  handle('workspace-layout:read', scope => service.workspaceLayout(scope))
+  handle('workspace-layout:save', (scope, revision, document) => service.saveWorkspaceLayout(scope, revision, document))
+  handle('workspace-layout:watch', scope => service.watchWorkspaceLayout(scope))
+  handle('workspace-layout:unwatch', scope => service.unwatchWorkspaceLayout(scope))
   handle('preferences:get', (key, fallback) => service.preference(key, fallback))
   handle('preferences:set', (key, value) => service.putPreference(key, value))
   handle('preferences:get-scoped', (scope, key, fallback) => service.scopedPreference(scope, key, fallback))

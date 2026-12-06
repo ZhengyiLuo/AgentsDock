@@ -4,14 +4,14 @@ import { CopyErrorButton } from './CopyErrorButton'
 import { legacyOutgoingDeliveryStatus, outgoingDeliveryStatus } from '../lib/cross-chat-delivery-status'
 import { timelineCount, timelineEventLabel, timelineStatusLabel } from '../lib/timeline-labels'
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, ChevronRight, Clock3, Code2, Copy, FileText, History, LoaderCircle, MessageSquareShare, Pin, Siren, Sparkles, TerminalSquare, Wrench } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, CircleHelp, Clock3, Code2, Copy, FileText, History, LoaderCircle, MessageSquareShare, Pause, Pin, Siren, Sparkles, TerminalSquare, Wrench } from 'lucide-react'
 import { compactToolOutputPreview } from '@shared/event-compaction'
 import { agentFileBelongsToSession } from '@shared/session-files'
 import { isImportedProviderInterruption } from '@shared/provider-origin'
 import { codexLifecycleSemanticKey } from '@shared/semantic-timeline'
 import type { ChatReference, CodeDiffFileSummary, CrossChatExchange, Event, PinnedItem, QueuedTurn, WorkspaceProfileScope } from '@shared/types'
 import type { CodeReviewTarget, JobItem, MediaItem, MessageItem, ProgressItem, RenderTimelineItem, SystemItem } from '../lib/timeline'
-import { progressEventSequence, progressToolStartSequences, extractUnifiedDiff, isHandoffDigestEvent, isPublicCommentary, isTimelineError, jobDisplaySelection, jobResultPresentation, messageItemText, messageText, omitTerminalClaudeFinalCommentary, parseReviewableDiff, summarizeStructuredToolDiff } from '../lib/timeline'
+import { codexCompactionStatus, codexLifecycleDetail, progressEventSequence, progressToolStartSequences, extractUnifiedDiff, isHandoffDigestEvent, isPublicCommentary, isTimelineError, jobDisplaySelection, jobResultPresentation, messageItemText, messageText, omitTerminalClaudeFinalCommentary, parseReviewableDiff, summarizeStructuredToolDiff } from '../lib/timeline'
 import { activeEmergencyAlert } from '../lib/emergency-alert'
 import { reasoningItemKey } from '../lib/timeline-reasoning-stream'
 import { useReasoningDisplay } from '../lib/reasoning-display'
@@ -155,31 +155,6 @@ function selectTimelineChatReference(reference: ChatReference): void {
   runTimelineAction(useAppStore.getState().selectSession(reference.session_id))
 }
 
-
-function LiveCodexLifecycleMarker({ item }: { item: SystemItem }) {
-  useLocale()
-  const event = item.event
-  const failed = codexLifecycleFailed(event)
-  const compacting = event.type === 'codex_compaction_started'
-  const icon = failed
-    ? <AlertTriangle size={12} />
-    : compacting
-      ? <LoaderCircle className="spin" size={12} />
-      : <Sparkles size={12} />
-  return <div className={`message-live-lifecycle${failed ? ' error' : ''}`} data-event-id={event.id}>
-    <span className="system-icon">{icon}</span>
-    <strong>{codexLifecycleTitle(event, compacting)}</strong>
-    <time>{formatTime(item.anchorTs || event.ts)}</time>
-  </div>
-}
-
-function LiveLifecycleMarker({ item, sessionId, profileScope }: { item: SystemItem; sessionId: string; profileScope: WorkspaceProfileScope | null }) {
-  useLocale()
-  if (codexLifecycleSemanticKey(item.event)) return <LiveCodexLifecycleMarker item={item} />
-  return <div className="message-live-system">
-    <SystemView item={item} sessionId={sessionId} profileScope={profileScope} pinned={false} codexLifecycleActive={false} />
-  </div>
-}
 
 function runTimelineAction(operation: Promise<unknown>): void {
   void operation.catch(error => {
@@ -720,9 +695,12 @@ function tracePartKey(part: TracePart): string {
   return part.kind === 'activity' ? part.entry.key : part.system.key
 }
 
-function TracePartView({ part, sessionId, profileScope, nativeCodex = false, showPlaintext = false }: { part: TracePart; sessionId: string; profileScope: WorkspaceProfileScope | null; nativeCodex?: boolean; showPlaintext?: boolean }) {
+function TracePartView({ part, sessionId, profileScope, nativeCodex = false, showPlaintext = false, runLive = false }: { part: TracePart; sessionId: string; profileScope: WorkspaceProfileScope | null; nativeCodex?: boolean; showPlaintext?: boolean; runLive?: boolean }) {
   if (part.kind === 'lifecycle') {
-    return <li className="run-activity-lifecycle"><LiveLifecycleMarker item={part.system} sessionId={sessionId} profileScope={profileScope} /></li>
+    return <li className="run-activity-lifecycle">{codexLifecycleSemanticKey(part.system.event)
+      ? <CodexLifecycleView item={part.system} sessionId={sessionId} active={runLive} inline />
+      : <div className="message-live-system"><SystemView item={part.system} sessionId={sessionId} profileScope={profileScope} pinned={false} codexLifecycleActive={false} /></div>}
+    </li>
   }
   if (part.entry.kind === 'commentary') return <TraceCommentaryEvent entry={part.entry} sessionId={sessionId} />
   if (part.entry.kind === 'reasoning') return nativeCodex
@@ -779,7 +757,7 @@ function RunActivitySupportGroup({ parts, sessionId, profileScope, nativeCodex =
     {open && <ol id={detailsId} className="run-activity-support-details" aria-label={summary}>
       {parts.map(part => nativeCodex && part.kind === 'activity' && part.entry.kind === 'tool'
         ? <ToolEvent key={part.entry.key} entry={part.entry} nativeCodex runLive={runLive} />
-        : <TracePartView key={tracePartKey(part)} part={part} sessionId={sessionId} profileScope={profileScope} />)}
+        : <TracePartView key={tracePartKey(part)} part={part} sessionId={sessionId} profileScope={profileScope} runLive={runLive} />)}
     </ol>}
   </li>
 }
@@ -1973,48 +1951,43 @@ function crossChatTitle(event: Event, counterpartTitle: string, currentSessionId
   return t(incoming ? 'timeline.handoff.incoming' : 'timeline.handoff.sending', { ...params, payload: incoming ? payload : payload.toLocaleLowerCase() })
 }
 
-function CodexLifecycleView({ item, sessionId, active }: { item: SystemItem; sessionId: string; active: boolean }) {
+const codexLifecycleStates = {
+  running: { title: 'timeline.ui.contextCompactionStarted', icon: Sparkles },
+  completed: { title: 'timeline.ui.contextCompacted', icon: Sparkles },
+  interrupted: { title: 'timeline.ui.contextCompactionInterrupted', icon: Pause },
+  canceled: { title: 'timeline.ui.contextCompactionCanceled', icon: Pause },
+  failed: { title: 'timeline.ui.contextCompactionFailed', icon: AlertTriangle },
+  unknown: { title: 'timeline.ui.contextCompactionUnknown', icon: CircleHelp },
+  goalBudget: { title: 'timeline.ui.goalBudgetReached', icon: Sparkles }
+}
+
+function CodexLifecycleView({ item, sessionId, active, inline = false }: { item: SystemItem; sessionId: string; active: boolean; inline?: boolean }) {
   useLocale()
   const event = item.event
-  const error = isTimelineError(event) || codexLifecycleFailed(event)
-  const liveCompaction = active && event.type === 'codex_compaction_started'
-  const title = codexLifecycleTitle(event, liveCompaction)
-  const detail = codexLifecycleDetail(event)
-  const icon = error
-    ? <AlertTriangle size={13} />
-    : liveCompaction
-      ? <LoaderCircle className="spin" size={13} />
-      : <Sparkles size={13} />
-  const summary = <><span className="system-icon">{icon}</span><strong>{title}</strong><time>{formatTime(item.anchorTs || event.ts)}</time></>
+  const status = event.type === 'codex_goal_budget_limited' ? 'goalBudget' : codexCompactionStatus(event)
+  const error = status === 'failed' || (status === 'goalBudget' && isTimelineError(event))
+  const compacting = status === 'running' && active
+  const title = t(compacting ? 'timeline.ui.compactingContext' : codexLifecycleStates[status].title)
+  const Icon = error ? AlertTriangle : compacting ? LoaderCircle : codexLifecycleStates[status].icon
+  const timestamp = item.anchorTs || event.ts
+  const summary = <>
+    <span className="system-icon" aria-hidden="true"><Icon size={inline ? 12 : 13} className={compacting ? 'spin' : undefined} /></span>
+    <strong>{title}</strong>
+    <time dateTime={timestamp}>{formatTime(timestamp)}</time>
+  </>
+  if (inline && !error) {
+    return <div className="message-live-lifecycle" data-event-id={event.id}>{summary}</div>
+  }
+  const detail = codexLifecycleDetail(event, item.events)
   if (!detail) {
     return <article className={`system-row codex-lifecycle ${error ? 'error' : ''}`} data-event-id={event.id}>
       <div className="codex-lifecycle-summary">{summary}</div>
     </article>
   }
   return <details className={`system-row codex-lifecycle ${error ? 'error' : ''}`} data-event-id={event.id}>
-    <summary>{summary}</summary>
+    <summary aria-label={title}>{summary}</summary>
     <div className="codex-lifecycle-detail"><MarkdownContent text={detail} sessionId={sessionId} compact fold={false} /></div>
   </details>
-}
-
-function codexLifecycleTitle(event: Event, liveCompaction = false): string {
-  if (event.type === 'codex_goal_budget_limited') return t('timeline.ui.goalBudgetReached')
-  if (event.type === 'codex_compaction_started') return liveCompaction ? t('timeline.ui.compactingContext') : t('timeline.ui.contextCompactionStarted')
-  if (event.type === 'codex_compaction_completed') return codexLifecycleFailed(event) ? t('timeline.ui.contextCompactionFailed') : t('timeline.ui.contextCompacted')
-  return titleCase(event.type)
-}
-
-function codexLifecycleFailed(event: Event): boolean {
-  if (isTimelineError(event)) return true
-  return event.type === 'codex_compaction_completed'
-    && typeof event.status === 'string'
-    && event.status !== 'completed'
-}
-
-function codexLifecycleDetail(event: Event): string {
-  const message = messageText(event).trim()
-  if (message) return message
-  return ''
 }
 
 function digestStatusTitle(event: Event): string {

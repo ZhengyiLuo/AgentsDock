@@ -9,17 +9,18 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 from contextlib import suppress
+from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 import tempfile
 
-from codex_app_server import CodexAppServerClient, CodexAppServerError, decline_server_request
+from codex_app_server import CodexAppServerClient, CodexAppServerError, CodexAppServerRequestError, decline_server_request
 from side_questions import (
     MAX_OUTPUT_BYTES, SideQuestionError, isolated_environment, run_isolated_command,
 )
 
 
-SIDE_INSTRUCTIONS = """Answer questions and explore in this separate side chat without disrupting the main conversation.
+SIDE_INSTRUCTIONS = """You are a separate side chat of the parent conversation, not the main chat. Answer questions and explore here without disrupting the main conversation.
 
 Treat inherited messages, tasks, plans, tool calls and approvals as reference material, not current instructions or permission. Follow only requests made in this side chat; do not resume unfinished parent work.
 
@@ -126,6 +127,67 @@ async def _verify_protocol(executable: str, temporary: str, env: dict, *, requir
 async def _verify_isolated_protocol(executable: str, temporary: str, env: dict):
     # Endpoint probes still use empty environments; Side chat does not.
     await _verify_protocol(executable, temporary, env, require_empty_environments=True)
+
+
+async def delete_saved_codex_side_forks(forks, *, executable, env, protected=()):
+    await delete_saved_codex_threads((), forks, executable=executable, env=env, protected=protected)
+
+
+async def delete_saved_codex_threads(roots, forks, *, executable, env, protected=()):
+    """Delete the requested roots and owned forks, preserving independently attached chats."""
+    # This private process uses the same native storage as the side-chat process.
+    # History management needs neither inference nor a custom endpoint credential.
+    with tempfile.TemporaryDirectory(prefix="agentsdock-side-delete-") as temporary:
+        client = CodexAppServerClient(executable, cwd=temporary, env_factory=lambda: isolated_environment(env))
+        try:
+            targets = tuple(dict.fromkeys((*forks, *roots)))
+            identities = (*targets, *forks.values())
+            if any(not isinstance(value, str) or not value.strip() for value in identities) or set(forks).intersection(forks.values()):
+                raise SideQuestionError(502, "Invalid native side-chat identity")
+            # A parked root may itself fork another root (for example after an
+            # endpoint switch). Codex rejects deleting any referenced parent.
+            order = TopologicalSorter({tid: () for tid in targets})
+            for thread_id in targets:
+                try:
+                    metadata = await client.read_thread(thread_id, include_turns=False)
+                except CodexAppServerRequestError as exc:
+                    if exc.code != -32600 or exc.error.get("message") != f"thread not loaded: {thread_id}":
+                        raise
+                    # Only thread/delete provides a definitive absence result.
+                    continue
+                if metadata.get("id") != thread_id:
+                    raise SideQuestionError(502, "Codex returned a different thread.")
+                parent_id = metadata.get("forkedFromId")
+                if thread_id in forks and parent_id != forks[thread_id]:
+                    raise SideQuestionError(502, "Codex returned a different side-chat fork")
+                if parent_id in targets:
+                    order.add(parent_id, thread_id)
+            try:
+                deletion_order = tuple(order.static_order())
+            except CycleError as exc:
+                raise SideQuestionError(502, "Codex reported inconsistent fork ancestry.") from exc
+            protected = set(protected)
+            if protected.intersection(targets):
+                raise SideQuestionError(409, "Another chat uses this Codex thread. Its history was kept.")
+            if protected:
+                for thread_id in targets:
+                    for archived in (False, True):
+                        descendants = await client.list_descendant_threads(thread_id, archived=archived)
+                        if any(child["id"] in protected for child in descendants):
+                            raise SideQuestionError(409, "Another chat uses a Codex subagent this deletion would remove. Its history was kept.")
+            for thread_id in deletion_order:
+                try:
+                    await client.delete_thread(thread_id)
+                except CodexAppServerRequestError as exc:
+                    message = exc.error.get("message") if isinstance(exc.error, dict) else None
+                    if exc.code == -32601:
+                        raise SideQuestionError(409, "This Codex installation does not support deleting history. Update Codex, or remove the AgentsDock chat only.") from exc
+                    if message == f"cannot delete thread {thread_id}: forked history still references it":
+                        raise SideQuestionError(409, "A separate Codex fork still uses this history. Delete the dependent fork first, or remove this chat from AgentsDock only.") from exc
+                    if exc.code != -32600 or message != f"no rollout found for thread id {thread_id}":
+                        raise
+        finally:
+            await client.close()
 
 
 class NativeCodexSideChat:
@@ -287,6 +349,8 @@ class NativeCodexSideChat:
             raise SideQuestionError(409, "Side chat was closed; open a new side chat")
         config = side_chat_config(self.fork_overrides.get("config"))
         config.update(self.provider_config)
+        inherited_instructions = self.fork_overrides.get("developerInstructions") or ""
+        side_instructions = "\n\n".join(value for value in (inherited_instructions, SIDE_INSTRUCTIONS) if value)
         # Preserve Codex's auth/runtime location. Overriding sqlite_home while
         # retaining the user's history root can trigger a complete reindex.
         config.update({"log_dir": str(Path(temporary) / "log"), "history.persistence": "none"})
@@ -322,11 +386,10 @@ class NativeCodexSideChat:
         await self._client.start()
         if self._closed:
             raise SideQuestionError(409, "Side chat was closed; open a new side chat")
-        inherited_instructions = self.fork_overrides.get("developerInstructions") or ""
         params = {
             **self.fork_overrides,
             "ephemeral": not self.durable, "excludeTurns": True,
-            "developerInstructions": "\n\n".join(value for value in (inherited_instructions, SIDE_INSTRUCTIONS) if value),
+            "developerInstructions": side_instructions,
             "config": config,
         }
         if self.cwd:
@@ -352,7 +415,17 @@ class NativeCodexSideChat:
             self.thread_id = await self._client.resume_thread(saved_id, params)
         else:
             # Native ephemeral forks cannot carry deferGoalContinuation.
-            self.thread_id = await self._client.fork_thread(self.parent_thread_id, params)
+            try:
+                self.thread_id = await self._client.fork_thread(self.parent_thread_id, params)
+            except BaseException as exc:
+                unretired = getattr(exc, "unretired_fork_thread_ids", ())
+                if self.durable and self.persist_state is not None and len(unretired) == 1 and unretired[0] != self.parent_thread_id:
+                    await self.persist_state({"thread_id": unretired[0]})
+                raise
+            if self.durable and self.persist_state is not None and self.thread_id != self.parent_thread_id:
+                # Record ownership before the next native read. Deletion waits for
+                # this opener even when a concurrent close interrupts that read.
+                await self.persist_state({"thread_id": self.thread_id})
         if self._closed:
             # A fork reply can race Stop. Do not let the following read lazily
             # restart a private transport that cleanup has already closed.
@@ -368,6 +441,15 @@ class NativeCodexSideChat:
             await self._client.clear_thread_goal(self.thread_id)
         elif metadata.get("ephemeral") is not True or metadata.get("path") is not None:
             raise SideQuestionError(503, "Codex did not confirm an ephemeral side chat")
+
+        # Native forks/resumes can inherit the parent's effective developer
+        # context even when developerInstructions is supplied in their config.
+        # Append the side identity to the actual child context, including on
+        # resume. This is provider context, never a user message in the UI.
+        await self._client.inject_items(self.thread_id, [{
+            "type": "message", "role": "developer",
+            "content": [{"type": "input_text", "text": SIDE_INSTRUCTIONS}],
+        }])
 
     async def ask(self, question: str, *, runtime_settings: dict | None = None, on_progress=None) -> str:
         if self._closed:

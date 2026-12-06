@@ -1,3 +1,4 @@
+import { TURN_SEND_UNAVAILABLE } from '@shared/server-errors'
 import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -4337,13 +4338,13 @@ describe('Composer', () => {
 
     try {
       await waitFor(() => expect(runNow).toHaveBeenCalledExactlyOnceWith('chat-1', instruction.queued_id))
-      expect(instructionRow().getByRole('button', { name: 'Send now' })).toBeDisabled()
-      expect(screen.getByText('Sending now…')).toBeInTheDocument()
+      expect(instructionRow().queryByRole('button', { name: 'Send now' })).not.toBeInTheDocument()
+      expect(instructionRow().getByText('Sending…')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
       expect(useAppStore.getState().snapshots['chat-1'].queuedTurns).toMatchObject([unrelated, instruction])
       expect(useAppStore.getState().sessions[0].codex_goal).toEqual(goalSession.codex_goal)
 
-      fireEvent.click(instructionRow().getByRole('button', { name: 'Send now' }))
+      fireEvent.click(instructionRow().getByText('Sending…'))
       fireEvent.keyDown(editor, { key: 'Enter', metaKey: true })
       expect(runNow).toHaveBeenCalledTimes(1)
       expect(list).not.toHaveBeenCalled()
@@ -4356,7 +4357,7 @@ describe('Composer', () => {
       })
     }
 
-    await waitFor(() => expect(screen.queryByText('Sending now…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
     expect(useAppStore.getState().turnAdmissionTokens['chat-1']).toBeUndefined()
     expect(useAppStore.getState().sessions[0].codex_goal).toEqual(goalSession.codex_goal)
     expect(useAppStore.getState().activeSessionIds.has('chat-1')).toBe(true)
@@ -4498,6 +4499,46 @@ describe('Composer', () => {
       'title',
       'Delivery was not confirmed. Review the message, then send it again only if needed.'
     )
+  })
+
+  it.each(['accepted', 'failed'] as const)('distinguishes an in-flight Claude delivery from an uncertain delivery (%s)', async outcome => {
+    let accept!: () => void
+    let reject!: (reason: Error) => void
+    const runNow = vi.fn(() => new Promise<void>((resolve, fail) => { accept = resolve; reject = fail }))
+    const session: Session = { id: 'chat-1', title: 'Chat', backend: 'claude' }
+    const queued: QueuedTurn = { queued_id: 'pending-claude', session_id: session.id,
+      prompt: 'Follow up', file_ids: [], position: 1 }
+    const fenced: QueuedTurn = { ...queued, paused: true, pause_reason: 'delivery_uncertain' }
+    const other: QueuedTurn = { ...fenced, queued_id: 'other-uncertain', prompt: 'Earlier uncertain input', position: 2 }
+    window.agentsDock.queue = { runNow, list: vi.fn().mockResolvedValue([other]) } as unknown as AgentsDockAPI['queue']
+    useAppStore.setState({ sessions: [session], activeSessionIds: new Set([session.id]),
+      snapshots: { [session.id]: { session, events: [], queuedTurns: [queued],
+        files: [], hasMoreEvents: false, filesTotal: 0, cachedAt: 0 } } })
+    const view = render(<Composer />)
+    await userEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    // The pre-delivery fence arrives over the event stream before the HTTP acknowledgement.
+    act(() => useAppStore.setState(state => ({ snapshots: { ...state.snapshots,
+      [session.id]: { ...state.snapshots[session.id], queuedTurns: [fenced] } } })))
+    expect(screen.getAllByText('Sending…')).toHaveLength(1)
+    expect(screen.queryByText('Waiting for Claude’s confirmation…')).not.toBeInTheDocument()
+    expect(screen.queryByText('Waiting for provider confirmation…')).not.toBeInTheDocument()
+    expect(document.querySelector('.composer-actions .steering-pending')).toBeNull()
+    expect(screen.getByText('Sending…').closest('.queued-row')).not.toBeNull()
+    expect(screen.queryByText('Delivery unconfirmed — review before retrying')).not.toBeInTheDocument()
+    expect(screen.queryByText('Paused')).not.toBeInTheDocument()
+    expect(view.container.querySelector('.queued-row')).not.toHaveClass('paused')
+    // Another row's uncertainty remains visible during this request.
+    act(() => useAppStore.setState(state => ({ snapshots: { ...state.snapshots,
+      [session.id]: { ...state.snapshots[session.id], queuedTurns: [fenced, other] } } })))
+    expect(screen.getAllByText('Delivery unconfirmed — review before retrying')).toHaveLength(1)
+    await act(async () => {
+      if (outcome === 'accepted') accept()
+      else reject(new Error('Claude delivery acknowledgement failed'))
+    })
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
+    expect(screen.queryByText('Waiting for Claude’s confirmation…')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Delivery unconfirmed — review before retrying')).toHaveLength(outcome === 'failed' ? 2 : 1)
+    expect(runNow).toHaveBeenCalledTimes(1)
   })
 
   it('preserves and shifts an inline queued route hint while the save is pending', async () => {
@@ -5110,6 +5151,26 @@ describe('Composer', () => {
     expect(runNow.mock.calls[0].slice(0, 2)).toEqual(['chat-1', 'stopped-handoff'])
   })
 
+  it('arms a stopped Claude message with one click and shows its automatic delivery inline', async () => {
+    const held: QueuedTurn = { queued_id: 'held', session_id: 'chat-1', prompt: 'Continue after login',
+      file_ids: [], position: 1, paused: true, pause_reason: 'stopped' }
+    const waiting = { ...held, paused: false, pause_reason: null, send_when_idle: true }
+    const runNow = vi.fn().mockResolvedValue({ ok: false, deferred: true, send_when_idle: true,
+      message: 'Will send automatically when Claude is ready.' })
+    window.agentsDock.queue = { runNow, list: vi.fn().mockResolvedValue([waiting]) } as unknown as AgentsDockAPI['queue']
+    useAppStore.setState({
+      sessions: [{ id: 'chat-1', title: 'Chat', backend: 'claude' }],
+      snapshots: { 'chat-1': { session: { id: 'chat-1', title: 'Chat', backend: 'claude' },
+        events: [], queuedTurns: [held], files: [], hasMoreEvents: false, filesTotal: 0, cachedAt: 0 } }
+    })
+    render(<Composer />)
+    await userEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    await screen.findByText('Waiting to send · sends automatically')
+    expect(screen.queryByText('Paused after Stop')).not.toBeInTheDocument()
+    expect(runNow).toHaveBeenCalledExactlyOnceWith('chat-1', 'held')
+    expect(useAppStore.getState().snapshots['chat-1'].queuedTurns).toEqual([waiting])
+  })
+
   it('keeps a long steer prompt in the bounded queue prompt surface', () => {
     const longPrompt = `Inspect ${'/workspace/a-very-long-unbroken-worktree-name/'.repeat(12)} and report the exact status.`
     useAppStore.setState({
@@ -5190,15 +5251,14 @@ describe('Composer', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send now' }))
 
-    expect(screen.getByRole('button', { name: 'Send now' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Send now' })).toHaveAttribute('title', 'A queued turn action is already in progress')
-    expect(screen.getAllByText('Starting…').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Send now' })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Sending…')).toHaveLength(1)
     expect(runNow).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: 'Send now' }))
+    await user.click(screen.getByText('Sending…'))
     expect(runNow).toHaveBeenCalledTimes(1)
 
     await act(async () => accept())
-    await waitFor(() => expect(screen.queryByText('Starting…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
   })
 
   it('keeps the running Stop control in the trailing action rail and keyboard reachable during a pending steer', async () => {
@@ -5227,7 +5287,7 @@ describe('Composer', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send now' }))
 
-    expect(screen.getByText('Sending now…').closest('[role="status"]')).toHaveClass('steering-pending')
+    expect(screen.getByText('Sending…').closest('[role="status"]')).toHaveClass('queue-sending')
     const stop = screen.getByRole('button', { name: 'Stop' })
     const actions = stop.closest('.composer-actions')
     expect(actions).not.toBeNull()
@@ -5239,7 +5299,62 @@ describe('Composer', () => {
     expect(stop).toHaveFocus()
 
     await act(async () => accept())
-    await waitFor(() => expect(screen.queryByText('Sending now…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Sending…')).not.toBeInTheDocument())
+  })
+
+  it('keeps an unconfirmed send beside its draft without flashing a duplicate toast or resending', async () => {
+    let failSend!: (error: Error) => void
+    const session = useAppStore.getState().sessions[0]
+    const send = vi.fn().mockImplementationOnce(() => new Promise((_resolve, reject) => { failSend = reject }))
+      .mockResolvedValueOnce({ session, queued: false })
+    window.agentsDock.turns = { ...window.agentsDock.turns, send }
+    const user = userEvent.setup()
+    render(<Composer />)
+    const input = screen.getByRole('textbox')
+    await user.type(input, 'Keep my draft')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    act(() => useAppStore.getState().setError('Unrelated notification'))
+    const errors = new Set<string | null>()
+    const unsubscribe = useAppStore.subscribe(state => errors.add(state.error))
+    try {
+      await act(async () => failSend(new Error(`Error invoking remote method 'turns:send': Error: ${TURN_SEND_UNAVAILABLE}`)))
+      expect(screen.getByText('Temporarily unavailable (503)').closest('[role="status"]')).toHaveTextContent('AgentsServer')
+      expect(screen.getByText(/Delivery could not be confirmed/)).toBeInTheDocument()
+      expect(screen.queryByText(/Check failed|Error invoking remote method/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /recheck|configure api|reconnect/i })).not.toBeInTheDocument()
+      expect(input).toHaveValue('Keep my draft')
+      expect(errors).toEqual(new Set(['Unrelated notification']))
+      expect(send).toHaveBeenCalledOnce()
+    } finally { unsubscribe() }
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(input).toHaveValue('')
+    expect(send.mock.calls[1][0]).toEqual(send.mock.calls[0][0])
+    expect(screen.queryByText('Temporarily unavailable (503)')).not.toBeInTheDocument()
+  })
+
+  it.each(['chat', 'profile'] as const)('reports a late 503 only in the submitting server after changing %s', async change => {
+    let failSend!: (error: Error) => void
+    const send = vi.fn(() => new Promise<never>((_resolve, reject) => { failSend = reject }))
+    window.agentsDock.turns = { ...window.agentsDock.turns, send }
+    const user = userEvent.setup()
+    render(<Composer />)
+    await user.type(screen.getByRole('textbox'), 'First chat message')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    act(() => useAppStore.setState({
+      ...(change === 'profile' ? { activeProfileId: 'other-profile', profileGeneration: 1, error: 'Other server notice' } : {}),
+      selectedSessionId: 'chat-2', chatPanes: { primary: 'chat-2', secondary: null },
+      sessions: [...useAppStore.getState().sessions, { id: 'chat-2', title: 'Second chat', backend: 'claude' }],
+    }))
+    await act(async () => failSend(new Error(`Error invoking remote method 'turns:send': Error: ${TURN_SEND_UNAVAILABLE}`)))
+    expect(screen.queryByText('Temporarily unavailable (503)')).not.toBeInTheDocument()
+    expect(useAppStore.getState().error).toBe(change === 'profile' ? 'Other server notice'
+      : 'AgentsServer is temporarily unavailable (503). Check “Chat” for your message before sending it again.')
+    if (change === 'chat') expect(useAppStore.getState().drafts['chat-1']).toBe('First chat message')
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it('keeps a handoff wait beside the draft without a global toast and retries once', async () => {

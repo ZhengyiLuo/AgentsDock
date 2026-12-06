@@ -127,7 +127,7 @@ remain separate from identifiable public-version cohorts.
 | `app_update_channel_changed` | A user's Stable/Beta selection request settles, including its automatic check. No channel/version is sent. | `success` |
 | `app_update_install_requested` | The user requests Restart to update. Counted before the renderer quits; not installation success. | None |
 | `app_update_cancelled` | A user-requested download cancellation or discard settles. | `success` |
-| `server_update_retry_requested` | The user requests retry for a coordinated server update. | None |
+| `server_update_retry_requested` | The user requests retry or confirms finishing a coordinated server update. | None |
 | `server_update_recovery_observed` | An exact client-owned forced-update receipt reaches a terminal coordinator observation, but the current server exposes no recovery-proof contract. This measures unsupported observability, not recovered tasks or unique server updates across clients. | `outcome: unknown`, `coverage: unsupported`, `work_kind: unknown` |
 
 iOS/iPadOS analytics remain disabled. Team Network instrumentation is unchanged. Chat-reference submission is not proof of agent-to-agent delivery/read/reply. No background history, streamed tokens, or typing are counted.

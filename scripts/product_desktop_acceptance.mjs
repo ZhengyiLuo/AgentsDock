@@ -82,7 +82,7 @@ export function desktopJourney(candidate, baseline, profile = 'legacy') {
   if (profile !== 'legacy') {
     const expected = candidateBaselineProfile(profile, candidate)
     assert.equal(baseline, expected.desktop.version, 'Desktop baseline differs from its exact profile')
-    const switchToBeta = ['1.0.12-beta.1', '1.0.12-beta.2', '1.0.12-beta.3', '1.0.12-beta.5'].includes(candidate) && profile === 'stable111'
+    const switchToBeta = ['1.0.12-beta.1', '1.0.12-beta.2', '1.0.12-beta.3', '1.0.12-beta.5', '1.0.12-beta.6', '1.0.12-beta.7', '1.0.12-beta.8', '1.0.12-beta.9', '1.0.12-beta.10', '1.0.12-beta.12', '1.0.12-beta.13'].includes(candidate) && profile === 'stable111'
     return { initialTrack: expected.subscription, installedTrack: switchToBeta ? 'beta' : expected.subscription, switchToBeta }
   }
   assert(!baseline.includes('-'), 'Legacy desktop journey requires its stable baseline')
@@ -92,9 +92,9 @@ export function desktopJourney(candidate, baseline, profile = 'legacy') {
 
 export function requiresServerBeforeApp(candidate, baseline, profile) {
   desktopJourney(candidate, baseline, profile)
-  // This exact pinned incumbent introduced prepareInstall. Older baselines
+  // These exact pinned incumbents include prepareInstall. Older baselines
   // deliberately retain their app-first/offline-reconciliation acceptance.
-  return profile === 'beta1124'
+  return ['beta1124', 'beta1126', 'beta11212'].includes(profile)
 }
 
 export function assertOfflineInstallRefusal(status, baseline, candidate, installedVersion, offline) {
@@ -209,7 +209,7 @@ export function parseDesktopAcceptanceArguments(argv) {
   }
   for (const key of required) if (!(options.scope === 'candidate' && key === 'preparation-run')) assert(options[key], `Missing --${key}`)
   assert(options.scope === undefined || options.scope === 'candidate', 'Unknown desktop acceptance scope')
-  assert(options['baseline-profile'] === undefined || ['legacy', 'stable108', 'beta1085', 'beta1101', 'stable109', 'stable110', 'beta11112', 'stable111', 'beta1121', 'beta1122', 'beta1124'].includes(options['baseline-profile']),
+  assert(options['baseline-profile'] === undefined || ['legacy', 'stable108', 'beta1085', 'beta1101', 'stable109', 'stable110', 'beta11112', 'stable111', 'beta1121', 'beta1122', 'beta1124', 'beta1126', 'beta11212'].includes(options['baseline-profile']),
     'Unknown desktop baseline profile')
   assert(HASH.test(options['receipt-sha256']), 'Invalid accepted receipt hash')
   assert(VERSION.test(options['baseline-version']), 'Invalid baseline version')
@@ -524,10 +524,15 @@ export function assertCurrentPairedServer(status, health, fixture, version) {
     executionVersion: health.execution_service?.version ?? health.server_version }
 }
 
-export function assertVisibleCoordinatedRow(rows, expectedPhase) {
+export function assertVisibleCoordinatedRow(rows, expectedPhase, version) {
   const matching = rows.filter(row => row.name === PROFILE_NAME)
   assert.equal(matching.length, 1, 'Expected one visible saved-server update row')
-  assert(matching[0].description && matching[0].phaseLabel, 'Update row must show a status and phase')
+  const row = matching[0]
+  if (row.versionLabel && expectedPhase === 'current') {
+    assert.equal(row.versionLabel, `AgentsServer ${version}`, 'Visible server version differs from the updated server')
+  } else {
+    assert(row.description, 'Update row must explain its status')
+  }
   const phasePatterns = { offline: /offline|reconnect to resume/i, current: /up to date|current/i }
   assert(phasePatterns[expectedPhase]?.test(matching[0].phaseLabel), 'Visible server phase differs from actual coordinator state')
   return matching[0]
@@ -587,13 +592,15 @@ export function migrationCoverage(snapshot) {
     queuedMessageCount: sessions.reduce((sum, session) => sum + (Array.isArray(session.queued) ? session.queued.length : 0), 0) }
 }
 
-async function visibleServerRow(client, phase) {
+async function visibleServerRow(client, phase, version) {
   return until(`Visible ${phase} server status`, async () => {
     const rows = await client.evaluate(`Array.from(document.querySelectorAll('.coordinated-server-update-row'))
-      .filter(row => row.getClientRects().length).map(row => ({name: row.querySelector('strong')?.textContent?.trim(),
+      .filter(row => row.getClientRects().length).map(row => ({name: Array.from(row.querySelector('strong')?.childNodes ?? [])
+        .filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('').trim(),
+        versionLabel: row.querySelector('strong small')?.textContent?.trim(),
         description: row.querySelector('[role="status"]')?.textContent?.trim(),
         phaseLabel: row.querySelector('.app-settings-value')?.textContent?.trim()}))`)
-    try { return assertVisibleCoordinatedRow(rows, phase) } catch { return null }
+    try { return assertVisibleCoordinatedRow(rows, phase, version) } catch { return null }
   })
 }
 
@@ -659,7 +666,7 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     observed('baseline-artifact-verification-starting')
     const previous = await extractVerifiedApp(options['baseline-directory'], options['baseline-version'], join(options.output, 'installation'))
-    if (['beta1101', 'stable109', 'stable110', 'beta11112', 'stable111', 'beta1121', 'beta1122', 'beta1124'].includes(baselineProfile)) {
+    if (['beta1101', 'stable109', 'stable110', 'beta11112', 'stable111', 'beta1121', 'beta1122', 'beta1124', 'beta1126', 'beta11212'].includes(baselineProfile)) {
       const pinned = candidateBaselineProfile(baselineProfile, replay.identity.version).desktop
       assert.equal(run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleVersion', join(previous.app, 'Contents/Info.plist')]).trim(),
         pinned.buildNumber, 'Baseline native build differs from its independently pinned identity')
@@ -837,7 +844,7 @@ export async function main(argv = process.argv.slice(2)) {
       legacyRecovery.sameServerReceiptsPreserved = true
     }
     await openMigrationUpdateSettings(client)
-    const initialRow = await visibleServerRow(client, initialPhase)
+    const initialRow = await visibleServerRow(client, initialPhase, replay.identity.version)
     await client.screenshot(join(options.output, `02-native-app-updated-server-${initialPhase}.png`))
     if (!serverBeforeApp) observed('offline-pending-visible', { phase: 'offline', phaseLabel: initialRow.phaseLabel })
     const secondProfile = join(options.output, 'second-profile')
@@ -877,7 +884,7 @@ export async function main(argv = process.argv.slice(2)) {
       catch { return null }
     }, 15 * 60_000)
     assert(!current.terminalFailure, 'Production coordinator paused after a failed update of the exact paired server')
-    const currentRow = await visibleServerRow(client, 'current')
+    const currentRow = await visibleServerRow(client, 'current', replay.identity.version)
     await client.screenshot(join(options.output, '03-matched-app-and-server.png'))
     const shared = await until(serverBeforeApp ? 'Both real clients observe the prepared current server'
       : 'Both real clients joined one server update operation', async () => {

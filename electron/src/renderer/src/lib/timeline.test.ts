@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import type { AgentFile, Event } from '@shared/types'
-import { extractStructuredToolDiff, extractUnifiedDiff, importedCrossChatDelivery, isAgentVisibleEvent, isTimelineError, jobDisplayEvents, jobDisplaySelection, jobResultPresentation, messageItemText, messageText, parseReviewableDiff, parseUnifiedDiff, projectTimeline, reconcileRenderTimelineItems, reconcileTimelineItems, renderTimelineItems, reviewTargetBelongsToSession, sameCodeReviewTarget, settleInactiveTimelineItems, summarizeStructuredToolDiff, TimelineProjector, type RenderTimelineItem, type TimelineItem } from './timeline'
+import { codexCompactionStatus, codexLifecycleDetail, extractStructuredToolDiff, extractUnifiedDiff, importedCrossChatDelivery, isAgentVisibleEvent, isTimelineError, jobDisplayEvents, jobDisplaySelection, jobResultPresentation, messageItemText, messageText, parseReviewableDiff, parseUnifiedDiff, projectTimeline, reconcileRenderTimelineItems, reconcileTimelineItems, renderTimelineItems, reviewTargetBelongsToSession, sameCodeReviewTarget, settleInactiveTimelineItems, summarizeStructuredToolDiff, TimelineProjector, type RenderTimelineItem, type TimelineItem } from './timeline'
 import { cachedTimelineProjection, clearTimelineProjectionCache } from './timeline-projection-cache'
 
 const event = (seq: number, type: string, patch: Partial<Event> = {}): Event => ({
@@ -807,6 +807,12 @@ describe('projectTimeline', () => {
     })
   })
 
+  it('keeps automatic Force Send waiting on the queue shelf only', () => {
+    expect(projectTimeline([event(1, 'turn_deferred', {
+      queued_id: 'queued-1', send_when_idle: true, message: 'Will send automatically.'
+    })], [])).toEqual([])
+  })
+
   it('retires a deferred notice when the queued message starts', () => {
     const items = projectTimeline([
       event(1, 'turn_queued', { queued_id: 'queued-1', prompt: 'Run this' }),
@@ -1022,6 +1028,39 @@ describe('projectTimeline', () => {
       anchorTs: '2026-07-09T10:00:02Z',
       event: { id: 'event-5', type: 'codex_compaction_completed' }
     }])
+  })
+
+  it.each([false, true])('keeps one compaction marker with the native reason, diagnostic last=%s', diagnosticLast => {
+    const start = event(1, 'codex_compaction_started', { operation_id: 'attempt-1' })
+    const diagnostic = event(diagnosticLast ? 3 : 2, 'error', {
+      purpose: 'codex_compaction', run_id: 'attempt-1', message: 'Remote compact task disconnected'
+    })
+    const finished = event(diagnosticLast ? 2 : 3, 'codex_compaction_completed', {
+      operation_id: 'attempt-1', status: 'failed', message: 'Context compaction failed.'
+    })
+    const packets = [start, ...(diagnosticLast ? [finished, diagnostic] : [diagnostic, finished])]
+    const items = projectTimeline(packets, [])
+    expect(items).toHaveLength(1)
+    const marker = items[0]
+    if (marker.kind !== 'system') throw new Error('Missing compaction marker')
+    expect(marker.seq).toBe(1)
+    expect(marker.event).toBe(finished)
+    expect(marker.events).toEqual(packets)
+    expect(codexLifecycleDetail(marker.event, marker.events)).toBe(diagnostic.message)
+    const key = 'compact-diagnostic-' + diagnosticLast
+    cachedTimelineProjection(key, packets.slice(0, -1), [])
+    expect(cachedTimelineProjection(key, packets, []).rendered).toEqual(renderTimelineItems(items))
+  })
+
+  it('preserves the independent error from a chat turn interrupted during automatic compaction', () => {
+    const interrupted = event(2, 'codex_compaction_completed', {
+      compaction_id: 'native:root:turn:item', run_id: 'run', status: 'interrupted', error: 'Turn interrupted'
+    })
+    const failure = event(3, 'error', { run_id: 'run', message: 'Provider disconnected' })
+    const entries = projectTimeline([interrupted, failure], [])
+    expect(entries).toHaveLength(2)
+    expect(codexCompactionStatus(interrupted)).toBe('interrupted')
+    expect(entries.some(item => item.kind === 'system' && item.event === failure)).toBe(true)
   })
 
   it('hides historical child compactions leaked into the parent chat', () => {

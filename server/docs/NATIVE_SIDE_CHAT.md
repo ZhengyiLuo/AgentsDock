@@ -36,6 +36,65 @@ Codex captures the main context on its first question; Clear starts a new fork
 with the latest main context. Its workspace tools can inspect current files
 even when the inherited conversation predates those files.
 
+Servers advertising `side_questions.multiple` support independent synchronized
+side chats under one parent conversation. Each Codex side chat owns its native
+fork and saved provider reference. Each Claude side chat sends only its own
+server-owned exchange history to the native `/btw` control. Provider work,
+progress, model selection, Stop and Clear remain scoped to the selected side
+chat; opening another chat does not copy a timeline or alter the parent.
+
+- `GET /api/sessions/{session}/side-chats` returns `{session_id, side_chats}`,
+  with full snapshots in creation order, starting with the original default if it exists.
+- `POST /api/sessions/{session}/side-chats` accepts `{}` or a client-generated
+  `side_chat_id` and returns a new snapshot. Repeating the same creation ID is
+  idempotent while that generation exists; creation does not start a provider.
+- `GET /api/sessions/{session}/side-chats/{side_chat_id}` reads one chat.
+- Existing singular submission and Clear routes accept any selected
+  `side_chat_id`. The singular GET returns the first surviving conversation.
+  Stop accepts optional `?side_chat_id=...`, including when it overtakes POST;
+  otherwise its persisted request receipt identifies the target conversation.
+
+On servers advertising `side_questions.delete_conversation`,
+`DELETE /api/sessions/{session}/side-chats/{side_chat_id}/conversation`
+removes the selected conversation and returns the updated collection. It stops
+any running request in that conversation and preserves all siblings. Removing
+the last conversation returns one fresh, empty chat for singleton clients.
+Repeating deletion for a removed generation returns the current collection.
+A deletion broadcasts `side_chat_updated` without a `side_chat_id` so other
+clients reload the collection and drop the removed tab.
+
+Servers advertising `side_questions.delete_scope` let the desktop choose the
+scope explicitly. The default `DELETE .../conversation/local` removes the tab
+from AgentsDock and keeps its native history. Selecting **Also delete from
+Codex** uses `DELETE .../conversation/provider` to remove the tab’s saved
+Codex forks, including recorded generations from before a Clear. Codex removes
+their spawned subagents. The tab stays available for retry if Codex cannot
+confirm removal. A repeat request confirms the scope chosen by the first
+client. Clear beside Send empties the tab and keeps it open. Claude side chats
+use the parent’s native `/btw` connection and have no separate Claude session.
+
+The legacy unsuffixed route retains the behavior advertised by the server.
+On a server with `delete_codex_thread` and no `delete_scope`, it removes the
+saved Codex forks along with the tab. Older servers did not record which tab
+owned a fork abandoned by a previous Clear.
+
+For a whole chat, the sidebar defaults to removing its AgentsDock copy.
+With the `provider_history_delete` capability, selecting provider deletion
+uses `POST /api/sessions/{session}/delete-with-provider`. The server removes
+its recorded Codex and Claude histories, including retained side forks whose
+tabs were previously removed locally. An independently attached provider
+conversation is preserved. Successful deletion returns
+`provider_history_deleted: true`. The ordinary session DELETE keeps provider
+history.
+
+Snapshots and conversation-specific `side_chat_updated` invalidations include an opaque
+`conversation_id` that stays stable across Clear. `side_chat_id` changes on
+Clear and remains the request-generation fence. Revisions are per conversation.
+Old singleton history and provider references stay in place; additional chats
+use separate rows. A restart marks unfinished exchanges interrupted without
+resending them. Receipt and generation aliases keep delayed requests or stale
+devices from affecting a replacement conversation or another side chat.
+
 Servers advertising `side_questions.runtime_settings` accept optional Codex
 `model` and `effort` on both submission routes. Selection changes apply to the
 next turn in the existing child; they do not clear history or change the main
@@ -45,7 +104,8 @@ alongside the native thread reference, and expose it in snapshots; legacy
 answers expose it too. Claude `/btw` continues using its connected parent.
 
 `DELETE /api/sessions/{session}/side-questions/{request}` cancels one request.
-`DELETE /api/sessions/{session}/side-chats/{side_chat}` closes the side chat.
+`DELETE /api/sessions/{session}/side-chats/{side_chat}` closes a legacy ephemeral
+side chat. The synchronized Clear and conversation deletion routes are described above.
 Both are native-operator-only and scoped to the authenticated owner and parent.
 Clear, profile shutdown and server shutdown release owned resources. Synchronized Codex side
 conversations resume their persisted native thread after transport cleanup;

@@ -15,7 +15,7 @@ import { open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isImportedProviderControlMetadata, mergeProviderInterruptionEvent } from '../shared/provider-origin'
 import type { ChatShareMode, CreateChatShareInput } from '../shared/chat-shares'
 import type { WorkspaceGitAction, WorkspaceGitView } from '../shared/workspace-git'
@@ -24,7 +24,7 @@ import { TeamMailHintController } from './team-mail-hint-controller'
 import { ActivityHealthProjection, type ActivityHealthRequest } from './activity-health'
 import type { CoordinatedConnection, CoordinatedProfile } from './coordinated-updates'
 import { SideQuestionRequests } from './side-question-requests'
-import { sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, sideQuestionLimit, sideQuestionsAvailable, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput, type SideQuestionScope } from '../shared/side-questions'
+import { type SideChatDeleteScope, sideChatDeleteAvailable, sideChatMultipleAvailable, type SyncedSideChatList, sideChatSyncAvailable, sideChatRuntimeSettingsAvailable, type SyncedSideChat, sideQuestionLimit, sideQuestionsAvailable, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput, type SideQuestionScope } from '../shared/side-questions'
 import { parseBulletinHintRefresh } from '../shared/team-bulletin-hints'
 import {
   cursorLocalSessionImportSupported,
@@ -151,7 +151,7 @@ import type {
 import { updateQueuedTurns } from '../shared/queue'
 import { runtimeCatalogHasSelectableModels } from '../shared/runtime-catalog'
 import { incompleteLeadingRunId, isNativeGoalSteerEvent } from '../shared/semantic-timeline'
-import { normalizeServerURL } from '../shared/server-url'
+import { DEFAULT_SERVER_URL, normalizeServerURL } from '../shared/server-url'
 import { isLoopbackHostname, normalizeDirectIPTeamHubURL, normalizeTailscaleServeTeamHubURL } from '../shared/team-hub-url'
 import { agentFileBelongsToSession, isolateSessionEvent } from '../shared/session-files'
 import { buildWorkspaceMediaURL, isValidMediaIdentifier } from '../shared/media-url'
@@ -399,6 +399,7 @@ export interface AppServiceOptions {
 export class AppService {
   private readonly localServerDiscovery: () => Promise<DiscoveredLocalServer[]>
   private localDiscoveryStarted = false
+  private readonly localServerIdentities = new Set<string>()
   readonly settings: SettingsStore
   readonly cache: LocalCache
   client: AgentServerClient
@@ -1585,6 +1586,7 @@ export class AppService {
     try {
       const found = await this.localServerDiscovery()
       if (!this.running || this.shutdownEpoch !== epoch) return
+      for (const server of found) this.localServerIdentities.add(server.serverIdentity)
       for (const server of found) {
         if (!this.running || this.shutdownEpoch !== epoch) return
         const profiles = this.settings.listProfiles()
@@ -1812,18 +1814,12 @@ export class AppService {
   }
 
   private async removeServerOnce(profileId: string): Promise<boolean> {
-    if (profileId === this.activeProfileId) {
-      throw new Error('Switch to another server before removing the active profile.')
-    }
     if (!this.settings.getProfile(profileId)) throw new Error(`Unknown server profile: ${profileId}`)
     const teamHubCleanup = await this.removeTeamHubProfile(profileId)
     if (teamHubCleanup?.cleanupWarning) {
       throw new Error(`Teamspace authority was removed, but its private attachment cache could not be deleted. Retry removing this server profile. ${teamHubCleanup.cleanupWarning}`)
     }
     try {
-      if (profileId === this.activeProfileId) {
-        throw new Error('Switch to another server before removing the active profile.')
-      }
       const profile = this.settings.getProfile(profileId)
       if (!profile) throw new Error(`Unknown server profile: ${profileId}`)
       const cacheNamespaces = [
@@ -1834,8 +1830,20 @@ export class AppService {
       // Cache authority is removed before the durable profile. If settings
       // persistence subsequently fails, safe cache loss is preferable to
       // retaining confidential rows for a profile the user chose to remove.
-      this.cache.removeServerNamespaces(cacheNamespaces)
-      this.settings.removeProfile(profileId)
+      const active = profileId === this.activeProfileId
+      const replacement = active ? this.settings.listProfiles().find(candidate => candidate.id !== profileId) : null
+      // Local navigation/removal does not require either server to be reachable.
+      const nextClient = active ? this.clientFactory(replacement?.serverUrl ?? DEFAULT_SERVER_URL,
+        replacement ? this.settings.accessToken(replacement.id) : '') : undefined
+      try {
+        if (active) this.flushEventCache()
+        this.cache.removeServerNamespaces(cacheNamespaces)
+        this.settings.removeProfile(profileId, replacement?.id)
+      } catch (error) {
+        nextClient?.dispose()
+        throw error
+      }
+      if (active) this.activateProfile(this.settings.getActiveProfileId(), false, true, nextClient)
       this.sideQuestions.cancelProfile(profileId)
     } catch (error) { throw error }
     this.invalidateProfileHealthProbe(profileId)
@@ -2813,10 +2821,13 @@ export class AppService {
     return result
   }
 
-  async removeSession(sessionId: string): Promise<boolean> {
-    const scope = this.captureScope()
+  async removeSession(sessionId: string, options?: { providerScope: WorkspaceProfileScope }): Promise<boolean> {
+    const scope = options ? this.requireWorkspaceScope(options.providerScope) : this.captureScope()
     await this.ensureValidatedScope(scope)
-    const removed = await scope.client.deleteSession(sessionId)
+    this.assertCurrentScope(scope)
+    const removed = options
+      ? await scope.client.deleteSessionWithProvider(sessionId)
+      : await scope.client.deleteSession(sessionId)
     this.assertCurrentScope(scope)
     if (removed) {
       this.portTunnels.disposeSession(sessionId)
@@ -3667,9 +3678,9 @@ export class AppService {
         sessionId,
         snapshot
       })
-    }, revision => {
+    }, (revision, sideChatId) => {
       if (!this.isCurrentTimeline(scope, sessionId, lease)) return
-      this.emit('side-chat:changed', { profileId: scope.profileId, profileGeneration: scope.generation, sessionId, revision })
+      this.emit('side-chat:changed', { profileId: scope.profileId, profileGeneration: scope.generation, sessionId, revision, ...(sideChatId ? { sideChatId } : {}) })
     }, backend => {
       if (!this.isCurrentTimeline(scope, sessionId, lease)) return
       this.emit('provider-usage:changed', { profileId: scope.profileId, profileGeneration: scope.generation, sessionId, backend,
@@ -3747,8 +3758,8 @@ export class AppService {
   viewState(expected: WorkspaceProfileScope, sessionId: string): ViewState | null { return this.cache.viewState(this.requireWorkspaceScope(expected).namespace, sessionId) }
   saveViewState(expected: WorkspaceProfileScope, state: ViewState): void { this.cache.putViewState(this.requireWorkspaceScope(expected).namespace, state) }
 
-  private async syncedSideChatOperation(expected: SideQuestionScope, sessionId: string,
-    operation: (client: AgentServerClient) => Promise<SyncedSideChat>): Promise<SyncedSideChat> {
+  private async syncedSideChatOperation<T>(expected: SideQuestionScope, sessionId: string,
+    operation: (client: AgentServerClient) => Promise<T>): Promise<T> {
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
@@ -3768,8 +3779,20 @@ export class AppService {
     }
   }
 
-  readSyncedSideChat(scope: SideQuestionScope, sessionId: string): Promise<SyncedSideChat> {
-    return this.syncedSideChatOperation(scope, sessionId, client => client.readSyncedSideChat(sessionId))
+  listSyncedSideChats(scope: SideQuestionScope, sessionId: string): Promise<SyncedSideChatList> {
+    return this.syncedSideChatOperation(scope, sessionId, client => {
+      if (!sideChatMultipleAvailable(this.health)) throw new Error('side_question_unsupported')
+      return client.listSyncedSideChats(sessionId)
+    })
+  }
+  createSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
+    return this.syncedSideChatOperation(scope, sessionId, client => {
+      if (!sideChatMultipleAvailable(this.health)) throw new Error('side_question_unsupported')
+      return client.createSyncedSideChat(sessionId, sideChatId)
+    })
+  }
+  readSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId?: string): Promise<SyncedSideChat> {
+    return this.syncedSideChatOperation(scope, sessionId, client => sideChatId ? client.readSyncedSideChat(sessionId, sideChatId) : client.readSyncedSideChat(sessionId))
   }
   submitSyncedSideChat(scope: SideQuestionScope, sessionId: string, input: SideQuestionInput): Promise<SyncedSideChat> {
     const question = validateSideQuestionInput(input, sideQuestionLimit(this.health))
@@ -3783,8 +3806,18 @@ export class AppService {
       return client.submitSyncedSideChat(sessionId, question)
     })
   }
-  stopSyncedSideChat(scope: SideQuestionScope, sessionId: string, requestId: string): Promise<SyncedSideChat> {
-    return this.syncedSideChatOperation(scope, sessionId, client => client.stopSyncedSideChat(sessionId, requestId))
+  stopSyncedSideChat(scope: SideQuestionScope, sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat> {
+    return this.syncedSideChatOperation(scope, sessionId, client => sideChatId ? client.stopSyncedSideChat(sessionId, requestId, sideChatId) : client.stopSyncedSideChat(sessionId, requestId))
+  }
+  removeSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string, deleteScope?: SideChatDeleteScope): Promise<SyncedSideChatList> {
+    return this.syncedSideChatOperation(scope, sessionId, client => {
+      if (!sideChatDeleteAvailable(this.health)) throw new Error('side_question_unsupported')
+      if (deleteScope !== undefined) {
+        if (!this.health?.capabilities?.side_questions?.delete_scope) throw new Error('side_question_unsupported')
+        return client.removeSyncedSideChat(sessionId, sideChatId, deleteScope)
+      }
+      return client.removeSyncedSideChat(sessionId, sideChatId)
+    })
   }
   clearSyncedSideChat(scope: SideQuestionScope, sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
     return this.syncedSideChatOperation(scope, sessionId, client => client.clearSyncedSideChat(sessionId, sideChatId))
@@ -4988,6 +5021,24 @@ export class AppService {
     if (error) throw new Error(`Native file open failed: ${error}`)
   }
   async revealFile(sessionId: string, file: AgentFile): Promise<void> {
+    requireSessionFile(sessionId, file)
+    const scope = this.captureScope()
+    // A local server's file is already on this machine. Use metadata received
+    // from that server, not paths supplied by the renderer or a loopback URL
+    // (which may be a tunnel to a remote server).
+    const localFile = this.localServerIdentities.has(scope.namespace)
+      ? this.cache.file(scope.namespace, sessionId, file.id)
+      : null
+    for (const path of new Set([localFile?.source_path, localFile?.path])) {
+      if (!path || !isAbsolute(path)) continue
+      const info = await stat(path).catch(() => null)
+      this.assertCurrentScope(scope)
+      if (info?.isFile()) {
+        shell.showItemInFolder(path)
+        return
+      }
+    }
+    this.assertCurrentScope(scope)
     shell.showItemInFolder(await this.ensureLocalFile(sessionId, file))
   }
 
@@ -5212,6 +5263,36 @@ export class AppService {
   putPreference<T>(key: string, value: T): void {
     this.cache.putPreference(this.captureScope().namespace, key, value)
     if (key === 'selectedSessionId') this.focusedSessionId = typeof value === 'string' ? value : null
+  }
+  private workspaceLayoutWatch: { key: string; stop: () => void } | null = null
+  async workspaceLayout(expected: WorkspaceProfileScope) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const snapshot = await scope.client.workspaceLayout()
+    this.assertCurrentScope(scope)
+    return snapshot
+  }
+  async saveWorkspaceLayout(expected: WorkspaceProfileScope, revision: number, document: import('../shared/workspace-layout').WorkspaceDocument) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const result = await scope.client.saveWorkspaceLayout(revision, document)
+    this.assertCurrentScope(scope)
+    return result
+  }
+  watchWorkspaceLayout(expected: WorkspaceProfileScope) {
+    const scope = this.requireWorkspaceScope(expected)
+    const key = JSON.stringify(expected)
+    this.workspaceLayoutWatch?.stop()
+    this.workspaceLayoutWatch = { key, stop: scope.client.watchWorkspaceLayout(snapshot => {
+      try { this.assertCurrentScope(scope); this.emit('server:workspace-layout', { ...expected, snapshot }) } catch { /* old profile */ }
+    }) }
+  }
+  unwatchWorkspaceLayout(expected: WorkspaceProfileScope) {
+    if (this.workspaceLayoutWatch?.key === JSON.stringify(expected)) {
+      this.workspaceLayoutWatch.stop(); this.workspaceLayoutWatch = null
+    }
   }
   scopedPreference<T>(expected: WorkspaceProfileScope, key: string, fallback: T): T {
     return this.cache.preference(this.requireWorkspaceScope(expected).namespace, key, fallback)

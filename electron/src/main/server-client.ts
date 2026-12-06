@@ -1,3 +1,4 @@
+import { parseWorkspaceSnapshot, type WorkspaceSnapshot, type WorkspaceDocument } from '../shared/workspace-layout'
 import { createReadStream, openAsBlob } from 'node:fs'
 import NativeWebSocket from 'ws'
 import { CODE_INTELLIGENCE_PROTOCOL, codeIntelligenceLanguage, parseCodeIntelligenceStatus, type CodeIntelligenceLanguage, type CodeIntelligenceStatus } from '../shared/code-intelligence'
@@ -12,7 +13,7 @@ import { request as httpsRequest } from 'node:https'
 import { basename } from 'node:path'
 import { Readable } from 'node:stream'
 import { compactTimelineEvent, compactTimelineEvents } from '../shared/event-compaction'
-import { parseSyncedSideChat, type SyncedSideChat, parseSideQuestionAnswer, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput } from '../shared/side-questions'
+import { type SideChatDeleteScope, parseSyncedSideChatList, type SyncedSideChatList, parseSyncedSideChat, type SyncedSideChat, parseSideQuestionAnswer, validateSideQuestionInput, type SideQuestionAnswer, type SideQuestionCancellation, type SideQuestionInput } from '../shared/side-questions'
 import { parseChatInboxDelete, parseChatInboxPage } from '../shared/chat-inbox'
 import { parseWorkspaceGitStatus, validateWorkspaceGitAction, workspaceGitPath, workspaceGitSessionId,
   type WorkspaceGitAction, type WorkspaceGitDiff, type WorkspaceGitConflict, type WorkspaceGitView } from '../shared/workspace-git'
@@ -331,6 +332,45 @@ export class TeamHubBootstrapTransportError extends Error {
 }
 
 export class AgentServerClient {
+  async workspaceLayout(): Promise<WorkspaceSnapshot | null> {
+    try { return parseWorkspaceSnapshot(await this.privilegedNativeRequest('/api/workspace-layout')) }
+    catch (error) { if (error instanceof ServerError && error.status === 404) return null; throw error }
+  }
+  async saveWorkspaceLayout(revision: number, document: WorkspaceDocument): Promise<{ snapshot: WorkspaceSnapshot; conflict: boolean }> {
+    try {
+      const snapshot = parseWorkspaceSnapshot(await this.privilegedNativeRequest('/api/workspace-layout', {
+        method: 'PUT', body: JSON.stringify({ expected_revision: revision, document })
+      }))
+      return { snapshot, conflict: false }
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 409) return { snapshot: parseWorkspaceSnapshot(error.detail), conflict: true }
+      throw error
+    }
+  }
+  watchWorkspaceLayout(onSnapshot: (snapshot: WorkspaceSnapshot) => void): () => void {
+    const configuration = this.configuration
+    const endpoint = new URL(configurationURL(configuration, '/api/workspace-layout/events'))
+    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
+    let stopped = false, delay = 500
+    let socket: WebSocket | null = null, retry: NodeJS.Timeout | null = null
+    const stop = (): void => { stopped = true; if (retry) clearTimeout(retry); socket?.close(); configuration.transports.delete(stop) }
+    const connect = (): void => {
+      if (stopped) return
+      const current = new WebSocket(endpoint, ['agentsdock.workspace-layout.v1', ...agentTokenWebSocketProtocols(configuration.token)])
+      socket = current
+      current.addEventListener('message', event => {
+        if (stopped || socket !== current) return
+        try { const snapshot = parseWorkspaceSnapshot(JSON.parse(String(event.data))); delay = 500; onSnapshot(snapshot) } catch { current.close() }
+      })
+      current.addEventListener('error', () => current.close())
+      current.addEventListener('close', () => {
+        if (stopped || socket !== current) return
+        retry = setTimeout(connect, delay); delay = Math.min(10000, delay * 2)
+      })
+    }
+    configuration.transports.add(stop); connect(); return stop
+  }
+
   private readonly placeholderClientId?: string
   private configuration: ClientConfiguration
   private readonly historyProjectionRevisions = new Map<string, string>()
@@ -359,9 +399,21 @@ export class AgentServerClient {
     return configurationURL(this.configuration, path)
   }
 
-  async readSyncedSideChat(sessionId: string): Promise<SyncedSideChat> {
+  async listSyncedSideChats(sessionId: string): Promise<SyncedSideChatList> {
+    return parseSyncedSideChatList(await this.privilegedNativeRequest<unknown>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chats`, {}, undefined, 200, 8 * 1024 * 1024), sessionId)
+  }
+
+  async createSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
+    validateSideQuestionInput({ request_id: sideChatId, side_chat_id: sideChatId, question: 'validate' })
     return parseSyncedSideChat(await this.privilegedNativeRequest<unknown>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/side-chat`, {}, undefined, 200, 8 * 1024 * 1024), sessionId)
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chats`, { method: 'POST', body: JSON.stringify({ side_chat_id: sideChatId }) }, undefined, 201, 8 * 1024 * 1024), sessionId)
+  }
+
+  async readSyncedSideChat(sessionId: string, sideChatId?: string): Promise<SyncedSideChat> {
+    const path = sideChatId ? `side-chats/${encodeURIComponent(sideChatId)}` : 'side-chat'
+    return parseSyncedSideChat(await this.privilegedNativeRequest<unknown>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/${path}`, {}, undefined, 200, 8 * 1024 * 1024), sessionId)
   }
 
   async submitSyncedSideChat(sessionId: string, input: SideQuestionInput): Promise<SyncedSideChat> {
@@ -370,9 +422,20 @@ export class AgentServerClient {
       `/api/sessions/${encodeURIComponent(sessionId)}/side-chat`, { method: 'POST', body: JSON.stringify(body) }, undefined, 202, 8 * 1024 * 1024), sessionId)
   }
 
-  async stopSyncedSideChat(sessionId: string, requestId: string): Promise<SyncedSideChat> {
+  async stopSyncedSideChat(sessionId: string, requestId: string, sideChatId?: string): Promise<SyncedSideChat> {
     return parseSyncedSideChat(await this.privilegedNativeRequest<unknown>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/side-chat/requests/${encodeURIComponent(requestId)}`, { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chat/requests/${encodeURIComponent(requestId)}${sideChatId ? `?side_chat_id=${encodeURIComponent(sideChatId)}` : ''}`, { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
+  }
+
+  async removeSyncedSideChat(sessionId: string, sideChatId: string, deleteScope?: SideChatDeleteScope): Promise<SyncedSideChatList> {
+    if (![sessionId, sideChatId].every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+      throw new Error('side_question_invalid_request')
+    }
+    if (deleteScope !== undefined && deleteScope !== 'local' && deleteScope !== 'provider') throw new Error('side_question_invalid_request')
+    const suffix = deleteScope ? `/${deleteScope}` : ''
+    return parseSyncedSideChatList(await this.privilegedNativeRequest<unknown>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/side-chats/${encodeURIComponent(sideChatId)}/conversation${suffix}`,
+      { method: 'DELETE' }, undefined, 200, 8 * 1024 * 1024), sessionId)
   }
 
   async clearSyncedSideChat(sessionId: string, sideChatId: string): Promise<SyncedSideChat> {
@@ -1086,6 +1149,16 @@ export class AgentServerClient {
   async deleteSession(sessionId: string): Promise<boolean> {
     const response = await this.delete<{ deleted?: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`)
     return response.deleted !== false
+  }
+
+  async deleteSessionWithProvider(sessionId: string): Promise<boolean> {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new Error('Invalid chat ID.')
+    const result = await this.privilegedNativeRequest<{ ok?: boolean; provider_history_deleted?: boolean }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/delete-with-provider`, { method: 'POST', body: '{}' }, null, 200)
+    if (result?.ok !== true || result.provider_history_deleted !== true) {
+      throw new Error('AgentsServer did not confirm deletion of the provider history. Retry deleting this chat.')
+    }
+    return true
   }
 
   async discardEmptySession(sessionId: string, updatedAt: string): Promise<boolean> {
@@ -2323,7 +2396,7 @@ export class AgentServerClient {
     onProviderRuntime?: (event: ProviderRuntimeChanged) => void,
     onPinnedItemsChanged?: (event: TimelinePinsChanged) => void,
     onReasoningStream?: (snapshot: ReasoningSummaryStreamSnapshot) => void,
-    onSideChatChanged?: (revision: number) => void,
+    onSideChatChanged?: (revision: number, sideChatId?: string) => void,
     onProviderUsageChanged?: (backend: 'codex' | 'claude') => void,
     onHistoryProjectionChanged?: () => void
   ): () => void {
@@ -2455,8 +2528,11 @@ export class AgentServerClient {
             return
           }
           if (packet && typeof packet === 'object' && 'type' in packet && packet.type === 'side_chat_updated') {
-            const notice = packet as { session_id?: string; revision?: number }
-            if (notice.session_id === sessionId && Number.isSafeInteger(notice.revision) && notice.revision! >= 0) onSideChatChanged?.(notice.revision!)
+            const notice = packet as { session_id?: string; revision?: number; side_chat_id?: string }
+            if (notice.session_id === sessionId && Number.isSafeInteger(notice.revision) && notice.revision! >= 0) {
+              const sideChatId = typeof notice.side_chat_id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(notice.side_chat_id) ? notice.side_chat_id : undefined
+              onSideChatChanged?.(notice.revision!, sideChatId)
+            }
             return
           }
           if (packet && typeof packet === 'object' && 'type' in packet && packet.type === 'provider_usage_changed') {
@@ -2927,15 +3003,29 @@ export class AgentServerClient {
       throw error
     }
     if (!response.ok) {
-      let detail = `${response.status} ${response.statusText}`
+      let detail = `${response.status} ${response.statusText}`.trim()
       let rawDetail: unknown
+      const unavailableSend = response.status === 503 && init.method === 'POST' && /^\/api\/sessions\/[^/]+\/turns$/.test(path)
+      let executionUnavailable = false
       try {
-        const body = (maxResponseBytes == null
-          ? await response.json()
-          : await boundedJSONResponse(response, maxResponseBytes)) as { detail?: unknown }
-        rawDetail = body.detail
-        detail = formatServerDetail(body.detail, detail)
+        if (unavailableSend && maxResponseBytes == null && response.headers?.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/plain') {
+          const text = (await response.text()).trim()
+          executionUnavailable = text === 'Execution service unavailable'
+          if (executionUnavailable) detail = '503 Execution service unavailable'
+          else rawDetail = JSON.parse(text)?.detail
+        } else {
+          const body = (maxResponseBytes == null
+            ? await response.json()
+            : await boundedJSONResponse(response, maxResponseBytes)) as { detail?: unknown }
+          rawDetail = body.detail
+        }
+        detail = formatServerDetail(rawDetail, detail)
       } catch { /* keep HTTP status */ }
+      if (unavailableSend) {
+        appLog('transport', 'turn submission received HTTP 503', {
+          origin: target.origin, path: target.pathname, durationMs: Math.round(performance.now() - started), executionUnavailable
+        })
+      }
       throw new ServerError(response.status, detail, rawDetail)
     }
     if (response.status === 204) return undefined as T
@@ -3420,6 +3510,8 @@ function isPrivilegedNativeControlTarget(
     || !target.pathname.startsWith(`${serverPrefix}/api/`)
   ) return false
   const path = target.pathname.slice(serverPrefix.length)
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/delete-with-provider$/.test(path)) return method === 'POST' && !target.search
+  if (path === '/api/workspace-layout') return !target.search && (method === 'GET' || method === 'PUT')
   if (path === '/api/connection-addresses') return !target.search && method === 'GET'
   if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/claude\/goal$/.test(path)) {
     return !target.search && (method === 'PUT' || method === 'DELETE')
@@ -3435,12 +3527,19 @@ function isPrivilegedNativeControlTarget(
     return method === 'GET' && keys.length === (operation === 'diff' ? 2 : 1)
       && keys.includes('path') && (operation !== 'diff' || keys.includes('view'))
   }
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chats\/[A-Za-z0-9_-]{1,128}\/conversation(?:\/(?:local|provider))?$/.test(path)) {
+    return method === 'DELETE' && !target.search
+  }
   const syncedSideChat = /^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chat(?:\/(?:requests\/)?[A-Za-z0-9_-]{1,128})?$/.exec(path)
-  if (syncedSideChat) return !target.search && (path.endsWith('/side-chat') ? method === 'GET' || method === 'POST' : method === 'DELETE')
+  if (syncedSideChat) {
+    const selectedStop = /\/side-chat\/requests\//.test(path) && method === 'DELETE'
+      && [...target.searchParams.keys()].length === 1 && /^[A-Za-z0-9_-]{1,128}$/.test(target.searchParams.get('side_chat_id') ?? '')
+    return (!target.search || selectedStop) && (path.endsWith('/side-chat') ? method === 'GET' || method === 'POST' : method === 'DELETE')
+  }
   const sideQuestion = /^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-questions(?:\/([A-Za-z0-9_-]{1,128}))?$/.exec(path)
   if (sideQuestion) return !target.search && method === (sideQuestion[1] ? 'DELETE' : 'POST')
-  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chats\/[A-Za-z0-9_-]{1,128}$/.test(path)) {
-    return !target.search && method === 'DELETE'
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/side-chats(?:\/[A-Za-z0-9_-]{1,128})?$/.test(path)) {
+    return !target.search && (path.endsWith('/side-chats') ? method === 'GET' || method === 'POST' : method === 'GET' || method === 'DELETE')
   }
   const share = /^\/api\/admin\/(chat-shares|interactive-chat-shares)\/[A-Za-z0-9_-]{1,128}(?:\/([A-Za-z0-9_-]{1,128}))?$/.exec(path)
   if (share) return !target.search && (!share[2] ? method === 'GET' || method === 'POST'
