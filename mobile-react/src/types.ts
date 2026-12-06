@@ -1303,6 +1303,7 @@ export interface SideQuestionsCapability {
 
 export interface HealthCapabilities {
   side_questions?: SideQuestionsCapability
+  mobile_completion_push_v1?: { available?: boolean; version?: number; transport?: string }
   opencode_backend?: { available?: boolean; version?: number; permission_modes?: string[] }
   gemini_backend?: { available?: boolean; version?: number; client_capability?: string; permission_modes?: string[]; features?: Record<string, boolean> }
   codex_provider_v1?: { available?: boolean; per_chat?: boolean; per_chat_models?: boolean }

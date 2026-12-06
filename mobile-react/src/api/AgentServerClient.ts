@@ -71,6 +71,7 @@ import { isUserQueuedTurn } from '../lib/queue'
 import { createUploadFormData } from '../lib/upload-form'
 import { teamNetworkRequestPath } from '../lib/team-network'
 import { isSideChatIdentifier, parseSyncedSideChat, parseSyncedSideChats, validateSideQuestionInput, SIDE_CHAT_MAX_RESPONSE_BYTES, type SideChatDeleteScope, type SideQuestionInput, type SyncedSideChat } from '../lib/side-chat'
+import type { PushRegistration } from '../lib/remote-push'
 
 interface SessionResponse {
   session: Session
@@ -451,6 +452,16 @@ export class AgentServerClient {
     return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/${suffix}`,
       { ...init, redirect: 'error', credentials: 'omit' }, 30_000, false, 'native-control', undefined,
       { status, maxBytes: SIDE_CHAT_MAX_RESPONSE_BYTES })
+  }
+  registerPushSubscription(value: PushRegistration): Promise<{ ok: boolean; expires_at: number }> {
+    return this.request('/api/mobile-push/subscriptions', {
+      method: 'PUT', body: JSON.stringify(value), redirect: 'error',
+    }, 5000, false, 'native-control')
+  }
+  removePushSubscription(profileId: string): Promise<void> {
+    return this.request(`/api/mobile-push/subscriptions/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE', redirect: 'error',
+    }, 3000, false, 'native-control')
   }
   codexServerGoals(): Promise<CodexGoalsConfiguration> {
     return this.request('/api/admin/codex/goals', {}, 30_000, false, 'native-control')

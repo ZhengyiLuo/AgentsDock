@@ -12,7 +12,7 @@ import { applyOpenCodeSessionEvent, openCodeProviderCommandsAvailable } from '@s
 import { t } from '@shared/i18n'
 import { chatBackendSelection, runtimeSendAdmissionError, sessionRuntimeForNextTurn, selectableChatBackendChoices } from '@shared/runtime-catalog'
 import { isAsyncCrossChatMessage, isNativeGoalSteerEvent, isNativeSteerTransitionStop, timelineSemanticUnits } from '@shared/semantic-timeline'
-import { turnSendErrorMessage } from '@shared/server-errors'
+import { TURN_SEND_UNAVAILABLE, turnSendErrorMessage } from '@shared/server-errors'
 import { completedPrefixForkAvailable, RUNNING_FORK_UNAVAILABLE } from '@shared/session-fork'
 import { agentFileBelongsToSession, isolateSessionEvent, isolateSessionSnapshot } from '@shared/session-files'
 import { isImportedClaudeControlCompanion, isImportedCodexRuntimeContext, isImportedHistoryRecord, isImportedProviderControlMetadata, isImportedProviderInterruption, mergeProviderInterruptionEvent } from '@shared/provider-origin'
@@ -94,6 +94,8 @@ interface ModalState {
 }
 
 interface SendPromptOptions {
+  /** Return true when the submitting composer displays the error inline. */
+  onError?: (message: string) => boolean
   consumeComposer?: boolean
   admissionToken?: string
   chatReferences?: ChatReference[]
@@ -269,6 +271,7 @@ interface AppState {
   focusChatPane(pane: ChatPane): void
   closeChatPane(pane: ChatPane): void
   swapChatPanes(): void
+  applySharedWorkspaces(document: import('@shared/workspace-layout').WorkspaceDocument): void
   createChatWorkspace(sessionId?: string): Promise<void>
   toggleChatWorkspaceBar(): void
   selectChatWorkspace(workspaceId: string): Promise<void>
@@ -307,7 +310,7 @@ interface AppState {
   ): Promise<void>
   deleteFolder(folder: string): Promise<void>
   forkSession(sessionId: string): Promise<void>
-  deleteSession(sessionId: string): Promise<boolean>
+  deleteSession(sessionId: string, providerScope?: WorkspaceProfileScope): Promise<boolean>
   markRead(sessionId: string, force?: boolean): Promise<void>
   markUnread(sessionId: string): Promise<void>
   acknowledgeEmergency(sessionId: string, alertId: string): Promise<boolean>
@@ -549,6 +552,7 @@ let initializationInFlight = false
 let selectionEpoch = 0
 let profileSwitchEpoch = 0
 let profileSwitchIntent = 0
+let profileSwitchDraftFlush: { intent: number; promise: Promise<void> } | null = null
 let notificationRouteIntent = 0
 let pendingSessionPatchVersion = 0
 let pendingNamespaceAdoption: PendingNamespaceAdoption | null = null
@@ -1197,7 +1201,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async removeServer(profileId) {
-    if (profileId !== get().activeProfileId) {
+    if (profileId !== get().activeProfileId && profileId !== get().switchingProfileId) {
       await window.agentsDock.servers.remove(profileId)
       set({ profiles: await window.agentsDock.servers.list() })
       return true
@@ -1209,7 +1213,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         throw new Error('The connection was removed, but the remaining workspace could not be loaded. Reopen the app.')
       }
       return { ...payload, activeProfileId: payload.activeProfileId, profileGeneration: payload.profileGeneration, profiles: payload.profiles }
-    }, get, set)
+    }, get, set, true)
   },
 
   async restartServer(expectedServerInstanceId, forceConfirmation) {
@@ -1616,6 +1620,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().chatWorkspaceBarVisible || state.selectedSessionId !== get().selectedSessionId) void hydrateVisibleChatPanes(get)
   },
 
+  applySharedWorkspaces(document) {
+    const state = get()
+    const workspaces: ChatWorkspace[] = document.workspaces.map(shared => {
+      const local = state.chatWorkspaces.find(workspace => workspace.id === shared.id)
+      return {
+        ...newChatWorkspace(shared.id, { panes: { primary: null, secondary: null }, focusedPane: 'primary', paneCount: shared.paneCount }),
+        ...local, ...shared, title: shared.title ?? undefined,
+        panes: { primary: null, secondary: null, ...shared.panes },
+        focusedPane: local?.focusedPane ?? 'primary'
+      }
+    })
+    const activeWorkspaceId = workspaces.some(w => w.id === state.activeChatWorkspaceId)
+      ? state.activeChatWorkspaceId : workspaces[0]?.id ?? ''
+    captureChatTimelines(state.chatPanes)
+    set(current => chatWorkspaceAliases(current, { workspaces, activeWorkspaceId,
+      barVisible: state.chatWorkspaces.length ? state.chatWorkspaceBarVisible : workspaces.length > 0 }))
+    unsubscribeHiddenChatSessions(state.chatPanes, get().chatPanes, captureProfileScope(state))
+    persistChatPaneState(get())
+    void hydrateVisibleChatPanes(get)
+  },
+
   async createChatWorkspace(sessionId) {
     const state = get()
     if (state.switchingProfileId || (sessionId && !state.sessions.some(session => session.id === sessionId))) return
@@ -1961,6 +1986,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const target = get().sessions.find(session => session.id === sessionId)
     if (!target || target.archived || !visibleChatSessionIds(currentChatPaneLayout(get()).panes).includes(sessionId)) return false
     const scope = captureProfileScope(get())
+    const reportFailure = (message: string): false => {
+      if (!options?.onError?.(message)) {
+        set({ error: message === TURN_SEND_UNAVAILABLE
+          ? t('connections.sendUnavailableInChat', { chat: target.title })
+          : message })
+      }
+      return false
+    }
     const steeringScope = captureSteeringScope(sessionId, get())
     const preflightSubmission = options?.admissionToken
       && get().pendingTurnSubmissions[sessionId]?.token === options.admissionToken
@@ -1989,8 +2022,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         source_text_end: reference.source_text_end - leadingWhitespace
       }))
     if (requestedReferences.length > MAX_CHAT_REFERENCES) {
-      set({ error: `A message can reference at most ${MAX_CHAT_REFERENCES} chats. Remove a chat reference and try again.` })
-      return false
+      return reportFailure(`A message can reference at most ${MAX_CHAT_REFERENCES} chats. Remove a chat reference and try again.`)
     }
     const validatedReferences = validComposerReferences(
       prompt,
@@ -2002,19 +2034,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const teamReferences = validatedReferences.teamReferences
     if (chatReferences.length && get().sessions.find(session => session.id === sessionId)?.backend === 'opencode'
       && !supportedCrossChatTargetBackends(get().health).includes('opencode')) {
-      set({ error: t('opencode.crossChatUnavailable') }); return false
+      return reportFailure(t('opencode.crossChatUnavailable'))
     }
     if (requestedReferences.length !== chatReferences.length) {
-      set({ error: 'A chat reference was edited or is no longer valid. Remove it and select the chat again.' })
-      return false
+      return reportFailure('A chat reference was edited or is no longer valid. Remove it and select the chat again.')
     }
     if (requestedTeamReferences.length !== teamReferences.length) {
-      set({ error: 'A Team Network reference was edited or is no longer valid. Remove it and select the recipient again.' })
-      return false
+      return reportFailure('A Team Network reference was edited or is no longer valid. Remove it and select the recipient again.')
     }
     if (chatReferences.some(reference => reference.target_kind === 'secure_peer')) {
-      set({ error: 'Remote agent routes cannot be used from @Chat. Remove this reference and use @@ Team Network Inbox for cross-server messages.' })
-      return false
+      return reportFailure('Remote agent routes cannot be used from @Chat. Remove this reference and use @@ Team Network Inbox for cross-server messages.')
     }
     const routeSnapshot = get().agentRoutesBySession[sessionId]
     if (routeSnapshot) {
@@ -2028,21 +2057,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           : []
       )))
       if (routeSnapshot.max_routes !== null && routeSnapshot.routes.length + pendingTargetIds.size > routeSnapshot.max_routes) {
-        set({ error: `This chat has reached its route access limit (${routeSnapshot.max_routes} ${routeSnapshot.max_routes === 1 ? 'route' : 'routes'} maximum). Revoke a granted route before adding another chat.` })
-        return false
+        return reportFailure(`This chat has reached its route access limit (${routeSnapshot.max_routes} ${routeSnapshot.max_routes === 1 ? 'route' : 'routes'} maximum). Revoke a granted route before adding another chat.`)
       }
     }
     if (chatReferences.length && !crossChatHandoffsAvailable(get().health)) {
-      set({ error: 'Cross-chat handoffs require a newer AgentsServer. Update the active server and try again.' })
-      return false
+      return reportFailure('Cross-chat handoffs require a newer AgentsServer. Update the active server and try again.')
     }
     if (chatReferences.some(reference => reference.grant_intent === true) && !routeHintMentionsAvailable(get().health)) {
-      set({ error: 'Durable @Chat grants require AgentsServer v7 in default-deny mode. Update the active server and try again.' })
-      return false
+      return reportFailure('Durable @Chat grants require AgentsServer v7 in default-deny mode. Update the active server and try again.')
     }
     if (teamReferences.length && !teamMessagesAvailable(get().health)) {
-      set({ error: 'Team Network recipient hints require a newer AgentsServer. Update the active server and try again.' })
-      return false
+      return reportFailure('Team Network recipient hints require a newer AgentsServer. Update the active server and try again.')
     }
     if (chatReferences.length) {
       const state = get()
@@ -2063,8 +2088,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           || (reference.action === 'request_reply' && (!source || !targetBackends.includes(source.backend)))
       })
       if (unsupported) {
-        set({ error: 'This cross-chat action is not supported by the active server or one of the selected chats. Change or remove it and try again.' })
-        return false
+        return reportFailure('This cross-chat action is not supported by the active server or one of the selected chats. Change or remove it and try again.')
       }
     }
     const uploads = preflightSubmission?.files ?? (consumeComposer ? get().uploadsBySession[sessionId] ?? [] : [])
@@ -2072,17 +2096,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if ((!prompt && uploads.length === 0) || uploadPaths.length > 0) return false
     const currentTarget = get().sessions.find(session => session.id === sessionId)
     if (!currentTarget) {
-      set({ error: 'The selected chat is no longer available.' })
-      return false
+      return reportFailure('The selected chat is no longer available.')
     }
     const selectedRuntime = sessionRuntimeForNextTurn(currentTarget)
     const runtimeError = runtimeSendAdmissionError(get().health, selectedRuntime.backend, selectedRuntime.provider_connection === 'custom' ? 'custom' : selectedRuntime.codex_provider)
     if (runtimeError) {
-      set({ error: runtimeError })
-      return false
+      return reportFailure(runtimeError)
     }
     if (steer && currentTarget.backend === 'opencode' && get().activeSessionIds.has(sessionId)) {
-      set({ error: t('opencode.steerUnavailable') }); return false
+      return reportFailure(t('opencode.steerUnavailable'))
     }
     const admissionToken = options?.admissionToken ?? get().beginTurnAdmission(sessionId)
     if (!admissionToken || get().turnAdmissionTokens[sessionId] !== admissionToken) return false
@@ -2229,8 +2251,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       observation.failed(error)
       if (!profileScopeMatches(scope, get())) return false
       get().rollbackPendingTurnSubmission(sessionId, admissionToken)
-      set({ error: turnSendErrorMessage(error) })
-      return false
+      return reportFailure(turnSendErrorMessage(error))
     } finally {
       get().endTurnAdmission(sessionId, admissionToken)
     }
@@ -2587,11 +2608,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().selectSession(session.id)
     } catch (error) { if (profileScopeMatches(scope, get())) set({ error: forkErrorMessage(error) }) }
   },
-  async deleteSession(sessionId) {
-    if (get().switchingProfileId) return false
+  async deleteSession(sessionId, providerScope) {
+    if (get().switchingProfileId || (providerScope && !workspaceScopeMatches(providerScope, get()))) return false
     const scope = captureProfileScope(get())
     try {
-      await window.agentsDock.sessions.remove(sessionId)
+      if (providerScope) {
+        const confirmed = await window.agentsDock.sessions.removeWithProvider(providerScope, sessionId)
+        if (!confirmed) {
+          if (profileScopeMatches(scope, get())) set({ error: t('deleteChat.unconfirmed') })
+          return false
+        }
+      } else {
+        await window.agentsDock.sessions.remove(sessionId)
+      }
       if (!profileScopeMatches(scope, get())) return false
       const sessions = get().sessions.filter(session => session.id !== sessionId)
       snapshotAccess.delete(sessionId)
@@ -5580,9 +5609,12 @@ export function sessionRunning(sessionId: string): boolean { return useAppStore.
 async function transitionServer(
   profileId: string, force: boolean,
   operation: () => Promise<ProfileBootstrapPayload>,
-  get: () => AppState, set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void
+  get: () => AppState, set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
+  reusePendingDraftFlush = false
 ): Promise<boolean> {
   const current = get()
+  const pendingDraftFlush = reusePendingDraftFlush && current.switchingProfileId
+    && profileSwitchDraftFlush?.intent === profileSwitchIntent ? profileSwitchDraftFlush.promise : null
   if (!profileId) return false
   if (pendingNamespaceAdoption) {
     set({ error: 'AgentsDock is finishing server identity verification. Retry the switch in a moment.' })
@@ -5617,14 +5649,23 @@ async function transitionServer(
       importChats: false
     }
   }))
+  // A switch flushes drafts before main changes profile authority. Removing its
+  // target must await that same save, not attempt a stale write after the switch.
+  const draftFlush = pendingDraftFlush ?? flushActiveWorkspace()
+  profileSwitchDraftFlush = { intent, promise: draftFlush }
   try {
-    await flushActiveWorkspace()
+    await draftFlush
   } catch (error) {
+    workspaceTransition.finish()
+    if (profileSwitchDraftFlush?.intent === intent) profileSwitchDraftFlush = null
     if (intent !== profileSwitchIntent) return false
     set({ switchingProfileId: null, mailHints: consumeBufferedMailHints({ ...get(), switchingProfileId: null }, get().mailHints), error: errorMessage(error) })
     throw error
   }
-  if (intent !== profileSwitchIntent) return false
+  if (intent !== profileSwitchIntent) {
+    workspaceTransition.finish()
+    return false
+  }
 
   const requestEpoch = ++profileSwitchEpoch
   try {
@@ -5658,6 +5699,7 @@ async function transitionServer(
     }
     return false
   } finally {
+    if (profileSwitchDraftFlush?.intent === intent) profileSwitchDraftFlush = null
     workspaceTransition.finish()
   }
 }

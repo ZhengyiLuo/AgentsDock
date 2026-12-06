@@ -142,6 +142,29 @@ up to date. iOS links to the App Store and TestFlight; it does not install APKs
 or bypass Apple's distribution process. Older installed clients need a new
 published build to acquire these changes.
 
+## Task notifications
+
+While the app is connected and receiving events, a successful chat turn requests
+a system notification titled **Task complete · Chat name**, including for the
+currently open chat. Stream and list discovery share a per-run identifier to
+avoid duplicate delivery. List discovery reads the exact terminal event before
+claiming success. Intermediate output, stopped/failed turns and imported history
+are not successful-task notifications. Explicit Agent priorities and unread
+state are unchanged; notification delivery alone does not mark a chat read.
+
+iOS requests banners and sound; Android uses a high-importance notification
+channel. Notification permissions, channel settings and Focus/Do Not Disturb
+still govern presentation. Compatible authenticated servers also support Expo
+remote completion pushes, independent of the app's WebSocket or foreground
+state. The client registers after OS permission is granted and server identity
+is verified. Foreground remote/local delivery shares a deduplication key.
+Older servers retain local notifications only.
+
+Remote push is **not release-ready until publisher credentials and real-device
+acceptance are complete**. Creating an Expo project or acquiring an Expo token
+does not prove delivery. See [push setup](docs/push-notifications.md) for APNs,
+Firebase, privacy, operational limits, and the background/closed-app test matrix.
+
 ## License
 
 AgentsDock's original mobile code is licensed under the

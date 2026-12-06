@@ -4,7 +4,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { hasTimelineChangeSignal } from '@shared/timeline-change-signal'
 import { agentFileBelongsToSession, eventFileForSession } from '@shared/session-files'
 import { hasProviderUserProvenance, isImportedClaudeControlCompanion, isImportedCodexRuntimeContext, isImportedProviderControlMetadata, isImportedProviderInterruption, isImportedSourceProvenRepair, isImportedSourceProvenAssistantReplay, isImportedSourceProvenNativeReplay } from '@shared/provider-origin'
-import { codexLifecycleSemanticKey, crossChatSemanticKey, isAsyncCrossChatMessage, isNativeGoalSteerEvent, isNativeSteerTransitionStop, providerInteractionAuditKey } from '@shared/semantic-timeline'
+import { codexLifecycleSemanticKey, crossChatSemanticKey, isCodexCompactionDiagnostic, isAsyncCrossChatMessage, isNativeGoalSteerEvent, isNativeSteerTransitionStop, providerInteractionAuditKey } from '@shared/semantic-timeline'
 import { isChatMailboxEvent } from '@shared/chat-inbox'
 
 export type TimelineItem = TurnItem | SystemItem | JobItem
@@ -1379,6 +1379,7 @@ export class TimelineProjector {
           ...existing,
           seq: compaction ? Math.min(existing.seq, event.seq) : event.seq,
           event: displayEvent,
+          events: compaction ? deduplicateEvents([...(existing.events ?? [existing.event]), event]) : existing.events,
           anchorTs: compaction && event.seq < existing.seq
             ? event.ts
             : existing.anchorTs
@@ -2329,8 +2330,33 @@ function timelineItemEqual(a: TimelineItem, b: TimelineItem): boolean {
   return false
 }
 
+export function codexCompactionStatus(event: Event): 'running' | 'completed' | 'interrupted' | 'canceled' | 'failed' | 'unknown' {
+  if (event.type === 'codex_compaction_started') return 'running'
+  const status = typeof event.status === 'string' ? event.status.trim().toLowerCase() : event.status
+  if (status === 'interrupted') return 'interrupted'
+  if (status === 'canceled' || status === 'cancelled') return 'canceled'
+  if (status === 'completed') return 'completed'
+  if (status === 'failed' || status === 'error' || isTimelineError(event)) return 'failed'
+  // A missing status is the success receipt from older AgentsServer versions.
+  return status == null || status === '' ? 'completed' : 'unknown'
+}
+
+export function codexLifecycleDetail(event: Event, packets?: readonly Event[]): string {
+  if (event.type !== 'codex_goal_budget_limited' && codexCompactionStatus(event) === 'failed') {
+    const reason = printableEventValue(event.error).trim()
+    if (reason) return reason
+    const diagnostic = packets?.find(isCodexCompactionDiagnostic)
+    if (diagnostic) {
+      const detail = messageText(diagnostic).trim()
+      if (detail) return detail
+    }
+  }
+  return messageText(event).trim()
+}
+
 function codexLifecycleEventPriority(event: Event): number {
   if (event.type === 'codex_compaction_completed') return 20
+  if (isCodexCompactionDiagnostic(event)) return 15
   if (event.type === 'codex_compaction_started') return 10
   return 0
 }

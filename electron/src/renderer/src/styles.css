@@ -908,6 +908,7 @@ body.column-resizing { cursor: col-resize; user-select: none; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
 .markdown p { margin: 0 0 11px; white-space: normal; }
+.markdown img { max-width: 100%; height: auto; }
 .message-row.user .markdown p { white-space: pre-line; }
 .markdown h1, .markdown h2, .markdown h3 { margin: 20px 0 8px; color: #fafaf8; line-height: 1.3; letter-spacing: 0; }
 .markdown h1 { font-size: 19px; }
@@ -1255,7 +1256,8 @@ button.tool-event-toggle:hover { background: #242424; }
 .system-row.team-message-sent:hover { color: #c5eaff; background: #1d303a; border-color: #4a7892; }
 .system-row.team-message-sent .team-message-sent-label { overflow: hidden; font-size: var(--text-size-meta); font-weight: var(--text-weight-label); text-decoration: underline; text-overflow: ellipsis; white-space: nowrap; }
 .system-row.team-message-sent time { color: #7298ad; font-size: var(--text-size-meta); white-space: nowrap; }
-.system-row.codex-lifecycle { display: block; margin: 5px 0; padding: 0; color: var(--muted); background: transparent; border-color: #292929; }
+.system-row.codex-lifecycle { display: block; margin: 5px 0; padding: 0; }
+.system-row.codex-lifecycle:not(.error) { color: var(--muted); background: transparent; border-color: #292929; }
 .system-row.codex-lifecycle > summary,
 .codex-lifecycle-summary { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 5px 9px; font-size: var(--text-size-meta); list-style: none; user-select: none; }
 .system-row.codex-lifecycle > summary { cursor: pointer; }
@@ -1729,8 +1731,8 @@ button.tool-event-toggle:hover { background: #242424; }
 .send-button:disabled { color: #717171; background: #343434; }
 .stop-button { height: 30px; padding: 0 9px; color: #f3aeaa; background: #392322; border: 1px solid #57302e; font-size: var(--text-size-label); }
 .activity-ring { width: 8px; height: 8px; border: 2px solid #ff716c; border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
-.steering-pending { height: 30px; display: inline-flex; align-items: center; gap: 6px; color: #d7bc73; font-size: var(--text-size-meta); white-space: nowrap; }
-.steering-pending .activity-ring { width: 9px; height: 9px; border-color: #d7bc73; border-top-color: transparent; }
+.steering-pending { height: 30px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
+.steering-pending .activity-ring { width: 9px; height: 9px; border-color: currentColor; border-top-color: transparent; }
 .attachment-shelf { display: flex; gap: 7px; padding: 2px 4px 7px; overflow-x: auto; }
 .attachment-chip { width: 190px; height: 48px; position: relative; display: flex; align-items: center; gap: 8px; overflow: hidden; padding: 5px 7px; background: #2c2c2c; border: 1px solid #393939; border-radius: 7px; }
 .attachment-chip.pending { background: color-mix(in srgb, var(--accent) 5%, #292929); border-color: color-mix(in srgb, var(--accent) 28%, #393939); }
@@ -1947,7 +1949,7 @@ button.tool-event-toggle:hover { background: #242424; }
 .app-settings-update-progress { height: 3px; margin: -1px var(--space-1) var(--space-5); overflow: hidden; background: var(--surface-3); border-radius: var(--radius-pill); }
 .app-settings-update-progress > span { height: 100%; display: block; background: var(--accent); border-radius: inherit; transition: width 160ms ease; }
 .app-settings-server-updates { display: grid; gap: 0; }
-.app-settings-server-inventory { margin-left: var(--space-5); padding-left: var(--space-6); border-left: 1px solid var(--border-soft); }
+.app-settings-server-list > h3 { margin: 20px 0 4px; color: var(--text); font-size: var(--text-size-label); }
 .app-settings-server-actions { display: grid; gap: 0; margin-top: 24px; border-top: 1px solid var(--border-soft); }
 .app-settings-server-notice { padding: 9px 11px; color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); border-radius: var(--radius-popover); font-size: var(--font-size-md); line-height: var(--line-height-ui); }
 .app-settings-server-notice.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border-color: color-mix(in srgb, var(--danger) 24%, transparent); }
@@ -2447,6 +2449,10 @@ button.tool-event-toggle:hover { background: #242424; }
 .command-results p { padding: 25px; color: var(--faint); text-align: center; }
 .command-hint { padding: 8px 13px; color: var(--faint); border-top: 1px solid #303030; font-size: var(--text-size-meta); }
 .confirm-dialog { width: 430px; }
+.delete-chat-scope { padding: 4px 16px 0; }
+.delete-chat-scope label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.delete-chat-scope input { margin: 0; accent-color: var(--accent); }
+.delete-chat-error { margin: 8px 16px 0; color: var(--danger); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 16px; }
 
 /* Review */
@@ -2546,10 +2552,6 @@ button.tool-event-toggle:hover { background: #242424; }
 .update-toast strong, .update-toast span { overflow-wrap: anywhere; }
 .update-toast span { color: #aebed0; font-size: var(--text-size-label); }
 .update-toast .primary-button, .update-toast .icon-button { flex: none; -webkit-app-region: no-drag; }
-.coordinated-update-gate { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: #111b25e8; -webkit-app-region: no-drag; }
-.coordinated-update-gate-card { max-width: 460px; display: grid; gap: 12px; padding: 24px; color: #e8f3ff; background: #202b37; border: 1px solid #38526d; border-radius: 12px; box-shadow: 0 18px 50px #0009; }
-.coordinated-update-gate-card span { overflow-wrap: anywhere; }
-.coordinated-update-gate-card small { color: #aebed0; line-height: 1.5; }
 .emergency-toast { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; color: #ffe1df; background: #44201f; border: 1px solid #9a4541; border-radius: 8px; box-shadow: 0 12px 30px #0009; pointer-events: auto; -webkit-app-region: no-drag; }
 .emergency-toast > svg { flex: none; margin-top: 2px; color: #ff7772; }
 .emergency-toast > div { min-width: 0; flex: 1; display: grid; gap: 3px; }
@@ -2848,7 +2850,7 @@ button.tool-event-toggle:hover { background: #242424; }
 :root[data-theme="light"] .system-row.team-message-sent { color: #176c9f; background: #eef7fb; border-color: #bad8e7; }
 :root[data-theme="light"] .system-row.team-message-sent:hover { color: #0d537e; background: #e3f2f8; border-color: #80b4cf; }
 :root[data-theme="light"] .system-row.team-message-sent time { color: #66899d; }
-:root[data-theme="light"] .system-row.codex-lifecycle { color: var(--muted); background: transparent; border-color: var(--border); }
+:root[data-theme="light"] .system-row.codex-lifecycle:not(.error) { color: var(--muted); background: transparent; border-color: var(--border); }
 :root[data-theme="light"] .system-row.provider-interaction-audit { color: var(--muted); background: transparent; border-color: var(--border); }
 :root[data-theme="light"] .job-row { background: #fff4e7; border-color: #e1b67e; }
 :root[data-theme="light"] .job-row.historical { background: var(--surface-2); border-color: var(--border); }
@@ -3616,3 +3618,16 @@ button.tool-event-toggle:hover { background: #242424; }
 }
 .codex-endpoint-pending button:hover { background: var(--surface-3); }
 .codex-endpoint-pending button:disabled { opacity: .55; cursor: default; }
+
+.update-install-progress { align-items: flex-start; }
+.update-install-progress ul { margin: 6px 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.update-install-progress li { display: grid; gap: 2px; min-width: 0; }
+.update-install-progress small { color: var(--muted); }
+.update-progress-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* Delivery progress belongs to the message, without warning styling. */
+.queue-sending { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--muted); font-size: var(--text-size-meta); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .queue-sending .spin { animation: none; } }
+
+.paired-update-confirmation .server-restart-confirmation > p,
+.paired-update-confirmation .server-restart-confirmation > ul { margin: 0 16px; }

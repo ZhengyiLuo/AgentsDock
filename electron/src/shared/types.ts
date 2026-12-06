@@ -1799,6 +1799,7 @@ export interface SessionForkCompletedPrefixCapability {
 }
 
 export interface HealthCapabilities {
+  provider_history_delete?: { backends: Backend[]; available?: boolean; version?: number }
   provider_usage?: { available: boolean; version: number; backends?: Backend[] }
   subagent_limit_v1?: { version: number; backends?: Backend[] }
   codex_provider_v1?: { available?: boolean; version?: number; per_chat?: boolean; per_chat_models?: boolean; model_discovery?: boolean; model_compatibility?: boolean }
@@ -2102,7 +2103,22 @@ export interface ServerUpdateStatus {
 export type AppUpdateState = 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'not-available' | 'error'
 export type AppUpdateChannel = 'development' | 'direct' | 'app-store'
 export type AppUpdateTrack = 'stable' | 'beta'
+export interface FinishServerUpdateRequest {
+  /** Explicit consent to interrupt work even when it cannot be resumed automatically. */
+  force?: boolean
+  profileId: string
+  serverIdentity: string
+  targetVersion: string
+  confirmed: true
+  /** The reservation shown in the confirmation, never an arbitrary cancel target. */
+  scheduleId?: string
+  operationTargetVersion?: string
+  serverInstanceId?: string
+}
 export interface CoordinatedServerUpdate {
+  /** Live server-reported work delaying activation; absent when unknown. */
+  blockerCounts?: ServerUpdateBlockerCounts
+  preparationPhase?: ServerUpdateStatus['preparation_phase']
   profileId: string
   name: string
   serverIdentity: string | null
@@ -2117,6 +2133,11 @@ export interface CoordinatedServerUpdate {
   scheduleId?: string
   operationTargetVersion?: string
   operationOwned?: boolean
+  /** Explicit user consent for this server identity and signed target only. */
+  updateRequested?: boolean
+  forceUpdateRequested?: boolean
+  replaceReservation?: { scheduleId: string; version: string; instanceId: string }
+  continuationAvailable?: boolean
   /** Exact pending reservation already sent to the restart endpoint. */
   forceRequestedScheduleId?: string
   forceRequestId?: string
@@ -2606,6 +2627,7 @@ export interface NativeFileRef {
 }
 
 export interface AppEventMap {
+  'server:workspace-layout': import('./workspace-layout').WorkspaceNotice
   'provider-usage:changed': { profileId: string; profileGeneration: number; serverIdentity?: string | null; sessionId: string; backend: 'codex' | 'claude' }
   'side-chat:changed': { profileId: string; profileGeneration: number; sessionId: string; revision: number; sideChatId?: string }
   'app:storage': { full: boolean }

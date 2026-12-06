@@ -78,8 +78,9 @@ describe('localization catalog integrity', () => {
       expect(chinese[key], key).toMatch(/[\u3400-\u9fff]/)
       expect(chinese[key], key).not.toMatch(/AI Providers|AI 服务商|\bendpoint\b|\bCLI Login\b/)
     }
-    for (const key of ['ui.ChatHeader.ChatHeader.delete_chat_93291d9', 'ui.Sidebar.SessionContextMenu.delete_chat_19f9176', 'ui.Dialogs.ConfirmDeleteDialog.delete_chat_93291d9']) {
-      expect(translationPair(key)).toEqual(['Delete from AgentsDock', '从 AgentsDock 删除'])
+    expect(translationPair('ui.Dialogs.ConfirmDeleteDialog.delete_chat_93291d9')).toEqual(['Delete from AgentsDock', '从 AgentsDock 删除'])
+    for (const key of ['ui.ChatHeader.ChatHeader.delete_chat_93291d9', 'ui.Sidebar.SessionContextMenu.delete_chat_19f9176']) {
+      expect(translationPair(key)).toEqual(['Delete chat…', '删除对话…'])
     }
   })
 

@@ -1,6 +1,7 @@
 import { isQueuedTurnStarting } from '@shared/queue'
 // Localized display strings use semantic catalog keys.
 import { t, getLocale } from '@shared/i18n'
+import { TURN_SEND_UNAVAILABLE } from '@shared/server-errors'
 import { isCodexLoginHandoffMessage } from '@shared/codex-auth'
 import { openAIProviderSettings } from '../lib/provider-settings'
 import { isSharedChatCollaborator } from '@shared/chat-shares'
@@ -778,7 +779,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
   const unsupportedAllServersReference = !teamAllServersSupported && hasAllServersReference(teamReferences)
   const composerTeamReferencesSupported = (teamReferences.length === 0 || teamMentionsSupported) && !unsupportedAllServersReference
   const referencesSupported = chatReferencesSupported && composerTeamReferencesSupported
-  const sendContext = `${activeProfileId}:${profileGeneration}:${selectedId}`
+  const sendContext = `${activeProfileId}:${profileGeneration}:${serverIdentity}:${selectedId}`
   const selectedRuntimeError = sessionRuntimeAdmissionError(session, health, catalog)
   const geminiImportRecovery = session?.backend === 'gemini' && Boolean(session.session_id)
     && session.provider_connection !== 'custom' && !session.archived && !window.agentsDock.sharedChat
@@ -794,7 +795,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
     const state = useAppStore.getState()
     if (currentCustomConnection?.configured && sendFailure?.context === sendContext
       && state.error === sendFailure.message) state.setError(null)
-    setSendFailure(null)
+    setSendFailure(previous => previous?.context === sendContext && previous.message === TURN_SEND_UNAVAILABLE ? previous : null)
   }, [sendContext, connectionIdentity])
   const isModelCommand = modelCommandArgument(draft) !== null
   const canSend = !writeDisabled && !admitting && (isModelCommand
@@ -1525,20 +1526,16 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
         chatReferences: outgoingReferences,
         teamReferences: outgoingTeamReferences,
         skillSelection: boundProviderCommand?.selection,
+        onError: message => {
+          if (!composerSessionIsCurrent(activeProfileId, profileGeneration, serverIdentity, session.id, draftContextRef, mountedRef)) return false
+          setSendFailure({ context: sendContext, message })
+          return message === TURN_SEND_UNAVAILABLE || isCodexLoginHandoffMessage(cleanActionError(message))
+        },
         confirmSteer: steer
           ? () => Boolean(confirmInboundDeliveryInterruption(session.id, 'send_now', steerConsent))
           : undefined
       })
       submissionAccepted = sent
-      if (!sent && composerSessionIsCurrent(activeProfileId, profileGeneration, serverIdentity, session.id, draftContextRef, mountedRef)) {
-        const message = useAppStore.getState().error
-        if (message) {
-          setSendFailure({ context: sendContext, message })
-          // Keep this recoverable wait beside the restored draft. A duplicate
-          // global toast covers the Send button and makes retry inaccessible.
-          if (isCodexLoginHandoffMessage(cleanActionError(message))) useAppStore.getState().setError(null)
-        }
-      }
       if (sent) {
         if (consumeComposer && promptOverride === undefined && workspaceKey) {
           // This closure owns the submitting workspace, even after navigation.
@@ -2449,9 +2446,9 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
           {session.backend === 'gemini' && !window.agentsDock.sharedChat && <GeminiPermissionMenu session={session} running={running} open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen} />}
         </div>
         <div className="composer-actions">
-          {(steeringPending || admitting) && <span className="steering-pending" role="status"><span className="activity-ring" /><span className="steering-pending-label">{
+          {(steeringPending || admitting) && !(steeringScope && pendingSteeringQueuedId(steeringScope)) && <span className="steering-pending" role="status"><span className="activity-ring" /><span className="steering-pending-label">{
             steeringPending || pendingSubmissionMode === 'steer'
-              ? running ? session.backend === 'claude' ? t("composer.waitingClaudeConfirmation") : t("ui.Composer.Composer.sending_now_2e3b74f") : t("ui.Composer.Composer.starting_bbe5fc3")
+              ? running ? t("composer.sending") : t("ui.Composer.Composer.starting_bbe5fc3")
               : pendingSubmissionMode === 'queue'
                 ? t('timeline.ui.waitingToStart')
                 : running
@@ -4530,9 +4527,7 @@ function QueuedRow({ profileId, profileGeneration, steeringScope, turn, sourceSe
     if (await loadMessageBody() != null) setExpandedBody(bodyIdentity)
   }
   const awaitingConfirmation = steeringPending && pendingSteeringQueuedId(steeringScope) === turn.queued_id
-  const pausedLabel = awaitingConfirmation
-    ? t('composer.waitingProviderConfirmation')
-    : turn.paused !== true
+  const pausedLabel = awaitingConfirmation || turn.paused !== true
     ? null
     : turn.pause_reason === 'delivery_uncertain'
       ? 'Delivery unconfirmed — review before retrying'
@@ -4696,7 +4691,9 @@ function QueuedRow({ profileId, profileGeneration, steeringScope, turn, sourceSe
         ? <small>{securePeerDelivery ? `Encrypted peer delivery · position ${turn.position ?? 'pending'} · starts automatically` : t('ui.composer.deliveryPosition', { position: turn.position ?? t("ui.Composer.QueuedRow.pending_62a2fed") })}</small>
         : pausedLabel && <small>{pausedLabel}</small>}
     </span>
-    {promoted
+    {awaitingConfirmation
+      ? <div className="queue-actions"><span className="queue-sending" role="status"><LoaderCircle className="spin" size={13} aria-hidden="true" />{t('composer.sending')}</span></div>
+      : promoted
       ? <div className="queue-actions"><span className="queue-starting-label">{securePeerDelivery ? 'Starting…' : t("ui.Composer.QueuedRow.starting_bbe5fc3")}</span></div>
       : scheduledJob
       ? <div className="queue-actions"><button

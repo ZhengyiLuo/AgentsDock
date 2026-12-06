@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.zhengyiluo.ZenithDock",
-      "buildNumber": "228",
+      "buildNumber": "229",
       "privacyManifests": {
         "NSPrivacyTracking": false,
         "NSPrivacyCollectedDataTypes": []
@@ -114,6 +114,12 @@
         }
       ],
       "expo-document-picker"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "baed8646-af1d-452a-9be4-0eebcfc6543e"
+      }
+    },
+    "owner": "georgialin"
   }
 }
