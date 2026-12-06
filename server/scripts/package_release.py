@@ -42,6 +42,7 @@ FILES = (
     "cursor_history.py",
     "workspace_git.py",
     "workspace_intelligence.py",
+    "mobile_push.py",
     "team_hub_host.py",
     "secure_peer_runtime.py",
     "team_mail_runtime.py",

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { AppState as NativeAppState } from 'react-native'
+import { AppState as NativeAppState, Platform } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import type {
   AgentFile,
@@ -49,8 +49,10 @@ import { SNAPSHOT_CACHE_VERSION, shouldReplaceCachedTimeline, snapshotLatestSeq 
 import { crossChatQueueRefreshSessionId, isNativeGoalSteerEvent, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, resolveNewQueuedTurn, updateQueuedTurns } from '../lib/queue'
 import { QueueReconciliationState } from '../lib/queue-reconciliation'
 import { isAgentActivityEvent } from '../lib/codex-controls'
-import { notificationForEvent, notificationForSessionUpdate, notificationLevelRank, type AgentNotification } from '../lib/notification-levels'
+import { completionSequence, notificationForEvent, notificationForSessionUpdate, notificationLevelRank, type AgentNotification } from '../lib/notification-levels'
 import { t } from '../i18n'
+import { useLanguageStore } from './useLanguageStore'
+import { registerCompletionPush, revokeCompletionPush } from '../lib/remote-push'
 import {
   agentCrossChatRoutesAvailable,
   chatReferencesEqual,
@@ -160,6 +162,7 @@ const CHAT_PERMISSION_FIELDS = {
 let readReceiptTimer: ReturnType<typeof setTimeout> | null = null
 let pinSaveQueue: Promise<void> = Promise.resolve()
 const notifiedEvents = new Set<string>()
+const completionChecks = new Set<string>()
 let foregroundRepairInFlight: Promise<void> | null = null
 let activeSessionRevision = 0
 let profileSwitchIntent = 0
@@ -168,7 +171,7 @@ let profileMutationQueue: Promise<void> = Promise.resolve()
 let activeConnectionMutationDepth = 0
 let reconnectInFlight: { scope: ConnectionScope; promise: Promise<void> } | null = null
 let searchRequestRevision = 0
-let notificationPermissionRequested = false
+let notificationPermissionRequest: Promise<void> | null = null
 let lastBadgeCount: number | null = null
 let pendingWorkspaceSave: { scope: ConnectionScope; value: WorkspacePreferences; timer: ReturnType<typeof setTimeout> } | null = null
 let pendingLiveSnapshotSave: { scope: ConnectionScope; snapshot: Snapshot; timer: ReturnType<typeof setTimeout> } | null = null
@@ -440,7 +443,17 @@ async function timelineSeekPage(
 }
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: true }),
+  handleNotification: async notification => {
+    const data = notification.request.content.data ?? {}
+    const key = typeof data?.notificationKey === 'string' ? data.notificationKey : null
+    let show = true
+    if (key) {
+      const profile = useAppStore.getState().profiles.find(value => value.id === data.profileId)
+      show = Boolean(profile && profileNamespace(profile) === data.serverIdentity && !notifiedEvents.has(key))
+      if (show) rememberNotification(key)
+    }
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false }
+  },
 })
 
 interface AppState {
@@ -822,6 +835,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     await withProfileMutation(async () => {
       const removed = get().profiles.find(profile => profile.id === profileId)
       if (!removed) throw new Error('Server profile not found.')
+      const serverToken = await loadProfileToken(profileId, removed.credentialVersion).catch(() => null)
+      // Offline removal remains local and immediate; an unreachable server's
+      // subscription eventually expires. Removing a connection never stops work.
+      if (serverToken && removed.serverIdentity) void revokeCompletionPush(removed.serverURL, serverToken, profileId, removed.serverIdentity).catch(() => undefined)
       const profiles = get().profiles.filter(profile => profile.id !== profileId)
       if (profileId === get().activeProfileId) {
         // Removing a local connection never stops remote work, including an
@@ -927,7 +944,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         serverVersion: healthVersion(health),
       }),
     }))
-    requestNotificationPermissionOnce()
+    void requestNotificationPermissionOnce().then(() => syncPushLanguage(scope, health))
+      .catch(() => { console.warn('Remote task notifications are unavailable; check push configuration.') })
     const sessionRead = sessionMutations.captureRead()
     const sessionsRequest = Promise.allSettled([scope.client.sessions()] as const)
     // A known selection can recover as soon as identity is verified. Retire
@@ -4557,7 +4575,7 @@ function applyLiveEvent(scope: ConnectionScope, event: Event, set: (value: Parti
   ) scheduleReadReceipt(scope, sessionId, get)
   const notificationSession = get().sessions.find(value => value.id === sessionId)
   if (notificationSession && event.seq > knownEventSeq
-    && !(NativeAppState.currentState === 'active' && get().selectedSessionId === sessionId)) {
+    && (event.type === 'turn_finished' || !(NativeAppState.currentState === 'active' && get().selectedSessionId === sessionId))) {
     void notifyOnce(scope, notificationSession, event)
   }
 }
@@ -4929,10 +4947,20 @@ async function updateBadge(state: Pick<AppState, 'sessions' | 'profiles' | 'acti
   } catch { /* badges are best effort */ }
 }
 
-function requestNotificationPermissionOnce(): void {
-  if (notificationPermissionRequested) return
-  notificationPermissionRequested = true
-  void Notifications.requestPermissionsAsync().catch(() => { /* unavailable in unsigned simulator builds */ })
+function requestNotificationPermissionOnce(): Promise<void> {
+  if (notificationPermissionRequest) return notificationPermissionRequest
+  notificationPermissionRequest = (async () => {
+    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('task-completion', {
+      name: t('Task notifications'), importance: Notifications.AndroidImportance.HIGH, sound: 'default',
+    })
+    await Notifications.requestPermissionsAsync()
+  })()
+  return notificationPermissionRequest
+}
+
+function rememberNotification(key: string): void {
+  notifiedEvents.add(key)
+  if (notifiedEvents.size > 200) notifiedEvents.delete(notifiedEvents.values().next().value ?? '')
 }
 
 async function notifyOnce(scope: ConnectionScope, session: Session, event: Event): Promise<void> {
@@ -4946,19 +4974,61 @@ function notifySessionChanges(scope: ConnectionScope, previous: Session[], curre
   if (!previous.length || !connectionIsCurrent(scope)) return
   const before = new Map(previous.map(session => [session.id, session]))
   for (const session of current) {
+    const completedSeq = completionSequence(before.get(session.id), session)
+    if (completedSeq !== null) void notifyCompletedSession(scope, session, completedSeq)
     if (session.id === selectedSessionId) continue
     const notification = notificationForSessionUpdate(before.get(session.id), session, t)
     if (notification) void scheduleAgentNotification(scope, session, notification)
   }
 }
 
+async function notifyCompletedSession(scope: ConnectionScope, session: Session, seq: number): Promise<void> {
+  const key = `${scope.profileId}:${scope.namespace}:${session.id}:${seq}`
+  if (completionChecks.has(key)) return
+  completionChecks.add(key)
+  try {
+    const page = await scope.client.sessionPage(session.id, { before: seq + 1, limit: 1, visible: false })
+    if (!connectionIsCurrent(scope)) return
+    const terminal = page.events.find(event => event.session_id === session.id && event.seq === seq && event.type === 'turn_finished')
+    if (terminal) await notifyOnce(scope, session, terminal)
+  } catch { /* A failed metadata read must not claim the task succeeded. */ }
+  finally { completionChecks.delete(key) }
+}
+
 async function scheduleAgentNotification(scope: ConnectionScope, session: Session, notification: AgentNotification): Promise<void> {
-  if (!connectionIsCurrent(scope) || !isUnread(session)) return
+  if (!connectionIsCurrent(scope) || (!notification.completion && !isUnread(session))) return
   const key = `${scope.profileId}:${scope.namespace}:${session.id}:${notification.key}`
   if (notifiedEvents.has(key)) return
-  notifiedEvents.add(key)
-  if (notifiedEvents.size > 200) notifiedEvents.delete(notifiedEvents.values().next().value ?? '')
+  rememberNotification(key)
   try {
-    await Notifications.scheduleNotificationAsync({ content: { title: notification.title, body: notification.body, data: { profileId: scope.profileId, serverIdentity: scope.namespace, sessionId: session.id, level: notification.level } }, trigger: null })
-  } catch { /* permissions can be denied */ }
+    const presented = await Notifications.getPresentedNotificationsAsync().catch(() => [])
+    if (presented.some(value => value.request.identifier === key || value.request.content.data?.notificationKey === key)) return
+    if (!connectionIsCurrent(scope)) { notifiedEvents.delete(key); return }
+    await Notifications.scheduleNotificationAsync({
+      identifier: key,
+      content: { title: notification.title, body: notification.body, sound: 'default', data: { profileId: scope.profileId, serverIdentity: scope.namespace, sessionId: session.id, level: notification.level } },
+      trigger: Platform.OS === 'android' ? { channelId: 'task-completion' } : null,
+    })
+  } catch { notifiedEvents.delete(key) }
 }
+
+// Serialize registration writes so an older locale cannot finish after a newer one.
+let pushLanguageSync = Promise.resolve()
+function syncPushLanguage(scope: ConnectionScope, health: Health): Promise<void> {
+  const revision = scope.client.validationRevision
+  pushLanguageSync = pushLanguageSync.then(async () => {
+    await useLanguageStore.getState().hydrate()
+    await registerCompletionPush(
+      scope.client, health, scope.profileId, scope.namespace, useLanguageStore.getState().locale,
+      () => validatedRevisionIsCurrent(scope, revision),
+    )
+  }).catch(() => { console.warn('Remote task notifications are unavailable; check push configuration.') })
+  return pushLanguageSync
+}
+
+useLanguageStore.subscribe((state, previous) => {
+  if (state.locale === previous.locale) return
+  const app = useAppStore.getState()
+  if (!app.connected || !app.health || app.switchingProfileId) return
+  void syncPushLanguage(captureConnection(), app.health)
+})

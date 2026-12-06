@@ -67,6 +67,7 @@ import type {
 import { normalizeServerURL } from '../lib/format'
 import { createUploadFormData } from '../lib/upload-form'
 import { teamNetworkRequestPath } from '../lib/team-network'
+import type { PushRegistration } from '../lib/remote-push'
 
 interface SessionResponse {
   session: Session
@@ -269,6 +270,16 @@ export class AgentServerClient {
   }
 
   health(timeoutMs = 30_000, signal?: AbortSignal): Promise<Health> { return this.request('/api/health', { redirect: 'error', signal }, timeoutMs, true) }
+  registerPushSubscription(value: PushRegistration): Promise<{ ok: boolean; expires_at: number }> {
+    return this.request('/api/mobile-push/subscriptions', {
+      method: 'PUT', body: JSON.stringify(value), redirect: 'error',
+    }, 5000, false, 'native-control')
+  }
+  removePushSubscription(profileId: string): Promise<void> {
+    return this.request(`/api/mobile-push/subscriptions/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE', redirect: 'error',
+    }, 3000, false, 'native-control')
+  }
   codexServerGoals(): Promise<CodexGoalsConfiguration> {
     return this.request('/api/admin/codex/goals', {}, 30_000, false, 'native-control')
   }

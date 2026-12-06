@@ -1,0 +1,10 @@
+{
+  "cli": { "version": ">= 16.0.0" },
+  "build": {
+    "development": {
+      "distribution": "internal",
+      "env": { "AGENTSDOCK_APP_VARIANT": "development" }
+    },
+    "production": {}
+  }
+}

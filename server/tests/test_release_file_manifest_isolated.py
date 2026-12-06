@@ -20,6 +20,7 @@ NEW_MODULES = {
     "cursor_history.py",
     "workspace_git.py",
     "workspace_intelligence.py",
+    "mobile_push.py",
     "codex_auth.py",
     "codex_provider.py",
     "codex_response_stream.py",
