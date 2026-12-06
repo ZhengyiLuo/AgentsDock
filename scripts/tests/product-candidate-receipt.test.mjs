@@ -15,7 +15,7 @@ test('only reviewed stable 1.0.9 through 1.0.11 extend the nonpublishing beta ca
   assert.equal(candidateTrack('1.0.10'), 'stable')
   assert.equal(candidateTrack('1.0.11'), 'stable')
   assert.equal(candidateTrack('1.0.8-beta.5'), 'beta')
-  for (const version of ['1.0.8', '1.0.13', '1.0.11+local', '1.0.10+local', '1.0.9-rc.1', '1.0.9+local', '1.0.9-beta.0']) assert.throws(() => candidateTrack(version))
+  for (const version of ['1.0.8', '1.0.14', '1.0.11+local', '1.0.10+local', '1.0.9-rc.1', '1.0.9+local', '1.0.9-beta.0']) assert.throws(() => candidateTrack(version))
   assert(candidateAssets('1.0.9', 'stable').includes('latest-mac.yml'))
   assert(!candidateAssets('1.0.9', 'stable').includes('beta-mac.yml'))
 })
@@ -46,7 +46,7 @@ test('1.0.12-beta.1 retains its exact stable 1.0.11 and beta.12 baselines', () =
   assert.equal(stable.subscription, 'stable')
   assert.equal(beta, candidateBaselineProfile('beta11112', '1.0.11'))
   assert.equal(beta.subscription, 'beta')
-  for (const target of ['1.0.11', '1.0.12-beta.4', '1.0.12-beta.1+local', '1.0.13']) {
+  for (const target of ['1.0.11', '1.0.12-beta.4', '1.0.12-beta.1+local', '1.0.14']) {
     assert.throws(() => candidateBaselineProfile('stable111', target))
   }
   for (const name of ['stable110', 'stable109', 'beta1101']) {
@@ -401,7 +401,7 @@ test('exact stable and beta.2 through beta.7 matrices select independent npm bas
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   const inputs = readFileSync(new URL('../../.github/actions/product-candidate-inputs/action.yml', import.meta.url), 'utf8')
   const job = workflow.slice(workflow.indexOf('  candidate-native:'), workflow.indexOf('  candidate-no-downgrade:'))
-  assert.match(job, /baseline_profile: \$\{\{ fromJSON\(inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.13' && '\["legacy","stable111","beta1126","beta11212"\]' \|\| \(inputs\.candidate_tag == 'candidate-replay-v1\.0\.12' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.7' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.8' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.9' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.10' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.12'\) && '\[\"legacy\",\"stable111\",\"beta1126\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.6' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.5' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.3' && '\["legacy","stable111","beta1122"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.2' && '\["legacy","stable111","beta1121"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.1' && '\[\"legacy\",\"stable111\",\"beta11112\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.11' && '\["legacy","stable110","beta11112"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10' && '\["legacy","stable109","beta1101"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.9' && '\["legacy","stable108","beta1085"\]' \|\| \(inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.2' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.3' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.4' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.5' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.6'\) && '\["legacy","beta1101"\]' \|\| '\["legacy"\]'\) \}\}/)
+  assert.match(job, /baseline_profile: \$\{\{ fromJSON\(inputs\.candidate_tag == 'candidate-replay-v1\.0\.13' && '\[\"legacy\",\"stable111\",\"beta1126\",\"beta11213\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.13' && '\["legacy","stable111","beta1126","beta11212"\]' \|\| \(inputs\.candidate_tag == 'candidate-replay-v1\.0\.12' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.7' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.8' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.9' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.10' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.12'\) && '\[\"legacy\",\"stable111\",\"beta1126\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.6' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.5' && '\["legacy","stable111","beta1124"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.3' && '\["legacy","stable111","beta1122"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.2' && '\["legacy","stable111","beta1121"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.12-beta\.1' && '\[\"legacy\",\"stable111\",\"beta11112\"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.11' && '\["legacy","stable110","beta11112"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10' && '\["legacy","stable109","beta1101"\]' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.9' && '\["legacy","stable108","beta1085"\]' \|\| \(inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.2' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.3' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.4' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.5' \|\| inputs\.candidate_tag == 'candidate-replay-v1\.0\.10-beta\.6'\) && '\["legacy","beta1101"\]' \|\| '\["legacy"\]'\) \}\}/)
   const negative = workflow.slice(workflow.indexOf('  candidate-no-downgrade:'))
   assert.match(negative, /startsWith\(inputs\.candidate_tag, 'candidate-replay-v1\.0\.8-beta\.'\)/)
   assert.match(job, /INSTALL_KIND=npm-baseline/)
@@ -423,7 +423,7 @@ test('candidate composite shell parses and profile gates reject out-of-scope sel
   const gate = script.slice(0, script.indexOf('case "$EXECUTION_SCOPE"'))
   const env = {PATH: process.env.PATH, CANDIDATE_TAG: 'candidate-replay-v1.0.9', BASELINE_PROFILE: 'stable108',
     EXECUTION_SCOPE: 'candidate', RECEIPT_SHA256: 'a'.repeat(64), BUNDLE_SHA256: 'b'.repeat(64)}
-  for (const change of [{}, {BASELINE_PROFILE: 'beta1085'}, {BASELINE_PROFILE: 'legacy'},
+  for (const change of [...['legacy', 'stable111', 'beta1126', 'beta11213'].map(BASELINE_PROFILE => ({BASELINE_PROFILE, CANDIDATE_TAG: 'candidate-replay-v1.0.13'})), {}, {BASELINE_PROFILE: 'beta1085'}, {BASELINE_PROFILE: 'legacy'},
     {BASELINE_PROFILE: 'stable109', CANDIDATE_TAG: 'candidate-replay-v1.0.10'},
     {BASELINE_PROFILE: 'beta1101', CANDIDATE_TAG: 'candidate-replay-v1.0.10'},
     {BASELINE_PROFILE: 'legacy', CANDIDATE_TAG: 'candidate-replay-v1.0.10'},
@@ -459,7 +459,10 @@ test('candidate composite shell parses and profile gates reject out-of-scope sel
     {BASELINE_PROFILE: 'legacy', CANDIDATE_TAG: 'candidate-replay-v1.0.8-beta.5'}]) {
     assert.equal(spawnSync('/bin/bash', ['-c', gate], {env: {...env, ...change}}).status, 0)
   }
-  for (const change of [{BASELINE_PROFILE: 'unknown'}, {CANDIDATE_TAG: 'candidate-replay-v1.0.8-beta.5'},
+  for (const change of [{BASELINE_PROFILE: 'beta11213', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.13'},
+    {BASELINE_PROFILE: 'beta11212', CANDIDATE_TAG: 'candidate-replay-v1.0.13'},
+    {BASELINE_PROFILE: 'beta11213', CANDIDATE_TAG: 'candidate-replay-v1.0.13', EXECUTION_SCOPE: 'candidate-server-linux'},
+    {BASELINE_PROFILE: 'unknown'}, {CANDIDATE_TAG: 'candidate-replay-v1.0.8-beta.5'},
     {BASELINE_PROFILE: 'stable110', CANDIDATE_TAG: 'candidate-replay-v1.0.10'},
     {BASELINE_PROFILE: 'stable111', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.4'},
     {BASELINE_PROFILE: 'beta1122', CANDIDATE_TAG: 'candidate-replay-v1.0.12-beta.2'},
@@ -484,7 +487,7 @@ test('candidate composite shell parses and profile gates reject out-of-scope sel
     {BASELINE_PROFILE: 'beta11112', CANDIDATE_TAG: 'candidate-replay-v1.0.11', EXECUTION_SCOPE: 'candidate-server-linux'},
     {BASELINE_PROFILE: 'stable109', CANDIDATE_TAG: 'candidate-replay-v1.0.11'},
     {BASELINE_PROFILE: 'beta1101', CANDIDATE_TAG: 'candidate-replay-v1.0.11'},
-    {BASELINE_PROFILE: 'legacy', CANDIDATE_TAG: 'candidate-replay-v1.0.13'},
+    {BASELINE_PROFILE: 'legacy', CANDIDATE_TAG: 'candidate-replay-v1.0.14'},
     {BASELINE_PROFILE: 'stable109'}, {BASELINE_PROFILE: 'stable109', CANDIDATE_TAG: 'candidate-replay-v1.0.10-beta.6'},
     {BASELINE_PROFILE: 'stable109', CANDIDATE_TAG: 'candidate-replay-v1.0.10', EXECUTION_SCOPE: 'candidate-server-linux'},
     {BASELINE_PROFILE: 'beta1101', CANDIDATE_TAG: 'candidate-replay-v1.0.10', EXECUTION_SCOPE: 'candidate-server-linux'},
@@ -571,11 +574,11 @@ test('the real manual input gate keeps npm-only validation and candidate replay 
   const serverLinux = {...candidate, CANDIDATE_REPLAY: 'false', CANDIDATE_SERVER_ROLLBACK: 'true'}
   const run = env => spawnSync('/bin/bash', ['-e', '-c', script], { env, encoding: 'utf8' })
   for (const env of [common, candidate, npm, serverLinux, {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.9'},
-    {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.10'}, {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.11'}, {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.12'}]) assert.equal(run(env).status, 0)
+    {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.10'}, {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.11'}, {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.12'}, {...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.13'}]) assert.equal(run(env).status, 0)
   for (const env of [{ ...candidate, NPM_NATIVE_VALIDATION: 'true' }, { ...npm, CANDIDATE_REPLAY: 'true' },
     { ...common, CANDIDATE_TAG: candidate.CANDIDATE_TAG }, { ...common, NPM_SOURCE_SHA: npm.NPM_SOURCE_SHA },
     { ...candidate, NPM_SOURCE_SHA: npm.NPM_SOURCE_SHA }, { ...candidate, CANDIDATE_RECEIPT_SHA256: '' },
-    { ...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.8' }, { ...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.13' },
+    { ...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.8' }, { ...candidate, CANDIDATE_TAG: 'candidate-replay-v1.0.14' },
     { ...candidate, GITHUB_EVENT_NAME: 'pull_request' },
     { ...candidate, GITHUB_REPOSITORY: 'fork/AgentsDock' }, { ...candidate, GITHUB_REF: 'refs/heads/main' },
     { ...candidate, GITHUB_WORKFLOW_REF: `${candidate.GITHUB_WORKFLOW_REF}-other` },
@@ -858,7 +861,7 @@ test('beta.7 pins public beta.6 and preserves stable 1.0.11 without admitting ot
   assert.equal(beta.subscription, 'beta')
   assert(Object.isFrozen(beta) && Object.isFrozen(beta.desktop) && Object.isFrozen(beta.server))
   assert.equal(candidateBaselineProfile('stable111', '1.0.12-beta.7'), candidateBaselineProfile('stable111', '1.0.12-beta.1'))
-  for (const version of ['1.0.12-beta.5', '1.0.12-beta.6', '1.0.12-beta.11', '1.0.12-beta.7+local', '1.0.13']) {
+  for (const version of ['1.0.12-beta.5', '1.0.12-beta.6', '1.0.12-beta.11', '1.0.12-beta.7+local', '1.0.14']) {
     assert.throws(() => candidateBaselineProfile('beta1126', version))
   }
   for (const name of ['beta1125', 'beta1124', 'beta1122', 'beta11112', 'stable110', 'unknown']) {
@@ -911,4 +914,26 @@ test('beta.10 retains pinned installed-version rehearsal baselines', () => {
 for (const version of ['1.0.12-beta.12', '1.0.12-beta.13']) test(`${version} retains the reviewed stable and beta.6 baselines`, () => {
   for (const profile of ['stable111', 'beta1126']) assert.equal(candidateBaselineProfile(profile, version), candidateBaselineProfile(profile, '1.0.12-beta.10'))
   for (const profile of ['beta1124', 'beta1127', 'unknown']) assert.throws(() => candidateBaselineProfile(profile, version))
+})
+
+
+test('stable 1.0.13 binds independent beta.13 bytes and preserves historical baselines', async () => {
+  assert.equal(candidateTrack('1.0.13'), 'stable')
+  const beta = candidateBaselineProfile('beta11213', '1.0.13')
+  assert.equal(beta.desktop.version, '1.0.12-beta.13')
+  assert.equal(beta.desktop.buildNumber, '1285')
+  assert.equal(beta.desktop.sourceSha, 'da1e6da5c09e524354cf6ab24ee3c934883f9d52')
+  assert.equal(beta.server.sourceSha, beta.desktop.sourceSha)
+  assert.equal(beta.server.archiveSha256, 'f2f35add7a157e9706a669ea4f519e95bb4cefb9d5577c8353d745a300791bee')
+  for (const name of ['stable111', 'beta1126']) assert.equal(candidateBaselineProfile(name, '1.0.13'), candidateBaselineProfile(name, '1.0.12'))
+  for (const version of ['1.0.12', '1.0.12-beta.13', '1.0.13-beta.1', '1.0.13+local', '1.0.14']) assert.throws(() => candidateBaselineProfile('beta11213', version))
+  for (const name of ['unknown', 'beta11212', 'beta1124', 'stable110']) assert.throws(() => candidateBaselineProfile(name, '1.0.13'))
+  const root = mkdtempSync(join(tmpdir(), 'stable113-baseline-'))
+  try {
+    writeFileSync(join(root, 'SHA256SUMS'), 'substituted incumbent')
+    writeFileSync(join(root, 'agents-server-npm-manifest.json'), 'substituted incumbent')
+    writeFileSync(join(root, 'agents-server-npm-manifest.sig'), Buffer.alloc(64))
+    await assert.rejects(() => verifyBaselineDesktop('beta11213', root, '1.0.13'), /independently pinned bytes/)
+    await assert.rejects(() => verifyBaselineServer('beta11213', root, '1.0.13'), /independently pinned bytes/)
+  } finally { rmSync(root, {recursive: true, force: true}) }
 })

@@ -58,7 +58,8 @@ guards. Local real-provider/update and installer evidence is recorded in
 1. Add an explicit 1.0.13 candidate registration to the input guards, native
    desktop/server harnesses and tests. Register independently verified stable
    1.0.11 and latest beta.13 incumbents; retain existing legacy baseline cases.
-   Current mappings do not yet contain 1.0.13 or a beta.13 incumbent profile.
+   The 1.0.13 mappings and beta.13 incumbent profile are now registered in this
+   release branch, including the installer digest. Native results remain pending.
 2. Review and pin the new candidate's exact installer bytes for legacy root
    normalization. #203 changed `install.sh`; historical beta/stable digest pins
    must not be changed to make a new candidate pass. Do not reuse the old

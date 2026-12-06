@@ -880,3 +880,12 @@ for (const version of ['1.0.12-beta.12', '1.0.12-beta.13']) test(`${version} rep
   for (const baseline of ['1.0.6', '1.0.11', '1.0.12-beta.6']) assert.deepEqual(replayBaselineMetadata(baseline, version, true), replayBaselineMetadata(baseline, '1.0.12-beta.10', true))
   for (const baseline of ['1.0.10', '1.0.12-beta.5', '1.0.12-beta.7']) assert.throws(() => replayBaselineMetadata(baseline, version, true))
 })
+
+
+test('stable 1.0.13 replay admits only the reviewed incumbents', () => {
+  for (const version of ['1.0.6', '1.0.11', '1.0.12-beta.6', '1.0.12-beta.13']) {
+    assert.equal(replayBaselineMetadata(version, '1.0.13', true).track, version.includes('-') ? 'beta' : 'stable')
+  }
+  for (const version of ['1.0.10', '1.0.12', '1.0.12-beta.12', '1.0.13']) assert.throws(() => replayBaselineMetadata(version, '1.0.13', true))
+  assert.throws(() => replayBaselineMetadata('1.0.12-beta.13', '1.0.13', false))
+})

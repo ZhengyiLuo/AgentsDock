@@ -19,9 +19,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // Stable support is deliberately scoped to this reviewed release, not an
 // authorization to turn arbitrary stable packages into production acceptance.
 export function candidateTrack(version) {
-  if (version === '1.0.9' || version === '1.0.10' || version === '1.0.11' || version === '1.0.12') return 'stable'
+  if (version === '1.0.9' || version === '1.0.10' || version === '1.0.11' || version === '1.0.12' || version === '1.0.13') return 'stable'
   assert(typeof version === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-beta\.[1-9]\d*$/.test(version),
-    'Candidate rehearsal requires a numbered beta or reviewed stable 1.0.9/1.0.10/1.0.11/1.0.12')
+    'Candidate rehearsal requires a numbered beta or reviewed stable 1.0.9/1.0.10/1.0.11/1.0.12/1.0.13')
   return 'beta'
 }
 
@@ -79,6 +79,10 @@ const BETA11212_BASELINE = Object.freeze({
 })
 
 export function candidateBaselineProfile(name, candidateVersion) {
+  if (candidateVersion === '1.0.13') {
+    assert(Object.hasOwn(STABLE113_BASELINES, name), 'Unknown stable 1.0.13 baseline profile')
+    return STABLE113_BASELINES[name]
+  }
   if (candidateVersion === '1.0.12-beta.13' && name === 'beta11212') return BETA11212_BASELINE
   if (candidateVersion === '1.0.12') {
     assert(Object.hasOwn(BETA1127_BASELINES, name), 'Unknown stable 1.0.12 baseline profile')
@@ -242,6 +246,22 @@ export const BETA1127_BASELINES = Object.freeze({
       manifestSha256: '6289ad62804f6c7a64ac41f9a2361d0fed42bb99a1427840e9f42db0892eafd9',
       signatureSha256: 'b2cf9b4eccbc052024822e9524c310c3d03639ffb1bc691d59435b03690c8840',
       archiveSha256: '064f2599a18052f2105b3c0fce83ad926ced974e9fd130a7da2b9fed79c2e90b', archiveBytes: 3940071 }) }),
+})
+
+// Independently downloaded public beta.13 desktop and signed npm bytes. Only
+// the reviewed 1.0.13 stable candidate admits this newest beta incumbent.
+export const STABLE113_BASELINES = Object.freeze({
+  stable111: BETA1121_BASELINES.stable111,
+  beta1126: BETA1127_BASELINES.beta1126,
+  beta11213: Object.freeze({ desktop: Object.freeze({ version: '1.0.12-beta.13', buildNumber: '1285', track: 'beta', repository: 'AgentsDock',
+    sourceSha: 'da1e6da5c09e524354cf6ab24ee3c934883f9d52',
+    checksumSha256: 'a7d4e22db2013ae6fd4f44559c598868e5dfba91d1f36fbc761da4ce403c5f43',
+    zipSha256: 'cfd71f240089cd6deb5bea94be0d738ecda81831e4f47525dbc1fd05efac12e7',
+    metadataSha256: '11a66a9729ee367e2f591d918a0bbb6a0314c2425ce9dc2b0e0d64e7fa8adba9' }), subscription: 'beta',
+    server: Object.freeze({ version: '1.0.12-beta.13', track: 'beta', sourceSha: 'da1e6da5c09e524354cf6ab24ee3c934883f9d52',
+      manifestSha256: '18cec4533951f1732e5a1b053a8921e614f18382bb97263258e6f3995c268623',
+      signatureSha256: '0f4b3b807f9e8f6790de51b4ec987feec4f6eeee6d86ebee0167db1939257e18',
+      archiveSha256: 'f2f35add7a157e9706a669ea4f519e95bb4cefb9d5577c8353d745a300791bee', archiveBytes: 3965239 }) }),
 })
 
 export async function verifyBaselineServer(name, directory, candidateVersion) {

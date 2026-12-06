@@ -1,5 +1,10 @@
 # Public development log
 
+## 2026-12-06 — Register the unpublished 1.0.13 stable candidate
+
+- Set the matched server and CLI preparation version to 1.0.13. Register isolated upgrade rehearsals from stable 1.0.11 and independently verified beta.13, retaining legacy and beta.6 coverage and all historical artifact pins. Saved Stable/Beta preferences remain unchanged during the stable upgrade.
+- Pin the reviewed installer with the lock-handoff fix separately from earlier candidates. Candidate receipts remain explicitly ineligible for publication; signed artifacts and native acceptance are still required.
+
 ## 2026-12-06 — Refresh the next stable release preparation
 
 - Bring the existing stable-preparation branch up to main, including the beta.13 line and #203. Refresh the plan and draft notes against published stable 1.0.11 and beta.13.
