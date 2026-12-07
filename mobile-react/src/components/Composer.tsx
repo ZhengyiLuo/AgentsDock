@@ -32,7 +32,7 @@ import {
 } from '../lib/composer-input-size'
 import { trackEvent } from '../lib/analytics'
 import { backendLabel, formatBytes, isImage, isVideo } from '../lib/format'
-import { FULLSCREEN_HEADER_GUTTER, FULLSCREEN_HEADER_MIN_HEIGHT, fullscreenModalPadding } from '../lib/fullscreen-modal-layout'
+import { fullscreenModalPadding } from '../lib/fullscreen-modal-layout'
 import { isAsyncQueuedChatMessage, isCrossChatDeliveryQueuedTurn, isQueuedTurnStarting, isUserQueuedTurn, isVisibleQueuedTurn, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier } from '../lib/queue'
 import { isImageUpload, isVideoUpload, mediaAssetsToUploads } from '../lib/uploads'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -92,7 +92,8 @@ import { CursorPermissionMenu } from './CursorPermissionMenu'
 import { OptionalAgentPermissionMenu } from './OptionalAgentPermissionMenu'
 import { awaitOptionalPermissionUpdates } from '../lib/optional-agent-permissions'
 import { IconButton, Pill, SheetCloseButton } from './ui'
-import { FullscreenViewerCloseButton, SwipeDismissImage } from './FullscreenImageViewer'
+import { SwipeDismissImage } from './FullscreenImageViewer'
+import { FullscreenMediaStage, mediaOrientations } from './FullscreenMediaStage'
 import { ComposerImagePaste, readClipboardImages } from './ComposerImagePaste'
 import { MentionText, MentionTextInput, setMentionCaret } from './MentionTextInput'
 import { TeamTargetPicker } from './TeamTargetPicker'
@@ -1063,13 +1064,19 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
           </View>
         </View>
       </View>
-      <Modal visible={preview != null} animationType="fade" presentationStyle="fullScreen" onRequestClose={closePreview}>
-        {preview ? <View onAccessibilityEscape={closePreview} style={[styles.previewModal, { backgroundColor: colors.background }, fullscreenModalPadding(insets, Platform.OS)]}>
-          <View style={[styles.previewHeader, { borderColor: colors.border }]}><FullscreenViewerCloseButton onPress={closePreview} label="Close image preview" testID="attachment-preview-close" /><Text style={[styles.previewTitle, { color: colors.text }]} numberOfLines={1}>{preview.name}</Text></View>
-          <SwipeDismissImage onDismiss={closePreview} resetKey={preview.source.uri} testID="attachment-image-dismiss-surface" gestureTestID="attachment-image-dismiss-gesture" style={styles.previewImage}>
+      <Modal visible={preview != null} animationType="fade" presentationStyle="fullScreen" supportedOrientations={mediaOrientations} statusBarTranslucent navigationBarTranslucent onRequestClose={closePreview}>
+        {preview ? <FullscreenMediaStage
+          padding={fullscreenModalPadding(insets, Platform.OS)}
+          title={preview.name}
+          showCaption
+          closeLabel="Close image preview"
+          closeID="attachment-preview-close"
+          onClose={closePreview}
+        >
+          <SwipeDismissImage onDismiss={closePreview} resetKey={preview.source.uri} testID="attachment-image-dismiss-surface" gestureTestID="attachment-image-dismiss-gesture" controlInsets={fullscreenModalPadding(insets, Platform.OS)} style={styles.previewImage}>
             <Image source={preview.source} contentFit="contain" style={StyleSheet.absoluteFill} transition={120} />
           </SwipeDismissImage>
-        </View> : null}
+        </FullscreenMediaStage> : null}
       </Modal>
 
     </View>
@@ -2028,7 +2035,7 @@ const styles = StyleSheet.create({
   runtimeMenu: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, justifyContent: 'center', flexShrink: 1 }, runtimeMenuCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, runtimeMenuDense: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' }, runtime: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }, runtimeCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, justifyContent: 'center', gap: 0 }, runtimeDense: { width: COMPOSER_DENSE_BACKEND_SLOT_WIDTH }, backend: { minWidth: 0, flexShrink: 1, fontSize: 12, fontWeight: '700' }, toolbarSpacer: { flex: 1, minWidth: 0 },
   stop: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, stopWide: { width: 76 }, wideStopFace: { width: '100%', height: COMPOSER_SEND_FACE_SIZE, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, compactStopFace: { width: COMPOSER_STOP_FACE_SIZE, height: COMPOSER_STOP_FACE_SIZE, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, stopLabel: { color: 'white', fontSize: 11, fontWeight: '800' }, send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' }, steer: { minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }, steerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, paddingHorizontal: 0 },
   uploadRail: { flexGrow: 0, minHeight: 64, maxHeight: 64 }, uploads: { flexDirection: 'row', gap: 7, paddingRight: 2 }, upload: { width: 216, height: 64, flexShrink: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingLeft: 7, flexDirection: 'row', alignItems: 'center' }, uploadIdentity: { minWidth: 0, flex: 1, height: 62, flexDirection: 'row', alignItems: 'center', gap: 8 }, fileIconWell: { width: 48, height: 48, minWidth: 48, flexShrink: 0, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }, uploadText: { minWidth: 0, flex: 1, gap: 2 }, uploadName: { fontSize: 12, fontWeight: '700' }, uploadMeta: { fontSize: 10.5 }, uploadActionSpacer: { width: 44, height: 44, flexShrink: 0 }, uploadBusy: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, uploadError: { position: 'absolute', right: 3, bottom: 3, width: 19, height: 19, borderRadius: radius.round, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
-  previewModal: { flex: 1 }, previewHeader: { minHeight: FULLSCREEN_HEADER_MIN_HEIGHT, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: FULLSCREEN_HEADER_GUTTER, flexDirection: 'row', alignItems: 'center', gap: 8 }, previewTitle: { minWidth: 0, flex: 1, fontSize: 14, fontWeight: '700' }, previewImage: { flex: 1, margin: 12 },
+  previewImage: { flex: 1 },
   targetPickerSafe: { flex: 1 },
   targetPickerGrabber: { width: 38, height: 5, marginTop: 8, marginBottom: 3, borderRadius: radius.round, backgroundColor: '#8e8e9380', alignSelf: 'center' },
   targetPickerPanel: { flex: 1, width: '100%', alignSelf: 'center' }, targetPickerPanelTablet: { maxWidth: 760 },

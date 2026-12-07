@@ -70,3 +70,9 @@ export function shouldDismissImageViewer(
   return translationY >= IMAGE_VIEWER_DISMISS_DISTANCE
     || (translationY >= IMAGE_VIEWER_DISMISS_FLING_DISTANCE && velocityY >= IMAGE_VIEWER_DISMISS_VELOCITY)
 }
+
+export function imageViewerFileStep(x: number, y: number): -1 | 0 | 1 {
+  'worklet'
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) < 64 || Math.abs(x) < 1.5 * Math.abs(y)) return 0
+  return x < 0 ? 1 : -1
+}

@@ -7,6 +7,7 @@ import {
   IMAGE_VIEWER_MIN_SCALE,
   IMAGE_VIEWER_DISMISS_VELOCITY,
   imageViewerIsZoomed,
+  imageViewerFileStep,
   imageViewerPinchTranslation,
   nextImageViewerScale,
   shouldDismissImageViewer,
@@ -42,3 +43,8 @@ assert(imageViewerPinchTranslation(0, 300, 390, 1, 2) === -105, 'a pinch must pr
 assert(imageViewerPinchTranslation(0, Number.NaN, 390, 1, 2) === 0, 'an invalid focal point must fall back to center')
 
 console.log('image viewer dismissal regressions passed')
+
+assert(imageViewerFileStep(-78, 18) === 1, 'left swipe advances')
+assert(imageViewerFileStep(86, 30) === -1, 'right swipe goes back')
+assert(imageViewerFileStep(8, 135) === 0 && imageViewerFileStep(-76, 72) === 0, 'vertical and diagonal drags do not page')
+assert(imageViewerFileStep(63, 0) === 0 && imageViewerFileStep(Infinity, 0) === 0, 'short or invalid drags do not page')

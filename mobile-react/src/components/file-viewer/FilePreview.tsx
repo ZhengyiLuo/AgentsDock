@@ -60,6 +60,8 @@ export interface FilePreviewProps {
   onTextSaved?: (saved: LoadedFileText, hasNewerDraft: boolean) => void
   imageViewer?: {
     onDismiss?: () => void
+    onStep?: (direction: -1 | 1) => void
+    controlInsets?: { paddingTop: number; paddingRight: number }
     testID: string
     gestureTestID: string
   }
@@ -431,10 +433,12 @@ export function FilePreview({ name, path, contentType, size, layout, previewURL,
   if (kind === 'image' && activePreviewURL) {
     return <SwipeDismissImage
       onDismiss={imageViewer?.onDismiss}
+      onStep={imageViewer?.onStep}
+      controlInsets={imageViewer?.controlInsets}
       testID={imageViewer?.testID ?? 'file-preview-image-zoom-surface'}
       gestureTestID={imageViewer?.gestureTestID ?? 'file-preview-image-zoom-gesture'}
       resetKey={activePreviewURL}
-      style={[styles.imageCanvas, { backgroundColor: colors.background }]}
+      style={[styles.imageCanvas, { backgroundColor: imageViewer?.controlInsets ? '#050506' : colors.background }]}
     >
       <Image source={{ uri: activePreviewURL, headers }} contentFit="contain" cachePolicy={fallbackPreviewURL && activePreviewURL !== fallbackPreviewURL ? 'none' : 'memory-disk'} onError={event => {
         if (fallbackPreviewURL && activePreviewURL !== fallbackPreviewURL) setActivePreviewURL(fallbackPreviewURL)

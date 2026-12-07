@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
-import { X, ZoomIn, ZoomOut } from 'lucide-react-native'
+import { ZoomIn, ZoomOut } from 'lucide-react-native'
 import {
   clampImageViewerScale,
   clampImageViewerTranslation,
@@ -10,6 +10,7 @@ import {
   IMAGE_VIEWER_MIN_SCALE,
   IMAGE_VIEWER_ZOOM_EPSILON,
   imageViewerIsZoomed,
+  imageViewerFileStep,
   imageViewerPinchTranslation,
   nextImageViewerScale,
   shouldDismissImageViewer,
@@ -27,12 +28,16 @@ export function SwipeDismissImage({
   gestureTestID,
   style,
   resetKey,
+  onStep,
+  controlInsets,
 }: {
   children: ReactNode
   onDismiss?: () => void
   testID: string
   gestureTestID: string
   style?: StyleProp<ViewStyle>
+  onStep?: (direction: -1 | 1) => void
+  controlInsets?: { paddingTop: number; paddingRight: number }
   resetKey?: string
 }) {
   const colors = usePalette()
@@ -169,7 +174,7 @@ export function SwipeDismissImage({
         translateY.value = clampImageViewerTranslation(panStartY.value + event.translationY, viewportHeight.value, scale.value)
         return
       }
-      dismissY.value = dismissEnabled ? Math.max(0, event.translationY) : 0
+      dismissY.value = dismissEnabled && event.translationY > Math.abs(event.translationX) ? event.translationY : 0
     })
     .onEnd(event => {
       if (pinchActive.value) {
@@ -181,6 +186,12 @@ export function SwipeDismissImage({
         translateY.value = withSpring(clampImageViewerTranslation(translateY.value, viewportHeight.value, scale.value), SPRING_BACK)
         return
       }
+      const step = imageViewerFileStep(event.translationX, event.translationY)
+      if (onStep && step) {
+        dismissY.value = 0
+        runOnJS(onStep)(step)
+        return
+      }
       if (dismissEnabled && shouldDismissImageViewer(event.translationX, event.translationY, event.velocityY)) {
         runOnJS(dismiss)()
         return
@@ -189,7 +200,7 @@ export function SwipeDismissImage({
     })
     .onFinalize((_event, success) => {
       if (!success) dismissY.value = withSpring(0, SPRING_BACK)
-    }), [dismiss, dismissEnabled, dismissY, gestureTestID, panOwnsZoom, panStartX, panStartY, pinchActive, scale, translateX, translateY, viewportHeight, viewportWidth])
+    }), [dismiss, dismissEnabled, dismissY, gestureTestID, onStep, panOwnsZoom, panStartX, panStartY, pinchActive, scale, translateX, translateY, viewportHeight, viewportWidth])
   const imageGesture = useMemo(() => Gesture.Simultaneous(pinchGesture, panGesture), [panGesture, pinchGesture])
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: Math.max(0.45, 1 - dismissY.value / 360),
@@ -208,7 +219,7 @@ export function SwipeDismissImage({
         {children}
       </Animated.View>
     </GestureDetector>
-    <View pointerEvents="box-none" style={styles.zoomControlsPosition}>
+    <View pointerEvents="box-none" style={[styles.zoomControlsPosition, controlInsets && { top: controlInsets.paddingTop + 10, right: controlInsets.paddingRight + 10 }]}>
       <View style={[styles.zoomControls, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Pressable
           accessibilityRole="button"
@@ -281,22 +292,7 @@ export function SwipeDismissVideoSurface({
   </GestureDetector>
 }
 
-export function FullscreenViewerCloseButton({ onPress, label, testID }: { onPress: () => void; label: string; testID: string }) {
-  const colors = usePalette()
-  return <Pressable
-    accessibilityRole="button"
-    accessibilityLabel={label}
-    testID={testID}
-    hitSlop={6}
-    onPress={onPress}
-    style={({ pressed }) => [styles.close, { backgroundColor: colors.raised, borderColor: colors.border, opacity: pressed ? 0.65 : 1 }]}
-  >
-    <X size={22} color={colors.text} strokeWidth={2.2} />
-  </Pressable>
-}
-
 const styles = StyleSheet.create({
-  close: { width: 48, height: 48, flexShrink: 0, borderRadius: radius.round, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   zoomViewport: { overflow: 'hidden' },
   zoomControlsPosition: { position: 'absolute', top: 10, right: 10, zIndex: 6 },
   zoomControls: { height: 44, borderRadius: radius.round, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },

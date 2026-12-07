@@ -23,7 +23,7 @@ try {
         context.onResolve({ filter: /.*/ }, args => {
           if (args.path === 'lucide-react-native') return { path: 'icons', namespace: 'transfer-test' }
           if (args.path === '@react-native-async-storage/async-storage') return { path: mocks }
-          if (['react-native-keyboard-controller', 'react-native-safe-area-context', 'react-native-svg'].includes(args.path)) return { path: resolve(projectRoot, 'tests/component-mocks/native-wrappers.ts') }
+          if (['react-native-keyboard-controller', 'react-native-safe-area-context', 'react-native-svg', 'react-native-gesture-handler', 'expo-status-bar'].includes(args.path)) return { path: resolve(projectRoot, 'tests/component-mocks/native-wrappers.ts') }
           if (['react-native', 'expo-file-system', 'expo-file-system/legacy', 'expo-sharing', 'expo-media-library', 'expo-image', 'expo-clipboard', 'expo-localization', '@shopify/flash-list'].includes(args.path)) return { path: mocks }
           if (/(?:^|\/)store\/useAppStore(?:\.[jt]sx?)?$/.test(args.path)) return { path: resolve(projectRoot, 'tests/component-mocks/app-store.ts') }
           if (/\/(?:FilePreview|ArtifactVideoPlayer|VideoThumbnailLoader|TextPromptDialog)$/.test(args.path)) return { path: mocks }

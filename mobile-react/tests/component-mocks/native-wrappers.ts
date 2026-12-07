@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
+export const GestureHandlerRootView = 'GestureHandlerRootView'
+export const StatusBar = 'StatusBar'
 export const SafeAreaProvider = 'SafeAreaProvider'
 export const SafeAreaView = 'SafeAreaView'
 export const LayoutGeometryObserver = 'LayoutGeometryObserver'

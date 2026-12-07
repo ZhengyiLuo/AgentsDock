@@ -36,6 +36,7 @@ import { client, useAppStore } from '../../store/useAppStore'
 import { radius, usePalette } from '../../theme'
 import type { AgentFile, WorkspaceInfo } from '../../types'
 import { Text } from '../AppText'
+import { FullscreenMediaStage, mediaOrientations } from '../FullscreenMediaStage'
 import { EmptyState, IconButton, SheetCloseButton } from '../ui'
 import { FilePreview, type LoadedFileText } from './FilePreview'
 import type { ArtifactFileViewerRequest } from './FileViewerContext'
@@ -89,6 +90,8 @@ export function ArtifactFileViewerModal({ request, modalInsets, onClose }: { req
     visible
     animationType="slide"
     presentationStyle="fullScreen"
+    supportedOrientations={mediaOrientations}
+    navigationBarTranslucent={Platform.OS === 'android'}
     statusBarTranslucent={Platform.OS === 'android'}
     onRequestClose={close}
   >
@@ -206,6 +209,9 @@ function ScopedArtifactFileViewer({ request, connection, modalPadding, onClose }
     setCurrentId(nextId)
     setOverflowOpen(false)
   }, [file?.id])
+  const stepFile = useCallback((direction: -1 | 1) => {
+    navigate(direction === 1 ? navigation.nextId : navigation.previousId)
+  }, [navigate, navigation.nextId, navigation.previousId])
   const registerActiveVideoPause = useCallback((pause: () => void) => {
     activeVideoPauseRef.current = pause
     return () => {
@@ -228,6 +234,7 @@ function ScopedArtifactFileViewer({ request, connection, modalPadding, onClose }
       transfer('share')
       return
     }
+    setOverflowOpen(false)
     setDownloadMenuOpen(true)
   }, [connection, file, fileTransfer.busy, transfer])
   const closeDownloadMenu = useCallback(() => setDownloadMenuOpen(false), [])
@@ -306,7 +313,48 @@ function ScopedArtifactFileViewer({ request, connection, modalPadding, onClose }
     registerVideoPause={registerActiveVideoPause}
     onDownload={openDownloadMenu}
     onClose={closeViewer}
+    onStep={stepFile}
+    controlInsets={modalPadding}
   />
+
+  const feedback = <>
+    {downloadMenuOpen ? <DownloadActionSheet
+      key={file.id}
+      filename={file.filename}
+      allowPhotos={canSaveToPhotos(file.filename, file.content_type)}
+      bottomInset={modalPadding.paddingBottom}
+      onSelect={selectDownloadAction}
+      onClose={closeDownloadMenu}
+    /> : null}
+    <FileTransferNotice state={fileTransfer.state} onCancel={fileTransfer.cancel} onDismiss={fileTransfer.dismiss} />
+    {error ? <View style={[styles.inlineError, { backgroundColor: `${colors.red}12`, borderColor: `${colors.red}38` }]}><Text style={[styles.inlineErrorText, { color: colors.red }]}>{error}</Text></View> : null}
+  </>
+  const galleryFiles = navigation.fileIds.map(id => filesById.get(id)).filter((value): value is AgentFile => Boolean(value))
+  if (kind === 'image' || kind === 'video') {
+    return <FullscreenMediaStage
+      padding={modalPadding}
+      title={artifactFileTitle(file)}
+      showCaption={kind === 'image'}
+      closeLabel="Close file viewer"
+      closeID="artifact-file-viewer-close"
+      onClose={closeViewer}
+      onToggleMenu={() => setOverflowOpen(value => !value)}
+      navigation={galleryFiles.length > 1 ? {
+        previous: navigation.previousId ? () => stepFile(-1) : undefined,
+        next: navigation.nextId ? () => stepFile(1) : undefined,
+      } : undefined}
+      notice={feedback}
+      menu={overflowOpen ? <>
+        <Text numberOfLines={2} style={[styles.menuTitle, { color: colors.text }]}>{artifactFileTitle(file)}</Text>
+        <View style={styles.menuActions}>
+          <IconButton icon={Share2} disabled={fileTransfer.busy} onPress={() => transfer('share')} label="Share file" />
+          <IconButton icon={Download} disabled={fileTransfer.busy} onPress={openDownloadMenu} label="Download file" />
+          <IconButton icon={Pin} selected={pinned} disabled={pinBusy} onPress={() => void togglePin()} label={pinned ? 'Unpin file' : 'Pin file'} />
+        </View>
+        {galleryFiles.length > 1 ? <ArtifactSidebar files={galleryFiles} selectedId={file.id} floating onSelect={id => { setOverflowOpen(false); navigate(id) }} /> : null}
+      </> : undefined}
+    >{preview}</FullscreenMediaStage>
+  }
 
   return <View onAccessibilityEscape={closeViewer} style={[styles.root, { backgroundColor: colors.background }, modalPadding]}>
     <ViewerHeader
@@ -334,20 +382,11 @@ function ScopedArtifactFileViewer({ request, connection, modalPadding, onClose }
       onDownload={openDownloadMenu}
       onPin={() => void togglePin()}
     /> : null}
-    {downloadMenuOpen ? <DownloadActionSheet
-      key={file.id}
-      filename={file.filename}
-      allowPhotos={canSaveToPhotos(file.filename, file.content_type)}
-      bottomInset={modalPadding.paddingBottom}
-      onSelect={selectDownloadAction}
-      onClose={closeDownloadMenu}
-    /> : null}
-    <FileTransferNotice state={fileTransfer.state} onCancel={fileTransfer.cancel} onDismiss={fileTransfer.dismiss} />
-    {error ? <View style={[styles.inlineError, { backgroundColor: `${colors.red}12`, borderColor: `${colors.red}38` }]}><Text style={[styles.inlineErrorText, { color: colors.red }]}>{error}</Text></View> : null}
+    {feedback}
     {layout === 'pad' && actionLayout.showFileRail
       ? <View style={styles.padBody}>
           <ArtifactSidebar
-            files={navigation.fileIds.map(id => filesById.get(id)).filter((value): value is AgentFile => Boolean(value))}
+            files={galleryFiles}
             selectedId={file.id}
             onSelect={navigate}
           />
@@ -450,9 +489,9 @@ function PhoneNavigation({ previousId, nextId, current, total, onPrevious, onNex
   </View>
 }
 
-function ArtifactSidebar({ files, selectedId, onSelect }: { files: AgentFile[]; selectedId: string; onSelect: (id: string) => void }) {
+function ArtifactSidebar({ files, selectedId, onSelect, floating = false }: { files: AgentFile[]; selectedId: string; floating?: boolean; onSelect: (id: string) => void }) {
   const colors = usePalette()
-  return <View style={[styles.sidebar, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+  return <View style={[floating ? [styles.floatingFiles, { height: Math.min(340, 54 + files.length * 64) }] : styles.sidebar, { borderColor: colors.border, backgroundColor: colors.surface }]}>
     <View style={styles.sidebarHeading}><Text style={[styles.sidebarTitle, { color: colors.muted }]} localize>FILES</Text><Text style={[styles.sidebarCount, { color: colors.muted }]}>{files.length}</Text></View>
     <FlashList
       data={files}
@@ -479,7 +518,7 @@ function ArtifactSidebar({ files, selectedId, onSelect }: { files: AgentFile[]; 
   </View>
 }
 
-function ArtifactPreview({ file, kind, layout, connection, workspacePath, workspaceInfo, loadText, loadPDF, registerVideoPause, onDownload, onClose }: {
+function ArtifactPreview({ file, kind, layout, connection, workspacePath, workspaceInfo, loadText, loadPDF, registerVideoPause, onDownload, onClose, onStep, controlInsets }: {
   file: AgentFile
   kind: MobileFileViewerKind
   layout: MobileFileViewerLayout
@@ -488,6 +527,8 @@ function ArtifactPreview({ file, kind, layout, connection, workspacePath, worksp
   workspaceInfo: WorkspaceInfo | null
   loadText: (limit: number) => Promise<LoadedFileText>
   loadPDF: () => Promise<string>
+  onStep: (direction: -1 | 1) => void
+  controlInsets: ReturnType<typeof fullscreenModalPadding>
   registerVideoPause: (pause: () => void) => () => void
   onDownload: () => void
   onClose: () => void
@@ -519,6 +560,8 @@ function ArtifactPreview({ file, kind, layout, connection, workspacePath, worksp
     loadLocalPreview={kind === 'pdf' && automaticPreviewAllowed ? loadPDF : undefined}
     imageViewer={kind === 'image' ? {
       onDismiss: adaptiveViewerDismissAllowed(layout, { source: 'content', kind: 'image', zoomScale: 1 }) ? onClose : undefined,
+      onStep,
+      controlInsets,
       testID: 'artifact-image-dismiss-surface',
       gestureTestID: 'artifact-image-dismiss-gesture',
     } : undefined}
@@ -747,6 +790,9 @@ function artifactKindIcon(kind: MobileFileViewerKind) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: { minHeight: 64, flexShrink: 0, position: 'relative', zIndex: 20, elevation: 20, flexDirection: 'row', alignItems: 'center', gap: 4, borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 8, paddingVertical: 8 },
+  menuTitle: { fontSize: 14, fontWeight: '700', paddingHorizontal: 12, paddingTop: 10 },
+  menuActions: { flexDirection: 'row', paddingHorizontal: 6 },
+  floatingFiles: { minHeight: 0, flexShrink: 1, borderTopWidth: StyleSheet.hairlineWidth },
   headerIdentity: { flex: 1, minWidth: 0, paddingHorizontal: 3 },
   headerTitle: { fontSize: 14, lineHeight: 18, fontWeight: '800' },
   headerSubtitle: { fontSize: 10, lineHeight: 14, marginTop: 1 },

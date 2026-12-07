@@ -83,7 +83,7 @@ async function mount(variant: Variant) {
         : <WorkspaceFileViewerModal request={{ kind: 'workspace', sessionId: 'session-a' }} modalInsets={insets} onClose={() => {}} />)
   })
   if (variant.family === 'workspace') await click(label('Open file report.txt'))
-  if (variant.family === 'artifact' && !variant.fallback && (variant.width ?? 390) < 700) await click(label('More file actions'))
+  if (variant.family === 'artifact' && !variant.fallback && label('More file actions')) await click(label('More file actions'))
   return variant.fallback
     ? variant.family === 'media' ? label(`Download ${file.filename}`) : id(variant.video ? 'video-fallback-download' : 'preview-fallback-download')
     : label(variant.family === 'media' ? 'Download' : 'Download file')
@@ -446,4 +446,38 @@ assert.equal(nativeTransfer.downloads.length, 0)
 await close()
 
 console.log('PASS picker cancellation, missing capability, provider collisions, cloud error, separate Share, A→B→A stale guard')
+for (const width of [390, 951]) {
+  reset()
+  setTestWidth(width)
+  const files = ['coast.png', 'beacon.png', 'atlas.mp4'].map((filename, index) => ({
+    ...baseFile, filename, id: filename, created_at: new Date(100_000 - index * 1000).toISOString(),
+  }))
+  let closed = false
+  await act(async () => {
+    renderer = create(<ArtifactFileViewerModal
+      request={{ kind: 'artifacts', sessionId: 'session-a', files, initialId: files[0].id, ownerKey: 'gallery' }}
+      modalInsets={{ top: 59, left: 0, right: 84, bottom: 34 }}
+      onClose={() => { closed = true }}
+    />)
+  })
+  const canvas = () => renderer.root.findByProps({ testID: 'fullscreen-media-canvas' })
+  assert(canvas())
+  assert(label('Previous file').props.disabled)
+  assert(!label('Open beacon.png'))
+  await click(label('Next file'))
+  assert.match(rendered(), /beacon.png/)
+  await click(label('More file actions'))
+  assert(label('Share file') && label('Pin file') && label('Download file'))
+  await click(label('Open atlas.mp4'))
+  assert(canvas())
+  assert(!label('Open beacon.png'))
+  assert(label('Next file').props.disabled)
+  assert(id('video-fallback-download'))
+  await click(label('Previous file'))
+  assert.match(rendered(), /beacon.png/)
+  await click(id('artifact-file-viewer-close'))
+  assert(closed)
+  await close()
+}
+console.log('PASS full-screen photo and video navigation, actions and dismissal on narrow and wide screens')
 console.log('All rendered file transfer behavioral tests passed')

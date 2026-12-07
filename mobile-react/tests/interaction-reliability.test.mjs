@@ -48,6 +48,7 @@ const deferredImport = fs.readFileSync(path.resolve('src/lib/deferred-import.ts'
 const agentServerClient = fs.readFileSync(path.resolve('src/api/AgentServerClient.ts'), 'utf8')
 const mediaViewerState = fs.readFileSync(path.resolve('src/lib/media-viewer-state.ts'), 'utf8')
 const fullscreenImageViewer = fs.readFileSync(path.resolve('src/components/FullscreenImageViewer.tsx'), 'utf8')
+const mediaStage = fs.readFileSync(path.resolve('src/components/FullscreenMediaStage.tsx'), 'utf8')
 const fullscreenModalLayout = fs.readFileSync(path.resolve('src/lib/fullscreen-modal-layout.ts'), 'utf8')
 const imageViewerGesture = fs.readFileSync(path.resolve('src/lib/image-viewer-gesture.ts'), 'utf8')
 const format = fs.readFileSync(path.resolve('src/lib/format.ts'), 'utf8')
@@ -771,14 +772,13 @@ test('separate controls offer guarded attachments and Mac-parity quick messages'
   assert.match(composer, /const closePreview = useCallback\(\(\) => \{[\s\S]*?setPreview\(null\)[\s\S]*?requestAnimationFrame\(dismissAppKeyboard\)[\s\S]*?\}, \[\]\)/)
   assert.match(composer, /const openPreview = useCallback\(\(name: string, source: AttachmentImageSource\) => \{[\s\S]*?setPreview\(\{ name, source \}\)[\s\S]*?requestAnimationFrame\(dismissAppKeyboard\)/)
   assert.match(composer, /visible=\{preview != null\}[\s\S]*?onRequestClose=\{closePreview\}/)
-  assert.match(composer, /onAccessibilityEscape=\{closePreview\}/)
-  assert.match(composer, /testID="attachment-preview-close"/)
+  assert.match(composer, /<FullscreenMediaStage[\s\S]*?onClose=\{closePreview\}/)
+  assert.match(composer, /closeID="attachment-preview-close"/)
   assert.match(composer, /testID="attachment-image-dismiss-surface"[\s\S]*?gestureTestID="attachment-image-dismiss-gesture"/)
   assert.match(composer, /const insets = useSafeAreaInsets\(\)/)
-  assert.match(composer, /<View onAccessibilityEscape=\{closePreview\}[\s\S]*?fullscreenModalPadding\(insets, Platform\.OS\)/)
-  assert.doesNotMatch(composer, /<SafeAreaView onAccessibilityEscape=\{closePreview\}/)
-  assert.match(composer, /styles\.previewHeader[\s\S]*?testID="attachment-preview-close"[\s\S]*?styles\.previewTitle/)
-  assert.match(composer, /previewHeader: \{ minHeight: FULLSCREEN_HEADER_MIN_HEIGHT,[^}]*paddingHorizontal: 12, paddingVertical: FULLSCREEN_HEADER_GUTTER/)
+  assert.match(composer, /<FullscreenMediaStage\s+padding=\{fullscreenModalPadding\(insets, Platform\.OS\)\}/)
+  assert.match(mediaStage, /testID="fullscreen-media-canvas" style=\{StyleSheet\.absoluteFill\}/)
+  assert.match(mediaStage, /<SheetCloseButton label=\{closeLabel\} testID=\{closeID\} onPress=\{onClose\}/)
 })
 
 test('fullscreen media viewers keep close outside bounded image zoom and dismissal gestures', () => {
@@ -806,7 +806,7 @@ test('fullscreen media viewers keep close outside bounded image zoom and dismiss
   assert.match(workspaceFileViewer, /testID="workspace-file-viewer-panes"[\s\S]*?testID="workspace-file-viewer-browser-pane"[\s\S]*?testID="workspace-file-viewer-preview-pane"/)
   assert.match(workspaceFileViewer, /mobileFileViewerPaneVisibility\(layout, Boolean\(selected\)\)/)
   assert.doesNotMatch(workspaceFileViewer, /\{layout === 'pad' \? <View style=\{styles\.padBody\}/)
-  assert.match(fullscreenImageViewer, /width: 48, height: 48/)
+  assert.match(mediaStage, /<GestureHandlerRootView[\s\S]*?onAccessibilityEscape=/)
   assert.match(fullscreenImageViewer, /Gesture\.Pinch\(\)[\s\S]*?pinchStartScale\.value = scale\.value[\s\S]*?clampImageViewerScale/)
   assert.match(fullscreenImageViewer, /Gesture\.Pan\(\)[\s\S]*?minPointers\(1\)[\s\S]*?maxPointers\(1\)[\s\S]*?panOwnsZoom\.value = imageViewerIsZoomed\(scale\.value\)/)
   assert.match(fullscreenImageViewer, /Gesture\.Simultaneous\(pinchGesture, panGesture\)/)
@@ -816,7 +816,7 @@ test('fullscreen media viewers keep close outside bounded image zoom and dismiss
   assert.match(fullscreenImageViewer, /dismissEnabled && shouldDismissImageViewer\(event\.translationX, event\.translationY, event\.velocityY\)[\s\S]*?runOnJS\(dismiss\)\(\)/)
   assert.match(fullscreenImageViewer, /testID=\{`\$\{testID\}-zoom-out`\}[\s\S]*?testID=\{`\$\{testID\}-zoom-reset`\}[\s\S]*?testID=\{`\$\{testID\}-zoom-in`\}/)
   assert.match(fullscreenImageViewer, /useEffect\(\(\) => \{[\s\S]*?resetZoom\(false\)[\s\S]*?\}, \[resetKey, resetZoom\]\)/)
-  assert.match(fullscreenImageViewer, /<View onLayout=\{handleLayout\}[\s\S]*?<GestureDetector gesture=\{imageGesture\}>[\s\S]*?<View pointerEvents="box-none" style=\{styles\.zoomControlsPosition\}>/)
+  assert.match(fullscreenImageViewer, /<View onLayout=\{handleLayout\}[\s\S]*?<GestureDetector gesture=\{imageGesture\}>[\s\S]*?<View pointerEvents="box-none" style=\{\[styles\.zoomControlsPosition/)
   assert.doesNotMatch(fullscreenImageViewer, /\.onUpdate\([\s\S]{0,800}?setCommittedScale/)
   assert.match(imageViewerGesture, /IMAGE_VIEWER_DISMISS_DISTANCE = 96/)
   assert.match(imageViewerGesture, /IMAGE_VIEWER_DISMISS_FLING_DISTANCE = 24/)
@@ -828,7 +828,7 @@ test('fullscreen media viewers keep close outside bounded image zoom and dismiss
   assert.match(composer, /<SwipeDismissImage onDismiss=\{closePreview\} resetKey=\{preview\.source\.uri\}/)
   const videoDismissSurface = fullscreenImageViewer.slice(
     fullscreenImageViewer.indexOf('export function SwipeDismissVideoSurface('),
-    fullscreenImageViewer.indexOf('export function FullscreenViewerCloseButton('),
+    fullscreenImageViewer.indexOf('const styles ='),
   )
   assert.match(videoDismissSurface, /Gesture\.Pan\(\)[\s\S]*?activeOffsetY\(8\)[\s\S]*?failOffsetY\(-12\)[\s\S]*?failOffsetX\(\[-96, 96\]\)/)
   assert.match(videoDismissSurface, /cancelsTouchesInView\(false\)/)

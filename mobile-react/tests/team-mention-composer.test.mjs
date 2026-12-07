@@ -44,7 +44,8 @@ const mocks = {
   './CodexGoalBar': `export const CodexGoalBar=()=>null;`,
   './CodexRuntimeContext': `export const useCodexRuntime=()=>({refresh:async()=>{}});`,
   './ClaudeRuntimeContext': `export const useClaudeRuntime=()=>({refresh:async()=>{}});`,
-  './FullscreenImageViewer': `export const FullscreenViewerCloseButton='FullscreenViewerCloseButton', SwipeDismissImage='SwipeDismissImage';`,
+  './FullscreenImageViewer': `export const SwipeDismissImage='SwipeDismissImage';`,
+  './FullscreenMediaStage': `export const FullscreenMediaStage='FullscreenMediaStage', mediaOrientations=['portrait'];`,
 }
 const outfile = path.resolve('build/tmp', `team-composer-tests-${process.pid}.mjs`)
 await mkdir(path.dirname(outfile), { recursive: true })
