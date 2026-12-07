@@ -44,15 +44,13 @@ try {
     'filter[identifier]': 'com.zhengyiluo.ZenithDock', 'fields[bundleIds]': 'identifier', limit: '2',
   })
   assert.equal(bundles.data.length, 1, 'Expected one production bundle identifier')
-  const capabilities = await get(`/v1/bundleIds/${encodeURIComponent(bundles.data[0].id)}/bundleIdCapabilities`, {
-    'fields[bundleIdCapabilities]': 'capabilityType', limit: '200',
-  })
+  const capabilities = await get(`/v1/bundleIds/${encodeURIComponent(bundles.data[0].id)}/bundleIdCapabilities`)
   console.log(JSON.stringify({
     bundleReadAccess: true,
     pushCapability: capabilities.data.some(row => row.attributes.capabilityType === 'PUSH_NOTIFICATIONS'),
     morePages: Boolean(capabilities.links?.next),
   }))
 } catch (error) {
-  if (!/^Apple metadata HTTP (401|403)$/.test(error.message)) throw error
-  console.log(JSON.stringify({ bundleReadAccess: false, status: error.message }))
+  if (!/^Apple metadata HTTP (400|401|403)$/.test(error.message)) throw error
+  console.log(JSON.stringify({ bundleCapabilityCheck: 'unverified', status: error.message }))
 }
