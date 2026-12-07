@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
@@ -17,6 +17,7 @@ import {
 } from '../lib/image-viewer-gesture'
 import { radius, usePalette } from '../theme'
 import { Text } from './AppText'
+import { MediaControlsContext } from './FullscreenMediaStage'
 
 const SPRING_BACK = { damping: 22, stiffness: 240 }
 const ZOOM_TIMING = { duration: 160 }
@@ -41,6 +42,8 @@ export function SwipeDismissImage({
   resetKey?: string
 }) {
   const colors = usePalette()
+  const controls = useContext(MediaControlsContext)
+  const toggle = controls?.toggle
   const [committedScale, setCommittedScale] = useState(IMAGE_VIEWER_MIN_SCALE)
   const viewportWidth = useSharedValue(0)
   const viewportHeight = useSharedValue(0)
@@ -201,7 +204,14 @@ export function SwipeDismissImage({
     .onFinalize((_event, success) => {
       if (!success) dismissY.value = withSpring(0, SPRING_BACK)
     }), [dismiss, dismissEnabled, dismissY, gestureTestID, onStep, panOwnsZoom, panStartX, panStartY, pinchActive, scale, translateX, translateY, viewportHeight, viewportWidth])
-  const imageGesture = useMemo(() => Gesture.Simultaneous(pinchGesture, panGesture), [panGesture, pinchGesture])
+  const imageGesture = useMemo(() => {
+    const transforms = Gesture.Simultaneous(pinchGesture, panGesture)
+    if (!toggle) return transforms
+    const tap = Gesture.Tap().maxDistance(6).onEnd((_event, success) => {
+      if (success) runOnJS(toggle)()
+    })
+    return Gesture.Exclusive(transforms, tap)
+  }, [panGesture, pinchGesture, toggle])
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: Math.max(0.45, 1 - dismissY.value / 360),
     transform: [
@@ -219,7 +229,7 @@ export function SwipeDismissImage({
         {children}
       </Animated.View>
     </GestureDetector>
-    <View pointerEvents="box-none" style={[styles.zoomControlsPosition, controlInsets && { top: controlInsets.paddingTop + 10, right: controlInsets.paddingRight + 10 }]}>
+    {controls?.visible !== false ? <View pointerEvents="box-none" style={[styles.zoomControlsPosition, controlInsets && { top: controlInsets.paddingTop + 10, right: controlInsets.paddingRight + 10 }]}>
       <View style={[styles.zoomControls, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Pressable
           accessibilityRole="button"
@@ -258,7 +268,7 @@ export function SwipeDismissImage({
           <ZoomIn size={19} color={colors.text} />
         </Pressable>
       </View>
-    </View>
+    </View> : null}
   </View>
 }
 

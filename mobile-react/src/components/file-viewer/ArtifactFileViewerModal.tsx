@@ -332,6 +332,7 @@ function ScopedArtifactFileViewer({ request, connection, modalPadding, onClose }
   const galleryFiles = navigation.fileIds.map(id => filesById.get(id)).filter((value): value is AgentFile => Boolean(value))
   if (kind === 'image' || kind === 'video') {
     return <FullscreenMediaStage
+      key={file.id}
       padding={modalPadding}
       title={artifactFileTitle(file)}
       showCaption={kind === 'image'}

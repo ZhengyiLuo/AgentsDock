@@ -1,14 +1,17 @@
-import type { ReactNode } from 'react'
+import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View, type ModalProps } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react-native'
 import type { FullscreenModalPadding } from '../lib/fullscreen-modal-layout'
 import { radius, usePalette } from '../theme'
+import { t } from '../i18n'
 import { Text } from './AppText'
 import { IconButton, SheetCloseButton } from './ui'
 
 export const mediaOrientations: ModalProps['supportedOrientations'] = ['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']
+
+export const MediaControlsContext = createContext<{ visible: boolean; toggle: () => void } | null>(null)
 
 interface Props {
   children: ReactNode
@@ -26,6 +29,9 @@ interface Props {
 
 export function FullscreenMediaStage({ children, padding, title, showCaption, closeLabel, closeID, onClose, onToggleMenu, menu, notice, navigation }: Props) {
   const colors = usePalette()
+  const [visible, setVisible] = useState(true)
+  const toggle = useCallback(() => setVisible(shown => !shown), [])
+  const controls = useMemo(() => ({ visible, toggle }), [visible, toggle])
   const chrome = [styles.pill, { backgroundColor: colors.surface, borderColor: colors.border }]
   const top = padding.paddingTop + 8
   const left = padding.paddingLeft + 8
@@ -35,12 +41,12 @@ export function FullscreenMediaStage({ children, padding, title, showCaption, cl
   return <GestureHandlerRootView style={styles.stage} onAccessibilityEscape={menu && onToggleMenu ? onToggleMenu : onClose}>
     <StatusBar hidden />
     <View testID="fullscreen-media-canvas" style={StyleSheet.absoluteFill} accessibilityElementsHidden={Boolean(menu)} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}>
-      {children}
+      <MediaControlsContext.Provider value={controls}>{children}</MediaControlsContext.Provider>
     </View>
-    {showCaption && !menu ? <View pointerEvents="none" style={[styles.captionPosition, { left, right, bottom }]}>
+    {visible && showCaption && !menu ? <View pointerEvents="none" style={[styles.captionPosition, { left, right, bottom }]}>
       <Text numberOfLines={1} style={styles.caption}>{title}</Text>
     </View> : null}
-    {navigation && !menu ? <View pointerEvents="box-none" style={[styles.navigation, { left, right }]}>
+    {visible && navigation && !menu ? <View pointerEvents="box-none" style={[styles.navigation, { left, right }]}>
       <View style={chrome}><IconButton icon={ChevronLeft} disabled={!navigation.previous} onPress={() => navigation.previous?.()} label="Previous file" /></View>
       <View style={chrome}><IconButton icon={ChevronRight} disabled={!navigation.next} onPress={() => navigation.next?.()} label="Next file" /></View>
     </View> : null}
@@ -50,16 +56,17 @@ export function FullscreenMediaStage({ children, padding, title, showCaption, cl
         <View style={[styles.menu, { backgroundColor: colors.surface, borderColor: colors.border }]}>{menu}</View>
       </View>
     </> : null}
-    <View style={[styles.toolbar, { top, left }]}>
+    {visible ? <View style={[styles.toolbar, { top, left }]}>
       <SheetCloseButton label={closeLabel} testID={closeID} onPress={onClose} activateOnPressIn />
       {onToggleMenu ? <View style={chrome}><IconButton icon={MoreHorizontal} label="More file actions" selected={Boolean(menu)} onPress={onToggleMenu} /></View> : null}
-    </View>
+    </View> : <Pressable accessibilityRole="button" accessibilityLabel={t('Show media controls')} testID="media-show-controls" onPress={toggle} style={[styles.reveal, { top, left }]} />}
     {notice ? <View pointerEvents="box-none" style={[styles.notice, { top: top + 56, left, right }]}>{notice}</View> : null}
   </GestureHandlerRootView>
 }
 
 const styles = StyleSheet.create({
   stage: { flex: 1, backgroundColor: '#050506' },
+  reveal: { position: 'absolute', width: 48, height: 48 },
   toolbar: { position: 'absolute', flexDirection: 'row', gap: 6, alignItems: 'center' },
   pill: { borderRadius: radius.round, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   navigation: { position: 'absolute', top: '50%', marginTop: -23, flexDirection: 'row', justifyContent: 'space-between' },

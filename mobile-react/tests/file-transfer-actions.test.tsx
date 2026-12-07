@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { act, create, type ReactTestInstance } from 'react-test-renderer'
+import { useContext } from 'react'
+import { FullscreenMediaStage, MediaControlsContext } from '../src/components/FullscreenMediaStage'
 import { MediaGrid } from '../src/components/MediaGrid'
 import { ArtifactFileViewerModal } from '../src/components/file-viewer/ArtifactFileViewerModal'
 import { WorkspaceFileViewerModal } from '../src/components/file-viewer/WorkspaceFileViewerModal'
@@ -481,5 +483,21 @@ for (const width of [390, 951]) {
 }
 console.log('PASS full-screen photo and video navigation, actions and dismissal on narrow and wide screens')
 console.log('All rendered file transfer behavioral tests passed')
+
+function MediaTapProbe() {
+  const controls = useContext(MediaControlsContext)!
+  return <button onClick={controls.toggle}>{controls.visible ? 'shown' : 'hidden'}</button>
+}
+await act(async () => {
+  renderer = create(<FullscreenMediaStage padding={{ paddingTop: 30, paddingBottom: 25, paddingLeft: 0, paddingRight: 84 }}
+    title="Coast" closeLabel="Close" closeID="stage-close" onClose={() => {}} showCaption
+    navigation={{ next: () => {} }}><MediaTapProbe /></FullscreenMediaStage>)
+})
+await act(async () => renderer.root.findByType('button').props.onClick())
+assert(!id('stage-close') && !label('Next file') && !rendered().includes('Coast'))
+assert(renderer.root.findByProps({ testID: 'fullscreen-media-canvas' }))
+await click(id('media-show-controls'))
+assert(id('stage-close') && label('Next file') && rendered().includes('Coast'))
+await close()
 
 await import('./workspace-image-fullscreen.test')

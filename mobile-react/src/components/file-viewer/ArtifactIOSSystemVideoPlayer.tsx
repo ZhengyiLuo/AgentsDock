@@ -5,9 +5,10 @@ import {
   type AgentsDockNativeVideoStatus,
 } from 'agentsdock-native-video'
 import { Download, RefreshCw, X } from 'lucide-react-native'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, View, type NativeSyntheticEvent } from 'react-native'
 import { Text } from '../AppText'
+import { MediaControlsContext } from '../FullscreenMediaStage'
 
 const IOS_NATIVE_VIDEO_LOAD_TIMEOUT_MS = 15_000
 
@@ -18,6 +19,7 @@ export function ArtifactIOSSystemVideoPlayer({ sourceURI, registerPause, onDownl
   onClose: () => void
   onRetrySource: () => void
 }) {
+  const controls = useContext(MediaControlsContext)
   const NativeVideo = useMemo(requireAgentsDockNativeVideo, [])
   const playerRef = useRef<AgentsDockNativeVideoHandle | null>(null)
   const [ready, setReady] = useState(false)
@@ -68,6 +70,8 @@ export function ArtifactIOSSystemVideoPlayer({ sourceURI, registerPause, onDownl
       ref={playerRef}
       sourceURI={sourceURI}
       autoplay
+      controlsVisible={controls?.visible ?? true}
+      onSurfaceTap={controls?.toggle}
       onStatus={handleStatus}
       style={StyleSheet.absoluteFill}
     />
