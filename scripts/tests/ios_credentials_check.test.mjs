@@ -32,5 +32,5 @@ test('inspection dispatch rejects unreviewed sources and noncanonical execution'
     { GITHUB_EVENT_NAME: 'push' }, { RUNNER_ENVIRONMENT: 'self-hosted' },
     { GITHUB_REPOSITORY: 'untrusted/repo' }, { GITHUB_REF: 'refs/heads/feature/x' },
     { SOURCE_SHA: 'b'.repeat(40) }, { SOURCE_SHA: '' },
-  ]) assert.notEqual(run(change), 0)
+  ]) assert.notEqual(run(change), 0, JSON.stringify(change))
 })
