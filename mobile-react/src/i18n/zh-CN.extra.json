@@ -1,4 +1,9 @@
 {
+  "Open image full screen": "全屏查看图片",
+  "Return to workspace file": "返回工作区文件",
+  "More file actions": "更多文件操作",
+  "Previous file": "上一个文件",
+  "Next file": "下一个文件",
   "Delivery unconfirmed. Check the chat.": "送达尚未确认，请查看对话。",
   "Delivery unconfirmed. Check the chat before sending again.": "送达尚未确认，再次发送前请先查看对话。",
   "Will send": "待发送",
