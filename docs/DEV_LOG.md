@@ -1,5 +1,12 @@
 # Public development log
 
+## 2026-12-07 — Publish 1.0.14 stable
+
+- Published [AgentsDock 1.0.14](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.14), desktop build 1287, from frozen product source `6080d78ebc68f37dbfcf7209dea4d52e26fee324`. The [desktop publication workflow](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47767194230) reverified macOS, Windows x64, Linux x64 and Linux ARM64 before exposing the unchanged 16-asset set in both download repositories. macOS is signed and notarized; Windows remains unsigned under the existing policy.
+- [Paired npm publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47766016933) published and downloaded the accepted `@agentsdock/server` and `agentsdock` archives. Both `latest` tags select `1.0.14`; both `beta` tags remain `1.0.12-beta.13`. A fresh scripts-disabled registry installation verified the exact dependency, versions and CLI help without operating installed services.
+- Published the matching [signed server bridge](https://github.com/ZhengyiLuo/AgentsServer/releases/tag/v1.0.14) before the desktop feed. Verified all three bridge assets, both desktop inventories and anonymous downloads of the checksum manifest, signed npm metadata and all four stable updater feeds. The desktop checksum manifest remains `125d4ea0339542e8f26429970b17c12d6254f6d52dc6802f18eb0797c6ebd727`; no candidate was rebuilt or re-signed.
+- Affected named beta installations require one direct installation of the new desktop with existing profiles and server data retained; the new app then applies its signed server bridge when work is idle. The documented empty-tmux Linux safe-restart diagnostic remains unresolved. Publication does not convert limited native fixture coverage into full production acceptance; see the [release record](RELEASE_1.0.14_PLAN.md).
+
 ## 2026-12-07 — Prepare the stable channel-transition correction
 
 - Older named servers accepted a paired npm update across channels but failed during activation. The corrected desktop selects their existing signed bridge before admission. Split services and same-channel updates retain the npm route.

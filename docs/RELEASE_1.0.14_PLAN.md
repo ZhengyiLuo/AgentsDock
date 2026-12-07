@@ -1,7 +1,7 @@
-# AgentsDock 1.0.14 stable preparation
+# AgentsDock 1.0.14 stable release
 
-Status: unpublished preparation. Preserve the frozen 1.0.13 candidate and its
-failed upgrade evidence. This candidate starts from its exact source
+Status: published on 2026-12-07 UTC. The frozen 1.0.13 candidate and its
+failed upgrade evidence remain preserved. This release starts from its exact source
 `22a8e03fcbd10ce75358c64a771e2b25316bb3c1`, with only the channel-transition fix
 and new-version preparation. It does not import subsequent main features.
 
@@ -44,9 +44,9 @@ for new artifacts.
   unsigned Windows package, both Linux targets and all exact inventories. Run
   the relevant native CLI and isolated upgrade/rollback gates for these bytes.
 
-Publication remains gated on these results and the direct/npm release checks.
-Publish and verify accepted npm packages and the signed legacy bridge before
-exposing the desktop feed. No mobile build is included.
+Publication was gated on these results and the direct/npm release checks.
+The accepted npm packages and signed legacy bridge were published and verified
+before exposing the desktop feed. No mobile build is included.
 
 ## Prepared candidate and observed boundaries
 
@@ -55,7 +55,8 @@ exposing the desktop feed. No mobile build is included.
   bridge are prepared. Source CI, all server shards and native CLI lifecycle
   checks passed. All four desktop platforms passed preparation, including
   Developer ID signing and notarization on macOS. Windows remains unsigned
-  under the existing distribution policy. No public feed or npm tag changed.
+  under the existing distribution policy. Preparation did not change public
+  feeds or npm tags; publication is recorded separately below.
 - The actual signed Mac app upgraded an unchanged named beta.13 server through
   the production client/server boundary. The old failed cross-channel update
   record was retained. Two real provider tasks and two queued messages completed
@@ -89,4 +90,29 @@ exposing the desktop feed. No mobile build is included.
   The complete desktop checksum manifest SHA-256 is
   `125d4ea0339542e8f26429970b17c12d6254f6d52dc6802f18eb0797c6ebd727`.
   Original preparation and acceptance artifacts remain unchanged. Full
-  production acceptance and public availability are not claimed.
+  production acceptance is not claimed.
+
+## Public release verification
+
+- [Paired npm publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47766016933)
+  succeeded using the reviewed workflow commit
+  `f78eb7f6783e2ca670c9b3326786c050d1fd03fb` and the unchanged product source
+  above. Both public archives match the accepted signed candidate. Both
+  `latest` tags select `1.0.14`; both `beta` tags remain `1.0.12-beta.13`.
+  A fresh scripts-disabled registry installation confirmed the exact dependency,
+  versions and CLI help without operating any service.
+- The [signed compatibility bridge](https://github.com/ZhengyiLuo/AgentsServer/releases/tag/v1.0.14)
+  contains exactly the accepted three files. Its tag pins the canonical server
+  export `4acd42e628f22e6490d1f78fb891575cc55996c8`; the signed descriptor pins
+  the original product source. Runtime parity and public download verification
+  passed before desktop publication.
+- [Desktop publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47767194230)
+  passed inspection and all four native platform verifiers, then published
+  [the canonical release](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.14)
+  and [the compatibility mirror](https://github.com/ZhengyiLuo/AgentsDock-Releases/releases/tag/v1.0.14).
+  Both repositories expose the same 16 accepted asset hashes and reviewed notes.
+  Anonymous downloads of the checksum manifest, signed npm descriptor/signature
+  and all four stable update feeds matched the original candidate in both
+  repositories. Stable update discovery resolves to `1.0.14`.
+- Publication did not rebuild, repackage or re-sign any artifact, alter the
+  original candidate receipts, or change the acceptance limits above.

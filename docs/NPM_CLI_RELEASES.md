@@ -6,6 +6,22 @@ committed source snapshot and one public version; the CLI dependency must be
 `"@agentsdock/server": "VERSION"`, never a range or floating tag. The desktop
 continues to pin the signed runtime descriptor, not a floating npm channel.
 
+## 1.0.14 stable public completion
+
+On 2026-12-07 UTC, [paired publication 47766016933](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47766016933)
+published and verified both exact accepted packages from product source
+`6080d78ebc68f37dbfcf7209dea4d52e26fee324`. Each package used its own Trusted
+Publisher. Both `latest` tags now select `1.0.14`; both `beta` tags remain
+`1.0.12-beta.13`. An isolated scripts-disabled registry installation confirmed
+the matched versions, exact runtime dependency and CLI help.
+
+The matching signed legacy bridge is public. [Desktop publication 47767194230](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47767194230)
+reverified all four platforms and published the unchanged build 1287 to the
+canonical and compatibility download repositories. The original candidate
+receipts and limited acceptance results remain unchanged. See the
+[release record](RELEASE_1.0.14_PLAN.md) for the one-time migration required by
+affected named beta installations and the known Linux safe-restart diagnostic.
+
 ## 1.0.11-beta.2 public completion
 
 Product source `853dcd285ef442176370632149deba21ef732eda` is frozen. The reviewed
