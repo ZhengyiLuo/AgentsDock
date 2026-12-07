@@ -75,6 +75,18 @@ exposing the desktop feed. No mobile build is included.
   a live isolated daemon with no sessions. The managed update completed, but
   the strict general restart-idle check did not pass. Preserve that result;
   do not describe this candidate as having passed normal safe-restart acceptance.
-- Exact-candidate hosted legacy-upgrade, failure-recovery and Linux rollback
-  checks are pending. Their receipts must refer to this candidate's bytes;
-  previous-version results do not close these gates.
+- The exact-candidate [native replay](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47757806444)
+  completed all 13 jobs, and the separate
+  [Linux rollback rehearsal](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47757809357)
+  completed both installation-root modes. Fifteen original artifact archives
+  and 37 scoped reports were verified against the candidate pins: 60 checks
+  passed and 10 remain explicitly blocked by the fixtures' limited coverage.
+  Those blocked observations concern populated native history, real busy work
+  and parts of fresh setup/reboot acceptance. The separate real-provider result
+  above covers its named beta.13 case; it does not rewrite these CI reports.
+- The candidate receipt SHA-256 is
+  `a6ac5ef224366c4fe3577fb3eb6dbf6231623302413106eb20efec4aa9e0c805`.
+  The complete desktop checksum manifest SHA-256 is
+  `125d4ea0339542e8f26429970b17c12d6254f6d52dc6802f18eb0797c6ebd727`.
+  Original preparation and acceptance artifacts remain unchanged. Full
+  production acceptance and public availability are not claimed.

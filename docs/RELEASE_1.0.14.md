@@ -25,8 +25,13 @@ context remained available after the upgrade and after quitting and reopening
 the app. This validates the one-time direct-install route, not automatic
 replacement by the old beta app.
 
+All 13 hosted upgrade/recovery jobs and both Linux rollback jobs completed
+successfully on these exact candidate bytes. Their scoped reports retain limits
+for populated provider history and fresh setup/reboot; the real-provider result
+above is a separate named-server test, not a blanket acceptance of those cases.
+
 The candidate remains unpublished. An additional Linux limitation was observed:
 the safe-restart check can report an unknown tmux process owner when an isolated
 tmux daemon has no sessions. It did not prevent the tested managed upgrade, but
 normal safe-restart acceptance is not claimed. See the
-[preparation plan](RELEASE_1.0.14_PLAN.md) for the remaining checks.
+[preparation plan](RELEASE_1.0.14_PLAN.md) for the recorded validation boundaries.
