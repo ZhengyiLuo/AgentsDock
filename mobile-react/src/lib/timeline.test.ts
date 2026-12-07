@@ -7,6 +7,8 @@ import {
   activeTraceProgress,
   activeTraceProgressEvents,
   activeTraceProgressPreview,
+  codexCompactionStatus,
+  codexLifecycleDetail,
   codexLifecycleSemanticKey,
   crossChatSemanticKey,
   isTimelineError,
@@ -559,6 +561,83 @@ assert(
   codexLifecycleSemanticKey(event(7, 'codex_goal_budget_limited')) === 'codex:goal-budget',
   'goal budget warnings must retain their durable semantic identity',
 )
+
+const providerReason = 'Context window exceeded the model limit.'
+const manualCompactionError = event(1, 'error', {
+  purpose: 'codex_compaction', run_id: 'compact-now', message: providerReason,
+})
+const otherRunError = event(2, 'error', {
+  purpose: 'codex_compaction', run_id: 'other-operation', message: 'Another compaction failed.',
+})
+const otherPurposeError = event(3, 'error', {
+  purpose: 'codex_review', run_id: 'compact-now', message: 'A separate review failed.',
+})
+const manualCompactionTerminal = event(4, 'codex_compaction_completed', {
+  operation_id: 'compact-now', run_id: 'compact-now', status: 'failed',
+  message: 'Context compaction failed.', error: providerReason,
+})
+const compactionFailureEvents = [manualCompactionError, otherRunError, otherPurposeError, manualCompactionTerminal]
+const failures = projectTimeline(compactionFailureEvents, [])
+assert(
+  failures.filter(row => row.kind === 'system').map(row => row.event.id).join('|')
+    === [otherRunError.id, otherPurposeError.id, manualCompactionTerminal.id].join('|'),
+  'explicit compaction must replace only its own companion error, preserving unrelated failures',
+)
+assert(
+  projectTimeline([manualCompactionError], []).some(row => row.kind === 'system' && row.event.id === manualCompactionError.id),
+  'a history page with the error alone must still show the compaction failure',
+)
+const terminalWithoutReason = { ...manualCompactionTerminal, error: null }
+const delayedDiagnostic = { ...manualCompactionError, seq: 5 }
+const lateDiagnosticRows = projectTimeline([terminalWithoutReason, delayedDiagnostic], [])
+const mergedFailure = lateDiagnosticRows[0]
+assert(
+  lateDiagnosticRows.length === 1 && mergedFailure.kind === 'system' && mergedFailure.event.id === terminalWithoutReason.id,
+  'a delayed diagnostic must preserve the terminal row and its position',
+)
+assert(codexLifecycleDetail(mergedFailure) === providerReason, 'the collapsed failure must retain the diagnostic reason on expansion')
+const structuredFailure = { ...manualCompactionTerminal, error: { message: providerReason } }
+assert(
+  codexCompactionStatus({ ...structuredFailure, status: 'completed' }) === 'completed',
+  'an explicit successful compaction must override leftover provider error metadata',
+)
+assert(
+  codexLifecycleDetail({ ...mergedFailure, event: structuredFailure, events: [structuredFailure] }) === providerReason,
+  'a structured provider error must show its explanation ahead of the generic terminal message',
+)
+for (const [reported, expected] of [
+  ['completed', 'completed'], [null, 'completed'], ['interrupted', 'interrupted'],
+  ['canceled', 'canceled'], ['cancelled', 'canceled'], ['failed', 'failed'], ['unrecognized', 'unknown'], [1, 'unknown'],
+] as const) {
+  assert(
+    codexCompactionStatus(event(1, 'codex_compaction_completed', { status: reported })) === expected,
+    `unexpected compaction state for ${reported}`,
+  )
+}
+const nativeReceipts = projectTimeline([
+  event(1, 'codex_compaction_completed', { turn_id: 'long-turn', compaction_id: 'native:thread:long-turn:first' }),
+  event(2, 'codex_compaction_completed', { compaction_id: 'native:thread:long-turn:first' }),
+  event(3, 'codex_compaction_completed', { turn_id: 'long-turn', compaction_id: 'native:thread:long-turn:second' }),
+], [])
+assert(
+  nativeReceipts.length === 2 && nativeReceipts[0].seq === 2 && nativeReceipts[1].seq === 3
+    && nativeReceipts[0].key !== nativeReceipts[1].key,
+  'a sparse native replay should update its own compaction while retaining a distinct later attempt in the same turn',
+)
+
+// Legacy agents could emit child compaction receipts in a parent transcript.
+const historicalReceipts = projectTimeline([
+  event(1, 'turn_started', { run_id: 'parent-run', prompt: 'Keep going' }),
+  event(2, 'provider_session', { run_id: 'parent-run', provider_session_id: 'parent-thread' }),
+  event(3, 'codex_compaction_completed', { thread_id: 'child-thread', item_id: 'child', status: 'failed' }),
+  event(4, 'codex_compaction_completed', { thread_id: 'parent-thread', item_id: 'parent', status: 'failed',
+    token_usage_before: { thread_id: 'older-sample' } }),
+  event(5, 'codex_compaction_completed', { run_id: 'other-run', thread_id: 'child-thread', item_id: 'legacy-child',
+    token_usage_before: { thread_id: 'parent-thread' } }),
+  event(6, 'codex_compaction_completed', { run_id: 'other-run', thread_id: 'unattributed', item_id: 'unknown-owner' }),
+], []).filter(row => row.kind === 'system' && row.event.type === 'codex_compaction_completed')
+assert(historicalReceipts.map(row => row.key).join('|') === 'codex:compaction:parent|codex:compaction:unknown-owner',
+  'exclude only compactions positively attributed to a different provider thread; keep root and unattributed outcomes')
 
 const nativeSteer = projectTimeline([
   event(1, 'turn_started', { run_id: 'run-before-steer', prompt: 'Original request' }),
