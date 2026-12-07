@@ -60,7 +60,7 @@ function bearer(env) {
   return `${input}.${sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`
 }
 
-async function get(path, params = {}) {
+export async function get(path, params = {}) {
   const url = new URL(path, 'https://api.appstoreconnect.apple.com')
   assert.equal(url.origin, 'https://api.appstoreconnect.apple.com')
   assert.equal(url.username, '')
