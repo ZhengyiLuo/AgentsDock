@@ -3,11 +3,12 @@ import { FlashList } from '@shopify/flash-list'
 import * as Clipboard from 'expo-clipboard'
 import * as FileSystem from 'expo-file-system/legacy'
 import { ActionSheetIOS, ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native'
-import { AlertCircle, ChevronLeft, ChevronRight, Download, File, FilePlus, Folder, FolderPlus, Link, MoreHorizontal, Pencil, RefreshCw, Search, Share2, Trash2, X } from 'lucide-react-native'
+import { AlertCircle, ChevronLeft, ChevronRight, Download, File, FilePlus, Folder, FolderPlus, Link, Maximize2, MoreHorizontal, Pencil, RefreshCw, Search, Share2, Trash2, X } from 'lucide-react-native'
 import type { AgentServerClient } from '../../api/AgentServerClient'
 import {
   inferredMobileFileContentType,
   joinWorkspacePath,
+  mobileFileViewerKind,
   mobileFileViewerLayout,
   mobileFileViewerPaneVisibility,
   parentWorkspacePath,
@@ -23,6 +24,7 @@ import { radius, usePalette } from '../../theme'
 import type { WorkspaceEntry, WorkspaceFile, WorkspaceInfo } from '../../types'
 import { Text, TextInput } from '../AppText'
 import { EmptyState, IconButton, SheetCloseButton } from '../ui'
+import { FullscreenMediaStage, mediaOrientations } from '../FullscreenMediaStage'
 import { useTextPrompt } from '../TextPromptDialog'
 import { FilePreview, type FilePreviewEditController, type LoadedFileText } from './FilePreview'
 import type { WorkspaceFileViewerRequest } from './FileViewerContext'
@@ -114,7 +116,7 @@ export function WorkspaceFileViewerModal({ request, modalInsets, onClose }: { re
   const modalPadding = fullscreenModalPadding(modalInsets, Platform.OS)
   const sessionCurrent = selectedSessionId === request.sessionId
   const connectionAvailable = connected && !connecting && !switchingProfileId && connection.isValidated
-  return <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent={Platform.OS === 'android'} onRequestClose={close}>
+  return <Modal visible animationType="slide" presentationStyle="fullScreen" supportedOrientations={mediaOrientations} statusBarTranslucent={Platform.OS === 'android'} onRequestClose={close}>
     {sessionCurrent
       ? <ScopedWorkspaceFileViewer key={`${connectionKey}:${request.sessionId}`} request={request} connection={scope} modalPadding={modalPadding} connectionAvailable={connectionAvailable} reconnecting={connecting || Boolean(switchingProfileId)} onDirtyChange={setDirty} onEditControllerChange={handleEditControllerChange} onClose={close} />
       : <UnavailableWorkspaceViewer reconnecting={connecting || Boolean(switchingProfileId)} sessionChanged modalPadding={modalPadding} onClose={close} />}
@@ -695,9 +697,11 @@ function ScopedWorkspaceFileViewer({ request, connection, modalPadding, connecti
           </View>
         : <View style={styles.previewLoading}><ActivityIndicator color={colors.blue} /><Text style={{ color: colors.muted }} localize>Checking file access…</Text></View>
       : <WorkspacePreview
+          key={selected.path}
           previewRevision={previewRevision}
           entry={selected}
           layout={layout}
+          modalPadding={modalPadding}
           previewURL={workspacePreviewAllowed(info, selected)
             ? revisionedWorkspaceURL(connection.client.workspacePreviewURL(request.sessionId, selected.path), selected.revision)
             : undefined}
@@ -824,9 +828,10 @@ function WorkspaceEntryRow({ layout, entry, selected, mutationsAvailable, mutati
   </View>
 }
 
-function WorkspacePreview({ entry, layout, previewRevision, previewURL, headers, loadText, saveText, maxEditableBytes, loadLocalPreview, onDirtyChange, onEditControllerChange, onTextSaved, onDownload }: {
+function WorkspacePreview({ entry, layout, modalPadding, previewRevision, previewURL, headers, loadText, saveText, maxEditableBytes, loadLocalPreview, onDirtyChange, onEditControllerChange, onTextSaved, onDownload }: {
   entry: WorkspaceEntry
   layout: 'phone' | 'pad'
+  modalPadding: ReturnType<typeof fullscreenModalPadding>
   previewRevision: number
   previewURL?: string
   headers: Record<string, string>
@@ -839,7 +844,25 @@ function WorkspacePreview({ entry, layout, previewRevision, previewURL, headers,
   onTextSaved: (saved: LoadedFileText, hasNewerDraft: boolean) => void
   onDownload: () => void
 }) {
-  return <FilePreview key={`${entry.path}:${previewRevision}`} name={entry.name} path={entry.path} contentType={inferredMobileFileContentType(entry.name)} size={entry.size} layout={layout} previewURL={previewURL} headers={headers} loadText={loadText} saveText={saveText} maxEditableBytes={maxEditableBytes} loadLocalPreview={loadLocalPreview} onDirtyChange={onDirtyChange} onEditControllerChange={onEditControllerChange} onTextSaved={onTextSaved} onDownload={onDownload} />
+  const colors = usePalette()
+  const [expanded, setExpanded] = useState(false)
+  const closePhoto = useCallback(() => setExpanded(false), [])
+  const contentType = inferredMobileFileContentType(entry.name)
+  const preview = <FilePreview key={`${entry.path}:${previewRevision}`} name={entry.name} path={entry.path} contentType={contentType} size={entry.size} layout={layout} previewURL={previewURL} headers={headers} loadText={loadText} saveText={saveText} maxEditableBytes={maxEditableBytes} loadLocalPreview={loadLocalPreview} onDirtyChange={onDirtyChange} onEditControllerChange={onEditControllerChange} onTextSaved={onTextSaved} onDownload={onDownload} />
+  if (!previewURL || mobileFileViewerKind(entry.name, contentType) !== 'image') return preview
+
+  return <>
+    {preview}
+    <View style={[styles.expandPhoto, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <IconButton icon={Maximize2} label="Open image full screen" testID="workspace-image-expand" onPress={() => setExpanded(true)} />
+    </View>
+    {expanded ? <Modal visible animationType="fade" presentationStyle="fullScreen" supportedOrientations={mediaOrientations} statusBarTranslucent navigationBarTranslucent onRequestClose={closePhoto}>
+      <FullscreenMediaStage padding={modalPadding} title={entry.name} closeLabel="Return to workspace file" closeID="workspace-image-close" onClose={closePhoto}>
+        <FilePreview name={entry.name} layout={layout} previewURL={previewURL} headers={headers} onDownload={onDownload}
+          imageViewer={{ onDismiss: closePhoto, controlInsets: modalPadding, testID: 'workspace-image-fullscreen', gestureTestID: 'workspace-image-gesture' }} />
+      </FullscreenMediaStage>
+    </Modal> : null}
+  </>
 }
 
 function UnavailableWorkspaceViewer({ reconnecting, sessionChanged, modalPadding, onClose }: { reconnecting: boolean; sessionChanged: boolean; modalPadding: ReturnType<typeof fullscreenModalPadding>; onClose: () => void }) {
@@ -970,6 +993,7 @@ const styles = StyleSheet.create({
   hiddenPane: { display: 'none' },
   sidebar: { width: 286, minWidth: 220, maxWidth: 340, borderRightWidth: StyleSheet.hairlineWidth },
   preview: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' },
+  expandPhoto: { position: 'absolute', bottom: 10, right: 10, borderRadius: radius.round, borderWidth: StyleSheet.hairlineWidth },
   previewLoading: { flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center', gap: 9 },
   previewProblemTitle: { fontSize: 16, lineHeight: 21, fontWeight: '800', textAlign: 'center' },
   previewProblemBody: { maxWidth: 420, paddingHorizontal: 18, fontSize: 12, lineHeight: 17, textAlign: 'center' },

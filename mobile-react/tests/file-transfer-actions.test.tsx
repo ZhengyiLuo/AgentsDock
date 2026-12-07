@@ -481,3 +481,5 @@ for (const width of [390, 951]) {
 }
 console.log('PASS full-screen photo and video navigation, actions and dismissal on narrow and wide screens')
 console.log('All rendered file transfer behavioral tests passed')
+
+await import('./workspace-image-fullscreen.test')
