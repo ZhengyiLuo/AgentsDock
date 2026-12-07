@@ -25,7 +25,6 @@ import {
 import type { AgentServerClient } from '../../api/AgentServerClient'
 import {
   adaptiveViewerActionLayout,
-  adaptiveViewerDismissAllowed,
   reconcileAdaptiveViewerNavigation,
 } from '../../lib/adaptive-file-viewer-state'
 import { dismissAppKeyboard } from '../../lib/app-keyboard'
@@ -560,7 +559,7 @@ function ArtifactPreview({ file, kind, layout, connection, workspacePath, worksp
     loadText={kind === 'text' || kind === 'markdown' ? loadText : undefined}
     loadLocalPreview={kind === 'pdf' && automaticPreviewAllowed ? loadPDF : undefined}
     imageViewer={kind === 'image' ? {
-      onDismiss: adaptiveViewerDismissAllowed(layout, { source: 'content', kind: 'image', zoomScale: 1 }) ? onClose : undefined,
+      onDismiss: onClose,
       onStep,
       controlInsets,
       testID: 'artifact-image-dismiss-surface',

@@ -464,6 +464,8 @@ for (const width of [390, 951]) {
   })
   const canvas = () => renderer.root.findByProps({ testID: 'fullscreen-media-canvas' })
   assert(canvas())
+  const photo = renderer.root.find(node => node.props.imageViewer?.testID === 'artifact-image-dismiss-surface')
+  assert.equal(typeof photo.props.imageViewer.onDismiss, 'function', 'Full-screen photo swipe-down works at either width')
   assert(label('Previous file').props.disabled)
   assert(!label('Open beacon.png'))
   await click(label('Next file'))
