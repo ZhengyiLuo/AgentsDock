@@ -1,5 +1,21 @@
 # Public development log
 
+## 2026-12-07 — Restore mobile chat scrolling and open media full screen
+
+- A timeline drag can begin slightly sideways and continue vertically in a
+  workspace chat. A horizontal swipe still switches to the adjacent chat.
+- Chat photos and videos use the full display on iPhone and Duo. Tap the media
+  to hide or restore its controls. **More** opens the file list and actions
+  over the media. An unzoomed photo can be swiped to the next file.
+- Draft image previews use the same canvas. In Workspace Files, expanding an
+  image and closing it returns to the selected file.
+- On the iPhone 17 Pro simulator, both single-chat and multi-chat workspaces
+  scrolled to older messages and back to newer ones. On both Duo displays,
+  a drag that stalled on build 228 moved the messages 170–185 points.
+  Photos and videos filled the folded and unfolded displays.
+- TestFlight 0.1.4 (229) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/f951935d96381d29ab8aa39078b07ffd7d5cc121)
+
 ## 2026-12-05 — Align the main and side chat composers on Duo
 
 - With Side Chat open beside a conversation, both message boxes now use a
