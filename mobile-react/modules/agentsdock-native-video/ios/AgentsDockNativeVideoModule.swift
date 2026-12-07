@@ -5,7 +5,11 @@ public final class AgentsDockNativeVideoModule: Module {
     Name("AgentsDockNativeVideo")
 
     View(AgentsDockNativeVideoView.self) {
-      Events("onStatus")
+      Events("onStatus", "onSurfaceTap")
+
+      Prop("controlsVisible") { (view: AgentsDockNativeVideoView, visible: Bool?) in
+        view.setControlsVisible(visible ?? true)
+      }
 
       Prop("sourceURI") { (view: AgentsDockNativeVideoView, sourceURI: String) in
         view.setSourceURI(sourceURI)

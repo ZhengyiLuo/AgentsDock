@@ -16,6 +16,8 @@ export type AgentsDockNativeVideoHandle = {
 export type AgentsDockNativeVideoProps = ViewProps & {
   sourceURI: string
   autoplay?: boolean
+  controlsVisible?: boolean
+  onSurfaceTap?: () => void
   onStatus?: (event: NativeSyntheticEvent<AgentsDockNativeVideoStatus>) => void
 }
 

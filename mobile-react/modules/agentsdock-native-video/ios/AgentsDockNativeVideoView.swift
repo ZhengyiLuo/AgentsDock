@@ -17,6 +17,8 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
   private let zoomResetButton = UIButton(type: .system)
   private let zoomInButton = UIButton(type: .system)
   private let onStatus = EventDispatcher()
+  private let onSurfaceTap = EventDispatcher()
+  private var controlsVisible = true
   private var itemStatusObservation: NSKeyValueObservation?
   private var timeControlObservation: NSKeyValueObservation?
   private var failedObserver: NSObjectProtocol?
@@ -54,6 +56,9 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
     videoScrollView.delaysContentTouches = false
     videoScrollView.delegate = self
     videoScrollView.accessibilityIdentifier = "agentsdock-video-zoom-surface"
+    let surfaceTap = UITapGestureRecognizer(target: self, action: #selector(didTapSurface))
+    surfaceTap.cancelsTouchesInView = false
+    videoScrollView.addGestureRecognizer(surfaceTap)
     addSubview(videoScrollView)
 
     videoContentView.backgroundColor = .black
@@ -192,7 +197,7 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
     let zoomButtonWidth: CGFloat = 42
     let zoomResetWidth: CGFloat = 48
     let zoomWidth = zoomButtonWidth * 2 + zoomResetWidth
-    zoomControlsView.isHidden = availableWidth < zoomWidth
+    zoomControlsView.isHidden = !controlsVisible || availableWidth < zoomWidth
     zoomControlsView.frame = CGRect(
       x: max(leftInset, bounds.width - zoomWidth - rightInset),
       y: safeAreaInsets.top + 14,
@@ -375,6 +380,16 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
   public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
     guard scrollView === videoScrollView else { return }
     updateZoomControls(scale: scrollView.zoomScale)
+  }
+
+  @objc private func didTapSurface() {
+    onSurfaceTap([:])
+  }
+
+  public func setControlsVisible(_ visible: Bool) {
+    controlsVisible = visible
+    controlsView.isHidden = !visible
+    setNeedsLayout()
   }
 
   @objc private func togglePlayback() {
