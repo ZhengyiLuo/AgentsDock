@@ -7,8 +7,10 @@ import { TranscriptScrollGuard } from './TranscriptHorizontalScroll'
 
 type Pan = ReturnType<typeof Gesture.Pan>
 
-function HorizontalScrollGuard({ pan, children }: { pan: Pan; children: ReactElement }) {
-  const native = useMemo(() => Gesture.Native().blocksExternalGesture(pan), [pan])
+function ScrollGuard({ pan, axis, children }: { pan: Pan; axis: 'vertical' | 'horizontal'; children: ReactElement }) {
+  const native = useMemo(() => axis === 'vertical'
+    ? Gesture.Native().simultaneousWithExternalGesture(pan)
+    : Gesture.Native().blocksExternalGesture(pan), [pan, axis])
   return <GestureDetector gesture={native}>{children}</GestureDetector>
 }
 
@@ -53,9 +55,8 @@ export function WorkspaceTranscriptSwipe({ index, count, onStep, style, children
       const direction = workspaceSwipeStep(event.translationX, event.translationY, event.velocityX)
       if (direction && index + direction >= 0 && index + direction < count) runOnJS(switchChat)(direction)
     }), [count, enabled, index, start, switchChat])
-  const guardScroll = useCallback((scroll: ReactElement) => enabled
-    ? <HorizontalScrollGuard pan={pan}>{scroll}</HorizontalScrollGuard>
-    : scroll, [enabled, pan])
+  const guardScroll = useCallback((scroll: ReactElement, axis: 'vertical' | 'horizontal') =>
+    <ScrollGuard pan={pan} axis={axis}>{scroll}</ScrollGuard>, [pan])
   return <TranscriptScrollGuard.Provider value={guardScroll}>
     <GestureDetector gesture={pan}>
       <View collapsable={false} testID="workspace-transcript-swipe" style={style}>{children}</View>

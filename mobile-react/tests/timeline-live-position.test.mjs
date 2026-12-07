@@ -12,7 +12,7 @@ test('the Codex status sheet and server updates preserve the current reading pos
   await mkdir(path.dirname(outfile), { recursive: true })
   const mocks = {
     '@shopify/flash-list': "export function FlashList(props){ globalThis.timelineNativeProps = props; return globalThis.timelineReact.createElement('List', props) }",
-    'react-native': "export const Keyboard={},Platform={OS:'ios'},Pressable='Button',View='View',StyleSheet={create:x=>x};",
+    'react-native': "export const Keyboard={},Platform={OS:'ios'},Pressable='Button',View='View',ScrollView='ScrollView',StyleSheet={create:x=>x};",
     'lucide-react-native': "export const ArrowUp='Up',ArrowDown='Down',RefreshCw='Refresh';",
     '../store/useAppStore': 'export const useAppStore=select=>select(globalThis.timelineStore);',
     '../theme': 'export const radius={},spacing={},usePalette=()=>({});',

@@ -12,6 +12,7 @@ import { radius, spacing, usePalette } from '../theme'
 import { Text } from './AppText'
 import { Loading } from './ui'
 import { TimelineRowView } from './TimelineRows'
+import { TranscriptVerticalScroll } from './TranscriptHorizontalScroll'
 
 const TOP_LOAD_TRIGGER = 140
 // FlashList's iOS default is 250. Keeping the default-sized render window
@@ -686,6 +687,7 @@ export function Timeline({ ref, holdPosition, sessionId, panelLayout, panelCover
       <FlashList
         key={timelineScope}
         ref={list}
+        renderScrollComponent={TranscriptVerticalScroll}
         style={waitingForBookmark ? styles.positioning : undefined}
         accessibilityElementsHidden={waitingForBookmark}
         importantForAccessibility={waitingForBookmark ? 'no-hide-descendants' : 'auto'}
