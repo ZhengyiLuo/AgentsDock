@@ -144,6 +144,11 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
     }
   }
 
+  public override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    setNeedsLayout()
+  }
+
   public override func layoutSubviews() {
     super.layoutSubviews()
     videoScrollView.frame = bounds
@@ -156,12 +161,13 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
     }
     playerLayer.frame = videoContentView.bounds
 
-    let horizontalInset: CGFloat = 14
+    let leftInset = safeAreaInsets.left + 14
+    let rightInset = safeAreaInsets.right + 14
     let controlsHeight: CGFloat = 58
-    let bottomInset: CGFloat = 14
-    let availableWidth = max(0, bounds.width - horizontalInset * 2)
+    let bottomInset = safeAreaInsets.bottom + 14
+    let availableWidth = max(0, bounds.width - leftInset - rightInset)
     controlsView.frame = CGRect(
-      x: horizontalInset,
+      x: leftInset,
       y: max(0, bounds.height - controlsHeight - bottomInset),
       width: availableWidth,
       height: controlsHeight
@@ -186,11 +192,11 @@ public final class AgentsDockNativeVideoView: ExpoView, UIScrollViewDelegate {
     let zoomButtonWidth: CGFloat = 42
     let zoomResetWidth: CGFloat = 48
     let zoomWidth = zoomButtonWidth * 2 + zoomResetWidth
-    zoomControlsView.isHidden = bounds.width < zoomWidth + 28
+    zoomControlsView.isHidden = availableWidth < zoomWidth
     zoomControlsView.frame = CGRect(
-      x: max(14, bounds.width - zoomWidth - 14),
-      y: 14,
-      width: min(zoomWidth, max(0, bounds.width - 28)),
+      x: max(leftInset, bounds.width - zoomWidth - rightInset),
+      y: safeAreaInsets.top + 14,
+      width: min(zoomWidth, availableWidth),
       height: 44
     )
     zoomOutButton.frame = CGRect(x: 0, y: 0, width: zoomButtonWidth, height: 44)
