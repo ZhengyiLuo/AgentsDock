@@ -10,8 +10,23 @@ The new server accepts signed npm updates to newer versions across channels and
 continues to reject automatic downgrades. Existing history and connection
 credentials are retained by the normal managed installer.
 
-Signed-package preparation and real upgrade acceptance are pending. In
-particular, the update entry point in an already-installed beta app must be
-verified separately from the corrected app's behavior. Final release notes must
-state any required migration action and the actual validation limits before
-publication. See the [preparation plan](RELEASE_1.0.14_PLAN.md).
+For affected older named servers moving from Beta to Stable, install the new
+desktop app once from the direct download, keeping the existing server,
+connection profiles and chat data. Open the new app and connect to the server;
+it will prepare the signed server update and wait for current work to finish.
+The old beta.13 app's server-first automatic update cannot perform this
+transition, and its settings do not expose a separate server-update action.
+
+The signed and notarized Mac candidate, build 1287, was exercised against an
+unchanged named beta.13 server using the retained app profile. Real Codex and
+Claude tasks finished, each queued follow-up ran once, and the server updated
+through the signed bridge. Both native session identities, prior history and
+context remained available after the upgrade and after quitting and reopening
+the app. This validates the one-time direct-install route, not automatic
+replacement by the old beta app.
+
+The candidate remains unpublished. An additional Linux limitation was observed:
+the safe-restart check can report an unknown tmux process owner when an isolated
+tmux daemon has no sessions. It did not prevent the tested managed upgrade, but
+normal safe-restart acceptance is not claimed. See the
+[preparation plan](RELEASE_1.0.14_PLAN.md) for the remaining checks.

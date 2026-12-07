@@ -4,7 +4,9 @@
 
 - Older named servers accepted a paired npm update across channels but failed during activation. The corrected desktop selects their existing signed bridge before admission. Split services and same-channel updates retain the npm route.
 - Corrected runners allow a newer signed npm version across channels without admitting downgrades, equal versions or a mismatched signed track. Regression cases reproduce the failure against the previous source; focused server and coordinator tests, TypeScript checks and production compilation pass.
-- Register a new 1.0.14 candidate from the frozen 1.0.13 source plus this correction, preserving the earlier candidate and evidence. Signed-package and real-app acceptance remain pending, including the server-first entry point in the already-installed beta app. No release is claimed by this source change.
+- Register a new 1.0.14 candidate from the frozen 1.0.13 source plus this correction, preserving the earlier candidate and evidence. Signed runtime/bridge, matched CLI and cross-platform desktop build 1287 are prepared; no public release or npm tag change is claimed.
+- The actual signed Mac candidate upgraded an unchanged named beta.13 server after real Codex and Claude work drained. Their queued messages ran once, and native session identities, observed prior history and context survived upgrade and app quit/reopen. Affected old beta apps require one direct installation of the new desktop first; their server-first automatic entry point cannot apply the correction before that app is installed.
+- Keep the remaining native recovery checks separate from this successful upgrade. An empty isolated Linux tmux daemon also produces a false unknown-owner diagnostic in the safe-restart check; normal safe-restart acceptance is not claimed. The [candidate plan](RELEASE_1.0.14_PLAN.md) records these limits.
 
 ## 2026-12-06 — Register the unpublished 1.0.13 stable candidate
 

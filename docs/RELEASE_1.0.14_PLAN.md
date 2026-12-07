@@ -47,3 +47,34 @@ for new artifacts.
 Publication remains gated on these results and the direct/npm release checks.
 Publish and verify accepted npm packages and the signed legacy bridge before
 exposing the desktop feed. No mobile build is included.
+
+## Prepared candidate and observed boundaries
+
+- Frozen product source: `6080d78ebc68f37dbfcf7209dea4d52e26fee324`;
+  desktop build 1287. The signed npm runtime, matched short CLI and legacy
+  bridge are prepared. Source CI, all server shards and native CLI lifecycle
+  checks passed. All four desktop platforms passed preparation, including
+  Developer ID signing and notarization on macOS. Windows remains unsigned
+  under the existing distribution policy. No public feed or npm tag changed.
+- The actual signed Mac app upgraded an unchanged named beta.13 server through
+  the production client/server boundary. The old failed cross-channel update
+  record was retained. Two real provider tasks and two queued messages completed
+  before activation; both native session identities and the complete observed
+  history prefixes were preserved. Both providers recalled their earlier
+  context after upgrade and after native quit/reopen. The installed runtime's
+  139 files matched the signed legacy archive; the installer's documented
+  executable-mode adjustment was checked separately.
+- The isolated distribution fixture served only the exact signed archive,
+  descriptor and signature. It did not substitute a signature, relax the
+  production verifier or establish that these files are publicly available.
+- The old beta.13 app cannot use its automatic server-first transition for an
+  affected named server. Its separate server controls are hidden. The verified
+  migration is a one-time direct installation of the new desktop app with the
+  retained profile, followed by its automatic signed server bridge.
+- A separate Linux safe-restart diagnostic reports an unknown tmux cgroup for
+  a live isolated daemon with no sessions. The managed update completed, but
+  the strict general restart-idle check did not pass. Preserve that result;
+  do not describe this candidate as having passed normal safe-restart acceptance.
+- Exact-candidate hosted legacy-upgrade, failure-recovery and Linux rollback
+  checks are pending. Their receipts must refer to this candidate's bytes;
+  previous-version results do not close these gates.
