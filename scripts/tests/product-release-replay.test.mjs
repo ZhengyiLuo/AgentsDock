@@ -889,3 +889,12 @@ test('stable 1.0.13 replay admits only the reviewed incumbents', () => {
   for (const version of ['1.0.10', '1.0.12', '1.0.12-beta.12', '1.0.13']) assert.throws(() => replayBaselineMetadata(version, '1.0.13', true))
   assert.throws(() => replayBaselineMetadata('1.0.12-beta.13', '1.0.13', false))
 })
+
+
+test('stable 1.0.14 replay admits only the reviewed incumbents', () => {
+  for (const version of ['1.0.6', '1.0.11', '1.0.12-beta.6', '1.0.12-beta.13']) {
+    assert.equal(replayBaselineMetadata(version, '1.0.14', true).track, version.includes('-') ? 'beta' : 'stable')
+  }
+  for (const version of ['1.0.10', '1.0.12', '1.0.12-beta.12', '1.0.14']) assert.throws(() => replayBaselineMetadata(version, '1.0.14', true))
+  assert.throws(() => replayBaselineMetadata('1.0.12-beta.13', '1.0.14', false))
+})

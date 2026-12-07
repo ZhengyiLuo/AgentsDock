@@ -470,7 +470,16 @@ export class CoordinatedUpdateManager {
         }
         connection.assertCurrent()
         try {
-          status = await connection.client.ensureServerUpdate(plan.envelope, target)
+          // Named/legacy-layout runners through 1.0.13 accept a cross-track
+          // npm reservation, then reject it asynchronously during activation.
+          // Their signed legacy route already supports this transition. Select
+          // it before admission so old servers need no manual repair first.
+          // Split services use a prepared receipt and do not have this defect.
+          const legacyNpmChannelGuard = !components && compareReleaseVersions(currentVersion, '1.0.13') <= 0
+            && (currentVersion.includes('-') ? 'beta' : 'stable') !== manifest.track
+          status = legacyNpmChannelGuard
+            ? await this.bridge(connection, health, manifest, target, () => { operationOwned = true })
+            : await connection.client.ensureServerUpdate(plan.envelope, target)
         } catch (error) {
           if (isLegacyChannelConflict(error)) {
             // Old ensure handlers rejected a channel change that their manual

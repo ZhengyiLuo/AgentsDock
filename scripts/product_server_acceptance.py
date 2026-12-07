@@ -96,7 +96,7 @@ STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256 = "1bdb273aebcaf84316386f99e618f4c4b
 NPM_BASELINE_VERSIONS = {"stable108": "1.0.8", "beta1085": "1.0.8-beta.5", "beta1101": "1.0.10-beta.1", "stable109": "1.0.9", "stable110": "1.0.10", "beta11112": "1.0.11-beta.12", "stable111": "1.0.11", "beta1121": "1.0.12-beta.1", "beta1122": "1.0.12-beta.2", "beta1124": "1.0.12-beta.4", "beta1126": "1.0.12-beta.6", "beta11212": "1.0.12-beta.12", "beta11213": "1.0.12-beta.13"}
 NPM_BASELINE_TARGETS = {"stable108": ("1.0.9",), "beta1085": ("1.0.9",),
                         "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-                        "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "beta11213": ("1.0.13",), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13")}
+                        "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "beta11213": ("1.0.13", "1.0.14"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14")}
 ROLLBACK_STAGES = {"preflight", "start-request", "observe-rollback", "rollback-proof", "preservation",
                    "retry-request", "retry-health", "retry-completion", "retry-verification"}
 
@@ -1485,7 +1485,7 @@ def root_normalization_contract(bundle: Path, receipt: dict) -> str:
                 installers.append(stream.read(2 * 1024 * 1024 + 1))
     # Bind each release to its reviewed whole installer; never relabel new
     # inventory bytes as a frozen historical beta or stable release.
-    expected_hash = (STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.13"
+    expected_hash = (STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.13", "1.0.14"}
                      else BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.12-beta.12", "1.0.12-beta.13"}
                      else BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.11"
                      else BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12"}

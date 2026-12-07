@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-07 — Prepare the stable channel-transition correction
+
+- Older named servers accepted a paired npm update across channels but failed during activation. The corrected desktop selects their existing signed bridge before admission. Split services and same-channel updates retain the npm route.
+- Corrected runners allow a newer signed npm version across channels without admitting downgrades, equal versions or a mismatched signed track. Regression cases reproduce the failure against the previous source; focused server and coordinator tests, TypeScript checks and production compilation pass.
+- Register a new 1.0.14 candidate from the frozen 1.0.13 source plus this correction, preserving the earlier candidate and evidence. Signed-package and real-app acceptance remain pending, including the server-first entry point in the already-installed beta app. No release is claimed by this source change.
+
 ## 2026-12-06 — Register the unpublished 1.0.13 stable candidate
 
 - Set the matched server and CLI preparation version to 1.0.13. Register isolated upgrade rehearsals from stable 1.0.11 and independently verified beta.13, retaining legacy and beta.6 coverage and all historical artifact pins. Saved Stable/Beta preferences remain unchanged during the stable upgrade.

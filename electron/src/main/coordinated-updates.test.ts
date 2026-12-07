@@ -950,6 +950,47 @@ describe('coordinated app/server reconciliation (mocked server boundary)', () =>
     expect(f.manager.status()[0]).toMatchObject({ phase: 'current', message: 'Server is up to date.' })
     expect(f.clients.a.ensureServerUpdate).not.toHaveBeenCalled()
   })
+  it.each([
+    ['1.0.12-beta.13', '1.0.14'],
+    ['1.0.11', '1.0.14-beta.1']
+  ])('bridges the affected legacy npm runner from %s to %s before it can fail activation', async (current, version) => {
+    const f = fixture()
+    const track = version.includes('-') ? 'beta' : 'stable'
+    f.clients.a.health.mockResolvedValue(health('a', { server_version: current }))
+    f.clients.a.serverUpdateStatus.mockResolvedValue({ phase: 'failed', current_version: current,
+      target_version: '1.0.13', message: 'automatic npm updates cannot change release channels',
+      server_identity: 'server-a', server_instance_id: 'boot-a' })
+    f.clients.a.startServerUpdate.mockResolvedValue({ phase: 'pending', current_version: current,
+      target_version: version, track, schedule_id: 'bridge-schedule',
+      server_identity: 'server-a', server_instance_id: 'boot-a' })
+    await f.manager.resume(signed(version), version)
+    expect(f.clients.a.ensureServerUpdate).not.toHaveBeenCalled()
+    expect(f.clients.a.startServerUpdate).toHaveBeenCalledExactlyOnceWith(version, track, true,
+      { expected_server_identity: 'server-a', expected_server_instance_id: 'boot-a' })
+    expect(f.manager.status()[0]).toMatchObject({ phase: 'pending', operationOwned: true })
+    // Reconciliation joins the bridge; it neither creates another reservation
+    // nor switches back to the known-broken npm activation path.
+    f.clients.a.serverUpdateStatus.mockResolvedValue(await f.clients.a.startServerUpdate.mock.results[0].value)
+    await f.manager.reconcileAll()
+    expect(f.clients.a.startServerUpdate).toHaveBeenCalledOnce()
+    expect(f.clients.a.ensureServerUpdate).not.toHaveBeenCalled()
+    expect(f.clients.a.cancelServerUpdate).not.toHaveBeenCalled()
+    expect(f.clients.a.restartServer).not.toHaveBeenCalled()
+  })
+  it.each([
+    health('a', { server_version: '1.0.14' }),
+    splitHealth('1.0.12-beta.13', '1.0.12-beta.13'),
+    health('a', { server_version: '1.0.11' })
+  ])('keeps npm for corrected runners, split services and same-track updates', async current => {
+    const f = fixture()
+    const version = current.server_version === '1.0.14' ? '1.0.15-beta.1' : '1.0.14'
+    f.clients.a.health.mockResolvedValue(current)
+    f.clients.a.ensureServerUpdate.mockResolvedValue({ phase: 'pending', current_version: current.server_version!,
+      target_version: version, server_identity: 'server-a', server_instance_id: 'boot-a' })
+    await f.manager.resume(signed(version), version)
+    expect(f.clients.a.ensureServerUpdate).toHaveBeenCalledOnce()
+    expect(f.clients.a.startServerUpdate).not.toHaveBeenCalled()
+  })
   it('does not substitute another route for an unstructured server rejection', async () => {
     const f = fixture()
     f.clients.a.ensureServerUpdate.mockRejectedValue(new ServerError(409, 'Server channel must be preserved.'))

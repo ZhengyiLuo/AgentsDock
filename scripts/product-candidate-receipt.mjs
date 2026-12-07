@@ -19,9 +19,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // Stable support is deliberately scoped to this reviewed release, not an
 // authorization to turn arbitrary stable packages into production acceptance.
 export function candidateTrack(version) {
-  if (version === '1.0.9' || version === '1.0.10' || version === '1.0.11' || version === '1.0.12' || version === '1.0.13') return 'stable'
+  if (version === '1.0.9' || version === '1.0.10' || version === '1.0.11' || version === '1.0.12' || version === '1.0.13' || version === '1.0.14') return 'stable'
   assert(typeof version === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-beta\.[1-9]\d*$/.test(version),
-    'Candidate rehearsal requires a numbered beta or reviewed stable 1.0.9/1.0.10/1.0.11/1.0.12/1.0.13')
+    'Candidate rehearsal requires a numbered beta or reviewed stable 1.0.9/1.0.10/1.0.11/1.0.12/1.0.13/1.0.14')
   return 'beta'
 }
 
@@ -79,8 +79,8 @@ const BETA11212_BASELINE = Object.freeze({
 })
 
 export function candidateBaselineProfile(name, candidateVersion) {
-  if (candidateVersion === '1.0.13') {
-    assert(Object.hasOwn(STABLE113_BASELINES, name), 'Unknown stable 1.0.13 baseline profile')
+  if (candidateVersion === '1.0.13' || candidateVersion === '1.0.14') {
+    assert(Object.hasOwn(STABLE113_BASELINES, name), 'Unknown reviewed stable baseline profile')
     return STABLE113_BASELINES[name]
   }
   if (candidateVersion === '1.0.12-beta.13' && name === 'beta11212') return BETA11212_BASELINE
