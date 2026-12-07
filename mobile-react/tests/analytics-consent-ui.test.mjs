@@ -13,6 +13,17 @@ const iosAnalytics = fs.readFileSync(path.resolve('src/lib/analytics.ios.ts'), '
 const analyticsPayload = fs.readFileSync(path.resolve('src/lib/analytics-payload.ts'), 'utf8')
 const policy = fs.readFileSync(path.resolve('../website/privacy.html'), 'utf8')
 
+test('privacy policy discloses push processors, payload, and offline revocation limits', () => {
+  for (const service of ['Expo Push Service', 'APNs', 'FCM']) assert.ok(policy.includes(service))
+  assert.match(policy, /chat title, a fixed localized completion sentence, a push token/)
+  assert.match(policy, /does not include conversation bodies, files, server URLs, server access tokens, or Agent credentials/)
+  assert.match(policy, /does not itself immediately remove a subscription from an offline server/)
+  assert.match(policy, /60 days without renewal/)
+  assert.match(policy, /Pending deliveries expire after 24 hours/)
+  assert.match(policy, /does not erase notifications already delivered/)
+  assert.doesNotMatch(policy, /your chats, files, terminals, and credentials stay on infrastructure you control/)
+})
+
 test('iOS opens without analytics UI while Android retains its opt-out control', () => {
   assert.match(app, /<AppShell \/>/)
   assert.doesNotMatch(app, /AnalyticsConsentDialog|analyticsConsentResolved/)

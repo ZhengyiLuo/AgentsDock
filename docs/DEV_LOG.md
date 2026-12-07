@@ -12,6 +12,10 @@
   guards passed on the integrated source.
 - Production APNs credential verification, signed native acceptance, upload and
   Apple processing remain pending. This preparation is not an available release.
+- Update the source privacy policy to describe Expo/APNs/FCM completion payloads,
+  lock-screen previews, subscription retention, and offline revocation limits.
+  Disclosure regression checks passed. Public website deployment and App Store
+  privacy-answer review remain separate pending release steps.
 
 ## 2026-12-05 — Align the main and side chat composers on Duo
 

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="AgentsDock privacy policy — a self-hosted research workspace for Claude Code and Codex. Your agents, credentials, and data stay on infrastructure you control." />
+    <meta name="description" content="AgentsDock privacy policy — how our self-hosted workspace handles local data, optional mobile push notifications, and third-party services." />
     <meta name="theme-color" content="#0d1013" />
     <meta name="robots" content="index,follow" />
     <title>Privacy Policy · AgentsDock</title>
@@ -31,15 +31,15 @@
       <article class="legal">
         <p class="section-kicker">Legal</p>
         <h1>Privacy Policy</h1>
-        <p class="legal-meta">Last updated: October 28, 2026</p>
+        <p class="legal-meta">Last updated: December 6, 2026</p>
 
-        <p class="legal-lead">AgentsDock is a <strong>self-hosted</strong> workspace. You run your own AgentsDock server, and your chats, files, terminals, and credentials stay on infrastructure you control. This policy explains what the AgentsDock apps (macOS, Windows, Linux, iOS, iPadOS, and Android) do and do not collect.</p>
+        <p class="legal-lead">AgentsDock is a <strong>self-hosted</strong> workspace. You run your own AgentsDock server to store your chats, files, terminals, and credentials. Features that use external services, including AI providers and optional mobile push notifications, transmit the information described below. This policy explains what the AgentsDock apps (macOS, Windows, Linux, iOS, iPadOS, and Android) do and do not collect.</p>
 
         <h2>1. Who we are</h2>
         <p>AgentsDock ("AgentsDock", "we", "us") provides desktop and mobile client applications that connect to an <strong>AgentsDock server that you install and operate yourself</strong>. Because the server runs on your own machine or cluster, you are the controller of the content you create with it.</p>
 
         <h2>2. Information the app does not collect</h2>
-        <p>The AgentsDock client apps are designed to minimize data collection. We do <strong>not</strong> operate a cloud backend that receives your content, and specifically we do not collect, transmit to us, sell, or share:</p>
+        <p>The AgentsDock client apps are designed to minimize data collection. We do <strong>not</strong> operate a hosted chat-storage backend or sell your content. The following information is exchanged with your own server, rather than uploaded to an AgentsDock-operated chat-storage service:</p>
         <ul>
           <li>Your chat messages, prompts, or agent responses;</li>
           <li>Your source code, files, media, or command output;</li>
@@ -47,6 +47,7 @@
           <li>Your terminal sessions or scheduled jobs.</li>
         </ul>
         <p>This content is stored on the AgentsDock server you run (by default under <code>~/.agentsdock</code>) and is exchanged directly between the app and your server over a network connection you configure, such as your local network or Tailscale.</p>
+        <p>This does not mean all features are local-only: AI-provider requests and mobile push delivery use third-party services as described below. In particular, a chat title may contain personal or sensitive information and is included in completion push notifications.</p>
 
         <h2>3. Information stored on your device</h2>
         <p>To connect to your server, the app stores configuration locally on your device, including your <strong>server URL</strong> and, where applicable, an <strong>access token</strong> (kept in the operating system's secure storage, such as the Apple Keychain). This information stays on your device and is used only to reach the server you specify. You can remove saved server profiles and credentials in the app. Uninstall behavior varies by platform: desktop app data and operating-system secure storage, including Keychain entries, may remain until you clear them through the applicable operating-system controls.</p>
@@ -58,9 +59,12 @@
         <ul>
           <li><strong>AI model providers.</strong> Your AgentsDock server runs command-line agents such as Claude Code and Codex using API keys you provide. When an agent runs, your server sends requests directly to that provider (for example, Anthropic or OpenAI) under your own account. AgentsDock does not proxy, resell, or observe these requests. See the applicable provider's privacy policy.</li>
           <li><strong>Apple.</strong> If you install the app from the App Store or TestFlight, Apple may collect information related to distribution, and any crash diagnostics you choose to share are handled by Apple under Apple's privacy policy.</li>
+          <li><strong>Expo, Apple Push Notification service (APNs), and Firebase Cloud Messaging (FCM).</strong> When you allow mobile notifications and connect to a compatible server, the app registers a device push token, saved-server profile identifier, server identity, and selected language with that server. After a successful task, your server sends a notification through Expo Push Service to APNs on iOS or FCM on Android. The delivery payload includes the chat title, a fixed localized completion sentence, a push token, and chat, profile, server, and notification identifiers used to open the right chat and reduce duplicates. It does not include conversation bodies, files, server URLs, server access tokens, or Agent credentials. These services may process network metadata and retain delivery information under their own policies. See <a href="https://expo.dev/privacy" target="_blank" rel="noopener">Expo's Privacy Policy</a>, <a href="https://www.apple.com/legal/privacy/" target="_blank" rel="noopener">Apple's Privacy Policy</a>, and <a href="https://firebase.google.com/support/privacy" target="_blank" rel="noopener">Firebase's privacy information</a>.</li>
           <li><strong>Mixpanel.</strong> The macOS, Windows, and Linux apps send the limited product-interaction events described below to Mixpanel, tagged with an anonymous, non-identifying per-installation identifier, unless you turn usage analytics off in Settings. The Android app sends the same events with no such identifier. The iOS and iPadOS apps do not send events to Mixpanel. See <a href="https://mixpanel.com/legal/privacy-policy/" target="_blank" rel="noopener">Mixpanel's Privacy Policy</a>.</li>
           <li><strong>Google Analytics.</strong> Our marketing website uses Google Analytics as described below. Google Analytics does not run inside the AgentsDock apps. See <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a>.</li>
         </ul>
+
+        <p>You can disable mobile notifications in your operating system's Settings. Disabling OS notifications suppresses their presentation; it does not itself immediately remove a subscription from an offline server. When the app next connects and detects denied permission, it attempts to revoke the subscription. Removing a saved server also attempts revocation. If that server cannot be reached, delivery attempts may continue until revocation succeeds or the subscription expires. Notification previews can reveal the chat title on a lock screen; use your operating system's preview controls if you do not want it displayed there.</p>
 
         <h2>5. Analytics and tracking</h2>
         <p>The AgentsDock <strong>apps</strong> do not include third-party advertising SDKs, do not track you across other apps or websites, and do not sell personal data.</p>
@@ -75,10 +79,11 @@
 
         <h2>6. Data retention and deletion</h2>
         <p>Because your content lives on your own server, you control its retention. You can delete chats, files, and jobs from within the app, and you can remove all stored server state by deleting the server's data directory (by default <code>~/.agentsdock</code>). Client connection settings and credentials can be removed in the app. Uninstalling alone may not clear desktop app data or operating-system secure storage, so complete client-data removal may also require clearing those stores through your operating system.</p>
+        <p>Your server stores push subscriptions and pending deliveries in a separate local database. A subscription expires after 60 days without renewal. Pending deliveries expire after 24 hours, and the delivery queue is bounded. The server removes expired records during its registration or delivery maintenance; an offline server can retain database files until it runs again or you delete them. Revoking a subscription removes its queued deliveries from that server. It does not erase notifications already delivered to a device or records retained by third-party push services.</p>
         <p>Mixpanel events from the macOS, Windows, Linux, and Android apps are managed under our Mixpanel project's retention controls and retained only while needed to measure feature-adoption and platform-reliability trends. We periodically review that need and delete analytics when they are no longer needed. Turning analytics off stops future events from that app but does not by itself delete event records already received. On macOS, Windows, and Linux, events carry an anonymous per-installation identifier that lets us associate an installation's events with each other, but not with your identity, account, or content; on Android, events carry no such identifier and generally cannot be associated by installation.</p>
 
         <h2>7. Security</h2>
-        <p>We recommend running your AgentsDock server over a private network or an encrypted connection such as Tailscale, enabling server authentication, and keeping your device and server operating systems up to date. No method of transmission or storage is completely secure, but the self-hosted design keeps your data within your own environment.</p>
+        <p>We recommend running your AgentsDock server over a private network or an encrypted connection such as Tailscale, enabling server authentication, and keeping your device and server operating systems up to date. Push delivery from your server to Expo uses HTTPS. No method of transmission or storage is completely secure. The self-hosted design gives you control of your server's stored content, while features that use external services remain subject to those services' security and privacy practices.</p>
 
         <h2>8. Children</h2>
         <p>AgentsDock is a developer and research tool and is not directed to children under the age of 13, and we do not knowingly collect personal information from children.</p>
