@@ -1,5 +1,19 @@
 # Public development log
 
+## 2026-12-08 - Codex connection selection
+
+- Selecting the current Codex connection keeps the native thread and applies
+  model and reasoning changes to the next turn. Older chats with an equivalent
+  saved selection recover without a connection-switch notice. An unfinished
+  child-thread restore remains available for recovery independently.
+- Reproduced the duplicate Codex notice in the packaged 1.0.14 desktop app.
+  Verified the production Electron renderer, preload and IPC against both
+  1.0.14 and the corrected AgentsServer in isolated offscreen sessions.
+  A disposable native Codex thread resumed with the same ID. Reopening
+  the chat and repeatedly choosing its active connection kept the banner
+  hidden. A real selection change during a simulated busy turn showed its
+  destination, and switching back canceled it over authenticated HTTP.
+
 ## 2026-12-06 - Android notification candidate verification
 
 - Rebuilt the current notification source as an ARM64 sideload Debug Dev APK

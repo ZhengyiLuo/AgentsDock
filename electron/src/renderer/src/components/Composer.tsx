@@ -1981,6 +1981,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
     }
   }
   if (!session) return <div className="composer disabled"><span>{t("ui.Composer.Composer.select_or_create_a_chat_to_begin_3a0c22a")}</span></div>
+  const pendingChange = pendingCodexChangeLabel(session)
   return (
     <div className="composer-dock">
       {(!window.agentsDock.sharedChat || activeInboundDeliveryKind === 'unknown') && <div className="composer-context-row">
@@ -2396,7 +2397,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
           ? useAppStore.getState().revokeAgentRoute(selectedId, routeId, revision)
           : Promise.resolve(false)}
       />}
-      {!window.agentsDock.sharedChat && <PendingCodexEndpoint key={`${activeProfileId}:${profileGeneration}:${session.id}`} session={session} disabled={writeDisabled || running || admitting} />}
+      {!window.agentsDock.sharedChat && pendingChange && <PendingCodexEndpoint label={pendingChange} key={`${activeProfileId}:${profileGeneration}:${session.id}`} session={session} disabled={writeDisabled || running || admitting} />}
       <fieldset className="composer-bar composer-write-controls" disabled={writeDisabled}>
         <div className="composer-secondary-controls">
           <DropdownMenu.Root>
@@ -2424,7 +2425,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
               })
             }}
           />}
-          {!window.agentsDock.sharedChat && <BackendMenu session={session} running={running} admitting={admitting} />}
+          {!window.agentsDock.sharedChat && <BackendMenu session={session} running={running} admitting={admitting} pendingChange={pendingChange} />}
           <RuntimeMenu
             session={session}
             running={running}
@@ -3571,22 +3572,73 @@ function RuntimeMenu({
   )
 }
 
-function PendingCodexEndpoint({ session, disabled }: { session: Session; disabled: boolean }) {
+function pendingCodexChangeLabel(session: Session): string | null {
+  const control = session.codex_provider_control
+  if (session.backend !== 'codex' || !control?.pending) return null
+
+  const active = control.active_base_url || backendLabel('codex', control.active_provider)
+  const requested = control.requested_base_url || backendLabel('codex', control.requested_provider)
+  if (control.active_provider !== control.requested_provider
+    || (control.active_base_url && control.requested_base_url && control.active_base_url !== control.requested_base_url)) {
+    return t('codexProvider.switchStatus', { active, requested })
+  }
+
+  // Older servers also report pending for unchanged selections and next-turn settings.
+  // A custom URL alone does not identify the connection: its credentials can rotate.
+  const changes: string[] = []
+  if (control.active_provider === 'custom') {
+    const activeRevision = session.codex_provider_catalog?.credential_id
+    const requestedRevision = control.requested_catalog?.credential_id
+    if (control.active_base_url !== control.requested_base_url || (activeRevision && requestedRevision && activeRevision !== requestedRevision)) {
+      changes.push(t('codexProvider.connectionUpdate', { endpoint: active }))
+    } else if (!activeRevision || !requestedRevision) {
+      changes.push(t('codexProvider.settingsUpdate', { endpoint: active }))
+    }
+  }
+  if (control.requested_model !== undefined && (control.requested_model || null) !== (session.model || null)) {
+    changes.push(t('codexProvider.pendingModel', { value: control.requested_model || t('codexProvider.providerDefault') }))
+  }
+  if (control.requested_effort !== undefined && (control.requested_effort || null) !== (session.effort || null)) {
+    changes.push(t('codexProvider.pendingEffort', { value: control.requested_effort || t('codexProvider.providerDefault') }))
+  }
+  if (changes.length) return changes.join(' ')
+  if (control.active_provider === 'custom' || control.requested_model === undefined || control.requested_effort === undefined) {
+    // Custom bindings can require repair even when both public revisions match.
+    return t('codexProvider.settingsUpdate', { endpoint: active })
+  }
+  return null
+}
+
+const codexChangeWaitingReasons: Record<string, string> = {
+  background_terminals: 'commands',
+  preparing_context: 'preparingContext',
+  context_preparation_failed: 'contextPreparationFailed',
+  live_subagents: 'subagents',
+  active_goal: 'goal',
+  native_goal_active: 'goal',
+  side_question: 'sideChat',
+  turn_tasks: 'turn',
+  active_turn: 'turn',
+  native_thread_in_use: 'turn',
+  ownership_unverified: 'retry',
+  ownership_deadline: 'retry',
+  native_unsubscribe_incomplete: 'retry',
+  writer_release_failed: 'retry',
+  thread_list_unavailable: 'retry',
+  goal_state_unavailable: 'retry',
+  terminal_state_unavailable: 'retry',
+  maintenance: 'finishing',
+  runtime_borrowers: 'finishing',
+  runtime_borrowers_after_metadata: 'finishing',
+  runtime_borrowers_after_unsubscribe: 'finishing'
+}
+
+function PendingCodexEndpoint({ session, disabled, label }: { session: Session; disabled: boolean; label: string }) {
   useLocale()
   const [stoppingCommands, setStoppingCommands] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const control = session.codex_provider_control
-  if (session.backend !== 'codex' || !control?.pending) return null
-  const reason = control.pending_reason
-  const reasonKey = reason === 'background_terminals' ? 'commands'
-    : reason === 'preparing_context' ? 'preparingContext'
-    : reason === 'context_preparation_failed' ? 'contextPreparationFailed'
-    : reason === 'live_subagents' ? 'subagents'
-    : reason === 'active_goal' || reason === 'native_goal_active' ? 'goal'
-    : reason === 'side_question' ? 'sideChat'
-    : reason === 'turn_tasks' || reason === 'active_turn' || reason === 'native_thread_in_use' ? 'turn'
-    : reason === 'ownership_unverified' || reason === 'ownership_deadline' || reason === 'native_unsubscribe_incomplete' ? 'retry'
-    : 'finishing'
+  const reason = session.codex_provider_control?.pending_reason
+  const reasonKey = reason && codexChangeWaitingReasons[reason]
   const stopCommands = async () => {
     setStoppingCommands(true)
     setError(null)
@@ -3597,19 +3649,16 @@ function PendingCodexEndpoint({ session, disabled }: { session: Session; disable
     } finally { setStoppingCommands(false) }
   }
   return <div className="codex-endpoint-pending" role="status">
-    <span>{t('codexProvider.switchStatus', {
-      active: control.active_base_url || backendLabel('codex', control.active_provider),
-      requested: control.requested_base_url || backendLabel('codex', control.requested_provider)
-    })}</span>
-    <span>{t(`codexProvider.waiting.${reasonKey}`)}</span>
+    <span>{label}</span>
+    {reasonKey && <span>{t(`codexProvider.waiting.${reasonKey}`)}</span>}
     {reason === 'background_terminals' && <button type="button" disabled={disabled || stoppingCommands} onClick={() => void stopCommands()}>
-      {stoppingCommands ? t('codexProvider.stoppingCommands') : t('codexProvider.stopCommandsAndSwitch')}
+      {stoppingCommands ? t('codexProvider.stoppingCommands') : t('codexProvider.stopCommands')}
     </button>}
     {error && <span role="alert">{error}</span>}
   </div>
 }
 
-function BackendMenu({ session: activeSession, running, admitting }: { session: Session; running: boolean; admitting: boolean }) {
+function BackendMenu({ session: activeSession, running, admitting, pendingChange }: { session: Session; running: boolean; admitting: boolean; pendingChange: string | null }) {
   useLocale()
   const session = sessionRuntimeForNextTurn(activeSession)
   const healthRevision = useAppStore(state => queueShelfHealthContractRevision(state.health))
@@ -3641,11 +3690,8 @@ function BackendMenu({ session: activeSession, running, admitting }: { session: 
   const compactLabel = session.backend === 'codex' && activeProvider === 'custom'
     ? t('codexProvider.compactLabel')
     : providerLabel
-  const pending = session.codex_provider_control?.pending === true
-  const selectedChoice = pending
-    ? chatBackendChoice({ backend: session.backend, codex_provider: session.codex_provider_control!.requested_provider })
-    : chatBackendChoice(session)
-  const chip = <button className="backend-chip" title={title} aria-label={providerLabel} disabled={disabled}><BackendMark backend={session.backend} size={17} /><span>{compactLabel}</span>{pending && <span title={t('codexProvider.pending')} aria-label={t('codexProvider.pending')}> · {t('codexProvider.saved')}</span>}{!disabled && <ChevronDown size={12} />}</button>
+  const selectedChoice = chatBackendChoice(session)
+  const chip = <button className="backend-chip" title={title} aria-label={providerLabel} disabled={disabled}><BackendMark backend={session.backend} size={17} /><span>{compactLabel}</span>{pendingChange && <span title={pendingChange} aria-label={pendingChange}> · {t('codexProvider.saved')}</span>}{!disabled && <ChevronDown size={12} />}</button>
   if (disabled) return chip
   return <Tooltip.Provider delayDuration={250}><DropdownMenu.Root><DropdownMenu.Trigger asChild>{chip}</DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-content" side="top" align="start">{backends.map(choice => {
     const { backend, codex_provider, provider_connection } = chatBackendSelection(choice)
@@ -3668,7 +3714,7 @@ function BackendMenu({ session: activeSession, running, admitting }: { session: 
     </Tooltip.Root>
     return <DropdownMenu.CheckboxItem key={choice} className="menu-item" checked={selectedChoice === choice} onCheckedChange={() => {
       if (selectedChoice !== choice) void useAppStore.getState().updateSession(session.id, { backend, codex_provider, provider_connection, model: null, effort: null })
-      else if (pending) void useAppStore.getState().updateSession(session.id, { backend, codex_provider, provider_connection })
+      else if (pendingChange) void useAppStore.getState().updateSession(session.id, { backend, codex_provider, provider_connection })
     }}><BackendMark backend={backend} size={15} />{backendLabel(backend, provider_connection === 'custom' ? 'custom' : codex_provider)}</DropdownMenu.CheckboxItem>
   })}<DropdownMenu.Separator className="menu-separator" /><DropdownMenu.Item className="menu-item" onSelect={() => openAIProviderSettings()}><Plus size={15} />{t('connections.addAgent')}</DropdownMenu.Item></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></Tooltip.Provider>
 }
