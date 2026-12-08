@@ -792,3 +792,16 @@ test('stable 1.0.14 preserves saved tracks and beta.13 server-before-app orderin
   assert.throws(() => desktopJourney('1.0.14', '1.0.12-beta.12', 'beta11213'))
   assert.throws(() => desktopJourney('1.0.12-beta.13', '1.0.12-beta.13', 'beta11213'))
 })
+
+test('1.0.15-beta.1 exercises both incumbents with the subscribed track and server-first install', () => {
+  for (const [baseline, profile, initialTrack] of [
+    ['1.0.14', 'stable114', 'stable'],
+    ['1.0.12-beta.13', 'beta11213', 'beta'],
+  ]) {
+    assert.deepEqual(desktopJourney('1.0.15-beta.1', baseline, profile), {
+      initialTrack, installedTrack: 'beta', switchToBeta: initialTrack === 'stable',
+    })
+    assert.equal(requiresServerBeforeApp('1.0.15-beta.1', baseline, profile), true)
+  }
+  assert.throws(() => desktopJourney('1.0.15-beta.1', '1.0.11', 'stable111'))
+})

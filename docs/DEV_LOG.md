@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-08 — Prepare the next paired beta
+
+Register 1.0.15-beta.1 for isolated upgrade and rollback rehearsals. The macOS upgrade tests start from published stable 1.0.14 or beta 1.0.12-beta.13, and retain the legacy migration case. The stable subscriber opts into Beta before installing. Both current incumbents update the paired server before replacing the desktop app.
+
 ## 2026-12-07 — Publish 1.0.14 stable
 
 - Published [AgentsDock 1.0.14](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.14), desktop build 1287, from frozen product source `6080d78ebc68f37dbfcf7209dea4d52e26fee324`. The [desktop publication workflow](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/47767194230) reverified macOS, Windows x64, Linux x64 and Linux ARM64 before exposing the unchanged 16-asset set in both download repositories. macOS is signed and notarized; Windows remains unsigned under the existing policy.
