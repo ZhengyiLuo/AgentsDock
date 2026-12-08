@@ -1660,11 +1660,78 @@ describe('Composer', () => {
     render(<Composer />)
     await user.click(screen.getByTitle('Change Codex endpoint'))
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Codex' }))
-    await screen.findByLabelText('Selection saved. Applies when running work finishes.')
+    await screen.findByText('Using https://endpoint.example/v1. Switch to Codex pending.')
     expect(screen.getByTitle('Change Codex endpoint')).toHaveTextContent('Codex · Custom · Saved')
     expect(useAppStore.getState().activeSessionIds.has('chat-1')).toBe(true)
     await user.click(screen.getByTitle('Change Codex endpoint'))
     expect(screen.getByRole('menuitemcheckbox', { name: 'Codex' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('hides a legacy pending Codex selection when the endpoint, model and effort are already active', async () => {
+    const update = vi.fn()
+    window.agentsDock.sessions = { update } as unknown as AgentsDockAPI['sessions']
+    const session: Session = { id: 'chat-1', title: 'Chat', backend: 'codex', backend_locked: true,
+      model: 'gpt-6', effort: 'high', codex_provider_control: {
+        pending: true, pending_reason: 'writer_release_failed', active_provider: 'default', requested_provider: 'default',
+        active_base_url: null, requested_base_url: null, requested_model: 'gpt-6', requested_effort: 'high'
+      } }
+    useAppStore.setState({ sessions: [session] })
+    const user = userEvent.setup()
+    const { container } = render(<Composer />)
+    const chip = screen.getByTitle('Change Codex endpoint')
+    expect(chip).toHaveTextContent(/^Codex$/)
+    expect(container.querySelector('.codex-endpoint-pending')).toBeNull()
+    await user.click(chip)
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Codex', checked: true }))
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('shows the saved model and reasoning changes independently of the Codex endpoint', () => {
+    const session: Session = { id: 'chat-1', title: 'Chat', backend: 'codex', backend_locked: true,
+      model: 'previous', effort: 'high', codex_provider_control: {
+        pending: true, pending_reason: 'active_turn', active_provider: 'default', requested_provider: 'default',
+        active_base_url: null, requested_base_url: null, requested_model: 'next', requested_effort: null
+      } }
+    useAppStore.setState({ sessions: [session] })
+    const { container } = render(<Composer />)
+    expect(container.querySelector('.codex-endpoint-pending')).toHaveTextContent('Pending model change to next. Pending reasoning effort change to the provider default.')
+    expect(container.querySelector('.codex-endpoint-pending')).not.toHaveTextContent(/switch/i)
+    expect(container.querySelector('.runtime-chip')).toHaveTextContent('next')
+  })
+
+  it('keeps a same-URL custom connection update visible and retries a failed release from the checked endpoint', async () => {
+    const catalog = { configured: true, available: true, model: 'custom', base_url: 'https://endpoint.example/v1' }
+    const control: NonNullable<Session['codex_provider_control']> = { pending: true, pending_reason: 'writer_release_failed',
+      active_provider: 'custom', requested_provider: 'custom', active_base_url: catalog.base_url, requested_base_url: catalog.base_url,
+      requested_model: 'custom', requested_effort: null, requested_catalog: { ...catalog, credential_id: 'new-revision' } }
+    const session: Session = { id: 'chat-1', title: 'Chat', backend: 'codex', codex_provider: 'custom', backend_locked: true,
+      model: 'custom', effort: null, codex_provider_catalog: { ...catalog, credential_id: 'old-revision' }, codex_provider_control: control }
+    const update = vi.fn().mockResolvedValue({ ...session, codex_provider_control: { ...control, pending: false } })
+    window.agentsDock.sessions = { update } as unknown as AgentsDockAPI['sessions']
+    useAppStore.setState({ sessions: [session],
+      health: { ok: true, capabilities: { codex_provider_v1: { per_chat: true, per_chat_models: true } } },
+      runtimeCatalog: { backends: { codex: { models: [], efforts: [], custom_provider: catalog } } } })
+    const user = userEvent.setup()
+    const { container } = render(<Composer />)
+    expect(screen.getByText('Connection update pending for https://endpoint.example/v1.')).toBeVisible()
+    expect(screen.getByText(/select the endpoint again to retry/i)).toBeVisible()
+    const chip = screen.getByTitle('Change Codex endpoint')
+    expect(chip).toHaveTextContent('Codex · Custom · Saved')
+    await user.click(chip)
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Codex runtime · Custom endpoint', checked: true }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('chat-1', { backend: 'codex', codex_provider: 'custom', provider_connection: 'default' }))
+    await waitFor(() => expect(container.querySelector('.codex-endpoint-pending')).toBeNull())
+    expect(chip).toHaveTextContent(/^Codex · Custom$/)
+  })
+
+  it('retains a generic pending status when an old server omits custom credential revisions', () => {
+    const session: Session = { id: 'chat-1', title: 'Chat', backend: 'codex', codex_provider: 'custom', backend_locked: true,
+      codex_provider_control: { pending: true, active_provider: 'custom', requested_provider: 'custom',
+        active_base_url: 'https://endpoint.example/v1', requested_base_url: 'https://endpoint.example/v1' } }
+    useAppStore.setState({ sessions: [session] })
+    render(<Composer />)
+    expect(screen.getByText('Settings update pending for https://endpoint.example/v1.')).toBeVisible()
+    expect(screen.queryByText(/switch to .*pending/i)).not.toBeInTheDocument()
   })
 
   it('keeps the current Codex endpoint and displays the server error if switching fails', async () => {
