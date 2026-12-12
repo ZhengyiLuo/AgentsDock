@@ -2,8 +2,9 @@ import { useCallback, useEffect, useReducer, useRef, useState, type Ref } from '
 import { AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, KeyboardController, useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import { runOnJS } from 'react-native-reanimated'
+import { ChatKeyboardCoverageObserver, hasChatKeyboardCoverage } from '../../modules/agentsdock-layout-geometry/src'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { initialIOSKeyboardLifecycle, IOS_KEYBOARD_HIDE_FALLBACK_MS, reduceIOSKeyboardLifecycle } from '../lib/keyboard-lifecycle'
+import { initialIOSKeyboardLifecycle, iosChatKeyboardLayout, IOS_KEYBOARD_HIDE_FALLBACK_MS, reduceIOSKeyboardLifecycle } from '../lib/keyboard-lifecycle'
 import { usePalette } from '../theme'
 import { ChatHeader } from './ChatHeader'
 import type { WorkspaceHeaderActions } from './ChatWorkspaceHeader'
@@ -38,7 +39,9 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
   const inspectCodexControls = useCallback(() => { holdTimelinePosition.current = true }, [])
   const beginSend = useCallback(() => { holdTimelinePosition.current = false }, [])
   const [nonIOSKeyboardVisible, setNonIOSKeyboardVisible] = useState(() => Platform.OS !== 'ios' && KeyboardController.isVisible())
-  const [iosKeyboard, dispatchIOSKeyboard] = useReducer(reduceIOSKeyboardLifecycle, AppState.currentState === 'active', initialIOSKeyboardLifecycle)
+  const [iosLifecycle, dispatchIOSKeyboard] = useReducer(reduceIOSKeyboardLifecycle, AppState.currentState === 'active', initialIOSKeyboardLifecycle)
+  const [keyboardCoverage, setKeyboardCoverage] = useState<boolean | null>(() => hasChatKeyboardCoverage() ? false : null)
+  const iosKeyboard = iosChatKeyboardLayout(iosLifecycle, keyboardCoverage)
   const keyboardVisible = Platform.OS === 'ios' ? iosKeyboard.visible : nonIOSKeyboardVisible
   // During interactive iOS dismissal, `visible` clears at willHide while the
   // keyboard-avoidance frame remains active until didHide. Keep the composer
@@ -201,6 +204,7 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
             } : undefined} /> : null}
         </View>
       </KeyboardAvoidingView>
+      <ChatKeyboardCoverageObserver onChange={setKeyboardCoverage} />
     </View>
   )
   if (welcome) return content

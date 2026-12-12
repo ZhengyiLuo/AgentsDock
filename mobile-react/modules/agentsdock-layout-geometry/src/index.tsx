@@ -40,3 +40,42 @@ export function LayoutGeometryObserver({ onGeometryChange, testID = 'layout-geom
     onGeometryChange={onChange}
   /> : null
 }
+
+type KeyboardCoverageProps = ViewProps & {
+  onCoverageChange: (event: NativeSyntheticEvent<{ covered: boolean }>) => void
+}
+
+let coverageView: ComponentType<KeyboardCoverageProps> | null | undefined
+
+function keyboardCoverageView() {
+  if (Platform.OS !== 'ios') return null
+  if (coverageView === undefined) {
+    const name = 'AgentsDockLayoutGeometry'
+    const view = 'ChatKeyboardCoverageView'
+    const module = requireOptionalNativeModule<{ ViewPrototypes?: Record<string, object> }>(name)
+    coverageView = module?.ViewPrototypes?.[`${name}_${view}`]
+      ? requireNativeViewManager<KeyboardCoverageProps>(name, view)
+      : null
+  }
+  return coverageView
+}
+
+export function hasChatKeyboardCoverage(): boolean {
+  return keyboardCoverageView() != null
+}
+
+export function ChatKeyboardCoverageObserver({ onChange }: { onChange: (covered: boolean) => void }) {
+  const NativeCoverageView = keyboardCoverageView()
+  const report = useCallback((event: NativeSyntheticEvent<{ covered: boolean }>) => {
+    onChange(event.nativeEvent.covered)
+  }, [onChange])
+  return NativeCoverageView ? <NativeCoverageView
+    testID="chat-keyboard-coverage"
+    style={StyleSheet.absoluteFill}
+    pointerEvents="none"
+    accessible={false}
+    accessibilityElementsHidden
+    importantForAccessibility="no-hide-descendants"
+    onCoverageChange={report}
+  /> : null
+}

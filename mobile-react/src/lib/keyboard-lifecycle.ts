@@ -70,3 +70,10 @@ export function reduceIOSKeyboardLifecycle(
       return { ...state, avoidanceEnabled: false }
   }
 }
+
+/** Notifications describe animations; the window's layout guide describes occlusion. */
+export function iosChatKeyboardLayout(state: IOSKeyboardLifecycleState, covered: boolean | null) {
+  if (covered == null) return { visible: state.visible, avoidanceEnabled: state.avoidanceEnabled }
+  const avoidanceEnabled = state.appActive && covered
+  return { visible: avoidanceEnabled && !state.hideCompletionPending, avoidanceEnabled }
+}

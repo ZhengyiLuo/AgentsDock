@@ -1,4 +1,4 @@
-import { initialIOSKeyboardLifecycle, reduceIOSKeyboardLifecycle, type IOSKeyboardLifecycleEvent } from './keyboard-lifecycle'
+import { initialIOSKeyboardLifecycle, iosChatKeyboardLayout, reduceIOSKeyboardLifecycle, type IOSKeyboardLifecycleEvent } from './keyboard-lifecycle'
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
@@ -124,5 +124,18 @@ const freshShowAfterInactive = reduceIOSKeyboardLifecycle(
 )
 assert(freshShowAfterInactive.visible, 'a fresh focus after inactive cleanup must restore keyboard visibility')
 assert(freshShowAfterInactive.avoidanceEnabled, 'a fresh focus after inactive cleanup must restore avoidance')
+
+// UIKit can report the previous responder's will-show after the scene has
+// activated, or keep sending show events while a hardware keyboard is in use.
+const lateWillShow = reduceIOSKeyboardLifecycle(resumedAfterInactive, { type: 'keyboard-will-show' })
+assert(lateWillShow.avoidanceEnabled, 'notification state alone reproduces the phantom lift')
+assert(!iosChatKeyboardLayout(lateWillShow, false).avoidanceEnabled, 'an uncovered pane must stay at its resting bottom')
+assert(!iosChatKeyboardLayout(lateWillShow, false).visible, 'a hidden keyboard must not constrain the composer tools')
+assert(iosChatKeyboardLayout(refocused, true).avoidanceEnabled, 'a docked keyboard should lift the newly focused draft')
+assert(iosChatKeyboardLayout(resumedAfterInactive, true).visible, 'mounting while the keyboard is docked must not require another notification')
+assert(!iosChatKeyboardLayout(inactiveWithoutHide, true).avoidanceEnabled, 'an inactive scene must drop even its previous guide value')
+assert(iosChatKeyboardLayout(normalHide, true).avoidanceEnabled && !iosChatKeyboardLayout(normalHide, true).visible, 'interactive dismissal keeps tracking until the pane is uncovered')
+assert(!iosChatKeyboardLayout(normalHide, false).avoidanceEnabled, 'a lost hide completion cannot reserve space after the guide clears')
+assert(iosChatKeyboardLayout(refocused, null).avoidanceEnabled, 'older native builds retain their notification fallback')
 
 console.log('iOS keyboard lifecycle regressions passed')
