@@ -131,7 +131,7 @@ private enum PastedImage {
     }
     guard ownsRequest() else { return cancelled }
     var batch = await PastedImage.readClipboard()
-    if batch.files.isEmpty, UIPasteboard.general.hasImages {
+    if batch.files.isEmpty, batch.failures > 0 || UIPasteboard.general.hasImages {
       guard let presenter = await presentationAnchor(in: window, owner: owner) else { return cancelled }
       guard let chosen = await choose(from: presenter, title: title, owner: owner) else { return cancelled }
       batch = chosen
