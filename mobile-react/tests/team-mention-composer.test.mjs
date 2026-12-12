@@ -693,6 +693,37 @@ test('Paste image from Add uses the same attachment path and ignores a stale cli
   }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
 })
 
+test('Add Paste stays with the mounted iOS chat and quietly releases the composer when its chooser closes',async()=>{
+  const uploads=[]
+  reset({attachFiles:(...args)=>uploads.push(args)})
+  const renderer=await render()
+  try{
+    const ref=renderer.root.findByType('ComposerImagePaste').props.receiverRef
+    let resolve,requests=0
+    const receiver={readImages(title){
+      assert.equal(this,receiver)
+      assert.equal(title,'Paste image')
+      requests++
+      return new Promise(accept=>{resolve=accept})
+    }}
+    ref.current=receiver
+    fixture.readClipboard=()=>assert.fail('global pasteboard reader used instead of the mounted receiver')
+    const open=async()=>{
+      await click(renderer,'chat-attach')
+      await act(async()=>fixture.actionSheet.callback(fixture.actionSheet.options.options.indexOf('Paste image')))
+    }
+    await open()
+    assert.equal(requests,1)
+    await act(async()=>resolve({files:[],failures:0,cancelled:true}))
+    await open()
+    assert.equal(requests,2)
+    await act(async()=>store.setState({profileGeneration:2}))
+    await act(async()=>resolve({files:[{uri:'file:///old.png',name:'old.png',type:'image/png'}],failures:0}))
+    assert.deepEqual(fixture.alerts,[])
+    assert.deepEqual(uploads,[])
+  }finally{delete fixture.readClipboard;await act(async()=>renderer.unmount())}
+})
+
 test('a mixed clipboard batch keeps the readable images and reports the failed image',async()=>{
   const uploads=[]
   reset({attachFiles:(...args)=>uploads.push(args)})

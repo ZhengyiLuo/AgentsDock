@@ -94,7 +94,7 @@ import { awaitOptionalPermissionUpdates } from '../lib/optional-agent-permission
 import { IconButton, Pill, SheetCloseButton } from './ui'
 import { SwipeDismissImage } from './FullscreenImageViewer'
 import { FullscreenMediaStage, mediaOrientations } from './FullscreenMediaStage'
-import { ComposerImagePaste, readClipboardImages } from './ComposerImagePaste'
+import { ComposerImagePaste, readClipboardImages, type ClipboardImageReceiver } from './ComposerImagePaste'
 import { MentionText, MentionTextInput, setMentionCaret } from './MentionTextInput'
 import { TeamTargetPicker } from './TeamTargetPicker'
 
@@ -179,6 +179,7 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
   const preparingImagesRef = useRef(0)
   const [pasteRecovery, setPasteRecovery] = useState<'retry' | 'partial' | null>(null)
   const nativePasteBatch = useRef({ pending: 0, failed: false, attached: false })
+  const imagePasteReceiver = useRef<ClipboardImageReceiver | null>(null)
   const pasteOwner = useMemo(() => Symbol('composer'), [activeProfileId, profileGeneration, sessionId])
   const activePasteOwner = useRef<symbol | null>(pasteOwner)
   useEffect(() => {
@@ -718,7 +719,9 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
     setPasteRecovery(null)
     imagePreparationChanged(true)
     try {
-      const { files, failures, cancelled } = await readClipboardImages(translate('Paste image', locale))
+      const title = translate('Paste image', locale)
+      const receiver = imagePasteReceiver.current
+      const { files, failures, cancelled } = await (receiver?.readImages ? receiver.readImages(title) : readClipboardImages(title))
       if (activePasteOwner.current !== pasteOwner || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
       if (files.length) attachPastedImages(files)
       if (failures) Alert.alert(translate('Could not paste image', locale))
@@ -968,6 +971,7 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
           onClose={closeTargetPicker}
         />
         <ComposerImagePaste key={JSON.stringify([activeProfileId, profileGeneration, sessionId])}
+          receiverRef={imagePasteReceiver}
           enabled={!welcome && !networkDisabled && !admissionPreflight}
           onPreparing={nativeImagePreparationChanged}
           onImagePaste={file => {

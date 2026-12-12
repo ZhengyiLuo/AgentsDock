@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { UploadRef } from '../types'
 
 export interface ClipboardImageBatch {
@@ -7,7 +7,12 @@ export interface ClipboardImageBatch {
   cancelled?: boolean
 }
 
+export interface ClipboardImageReceiver {
+  readImages?: (title: string) => Promise<ClipboardImageBatch>
+}
+
 export interface ComposerImagePasteProps {
+  receiverRef: RefObject<ClipboardImageReceiver | null>
   children: ReactNode
   enabled: boolean
   onPreparing: (started: boolean) => void
