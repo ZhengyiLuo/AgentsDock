@@ -1433,7 +1433,10 @@ export interface Snapshot {
 }
 
 export interface UploadRef { uri: string; name: string; type?: string; size?: number }
-export interface FailedUpload extends UploadRef { error: string }
+export interface FailedUpload extends UploadRef {
+  error: string
+  failureKind?: 'connection' | 'timeout'
+}
 export interface PinnedItem {
   id: string
   sessionId: string

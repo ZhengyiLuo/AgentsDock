@@ -84,6 +84,21 @@ await test('unexpected native cancellation is retryable interruption, not intent
   }
 }))
 
+await test('iOS connection failures become retryable without exposing the Expo exception', () => withClient(async client => {
+  for (const reason of [
+    'fetch failed: UnexpectedException: The network connection was lost. (at ExpoModulesCore/Promise.swift:56)',
+    'fetch failed: The Internet connection appears to be offline.',
+    'Network request failed',
+    'fetch failed: UnexpectedException: Could not connect to the server. (at ExpoModulesCore/Promise.swift:56)',
+  ]) {
+    globalThis.fetch = async () => { throw new TypeError(reason) }
+    await assert.rejects(client.health(), { name: 'AgentServerRequestInterruptedError', message: 'The connection was interrupted. Please try again.' })
+  }
+  const certificate = new Error('fetch failed: UnexpectedException: The certificate for this server is invalid. (at ExpoModulesCore/Promise.swift:56)')
+  globalThis.fetch = async () => { throw certificate }
+  await assert.rejects(client.health(), error => error === certificate)
+}))
+
 await test('Expo native timeout is classified as a retryable timeout', () => withClient(async client => {
   globalThis.fetch = async () => { throw new Error('fetch failed: The request timed out.') }
   await assert.rejects(client.health(), {

@@ -527,6 +527,26 @@ test('selected @ remains inline between emoji and suffix and sends exact UTF-16 
   }finally{await act(async()=>renderer.unmount())}
 })
 
+test('a disconnected photo keeps its retry action in the original draft', async () => {
+  const retries = []
+  const failed = { uri: 'file:///draft.png', name: 'draft.png', type: 'image/png', error: 'The connection was interrupted. Please try again.', failureKind: 'connection' }
+  reset({ drafts: {chat: 'Keep this note'}, uploadFailed: {chat: [failed]}, attachFiles: (...args) => retries.push(args) })
+  const renderer = await render()
+  try {
+    const retry = () => renderer.root.findAll(node => node.type === 'Pressable' && node.props.accessibilityLabel === 'Retry draft.png')[0]
+    assert.match(JSON.stringify(renderer.toJSON()), /Retry · Connection lost/)
+    await act(async () => store.setState({connected: false}))
+    assert.equal(retry().props.disabled, true)
+    assert.match(JSON.stringify(renderer.toJSON()), /Reconnect to retry/)
+    await act(async () => store.setState({connected: true}))
+    await act(async () => retry().props.onPress())
+    assert.equal(retries.length, 1)
+    assert.equal(retries[0][0][0].uri, failed.uri)
+    assert.equal(store.getState().drafts.chat, 'Keep this note')
+    assert.equal(fixture.sends.length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
 test('native image paste stages once for this chat, preserves its text, and prevents a partial send',async()=>{
   const uploads=[]
   reset({drafts:{chat:'Keep this note'}, attachFiles:(...args)=>uploads.push(args)})

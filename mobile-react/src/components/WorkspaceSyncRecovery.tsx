@@ -17,6 +17,7 @@ function recoveryTitle(state: Workspace) {
     if (profile.connectionState === 'degraded') return 'Chat list out of date'
   }
   if (!state.selectedSessionId || state.syncSessionId !== state.selectedSessionId) return null
+  if (state.syncStatus === 'reconnecting' && state.syncRetryAt != null) return 'Reconnecting to chat…'
   if (state.syncStatus === 'error') return 'Chat sync paused'
   if ((state.syncStatus === 'offline' || state.syncStatus === 'reconnecting') && (state.syncError || state.syncRetryAttempt > 0)) return 'Chat sync paused'
   return null

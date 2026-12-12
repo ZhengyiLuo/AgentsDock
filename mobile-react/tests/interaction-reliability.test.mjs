@@ -767,7 +767,7 @@ test('separate controls offer guarded attachments and Mac-parity quick messages'
   assert.match(composer, /image && connectionReady \? \{ uri: client\.fileURL\(sessionId, file\.id\), headers: client\.authHeaders\(\) \} : null/)
   assert.match(composer, /source = image \? \{ uri: file\.uri \} : null/)
   assert.match(composer, /fileIconWell: \{ width: 48, height: 48, minWidth: 48, flexShrink: 0/)
-  assert.match(composer, /Upload failed · Tap to retry/)
+  assert.match(composer, /'Reconnect to retry'[\s\S]*?'Retry · Connection lost'[\s\S]*?'Retry upload'/)
   assert.match(composer, /void attachFiles\(\[file\], profileGeneration, sessionId\)/)
   assert.match(composer, /const closePreview = useCallback\(\(\) => \{[\s\S]*?setPreview\(null\)[\s\S]*?requestAnimationFrame\(dismissAppKeyboard\)[\s\S]*?\}, \[\]\)/)
   assert.match(composer, /const openPreview = useCallback\(\(name: string, source: AttachmentImageSource\) => \{[\s\S]*?setPreview\(\{ name, source \}\)[\s\S]*?requestAnimationFrame\(dismissAppKeyboard\)/)

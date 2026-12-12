@@ -1432,12 +1432,19 @@ export class AgentServerClient {
         this.revokeForAuthorizationFailure(error)
         throw error
       }
-      if (error instanceof Error && (error.name === 'AbortError'
-        || /^fetch failed:\s*(?:FetchRequestCanceledException:\s*)?Fetch request has been cancel(?:l)?ed\b/i.test(error.message))) {
-        throw new AgentServerRequestInterruptedError()
-      }
-      if (error instanceof Error && /^fetch failed:\s*The request timed out\.?$/i.test(error.message)) {
-        throw new AgentServerRequestTimeoutError()
+      if (error instanceof Error) {
+        // Expo can wrap URLSession errors, including a Swift source location.
+        const reason = error.message
+          .replace(/^fetch failed:\s*/i, '')
+          .replace(/^(?:UnexpectedException|FetchRequestCanceledException):\s*/i, '')
+          .replace(/\s*\(at [^()]+\.swift:\d+\)\s*$/i, '')
+          .trim()
+        if (error.name === 'AbortError'
+          || /^Fetch request has been cancel(?:l)?ed\b/i.test(reason)
+          || /^(?:The network connection was lost|The Internet connection appears to be offline|Could not connect to the server|Network request failed|Failed to fetch)\.?$/i.test(reason)) {
+          throw new AgentServerRequestInterruptedError()
+        }
+        if (/^The request timed out\.?$/i.test(reason)) throw new AgentServerRequestTimeoutError()
       }
       throw error
     } finally {

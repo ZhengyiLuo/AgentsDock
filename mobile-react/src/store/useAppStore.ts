@@ -2744,11 +2744,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           abortBatch = true
         } else {
           const message = errorMessage(error)
+          const failureKind = error instanceof AgentServerRequestInterruptedError ? 'connection'
+            : error instanceof AgentServerRequestTimeoutError ? 'timeout' : undefined
           set(state => ({
-            error: message,
+            ...(failureKind ? {} : { error: message }),
             uploadFailed: {
               ...state.uploadFailed,
-              [id]: [...(state.uploadFailed[id] ?? []).filter(value => value.uri !== file.uri), { ...file, error: message }],
+              [id]: [...(state.uploadFailed[id] ?? []).filter(value => value.uri !== file.uri), { ...file, error: message, failureKind }],
             },
           }))
         }

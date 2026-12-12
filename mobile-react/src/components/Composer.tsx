@@ -929,6 +929,7 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
           connectionReady={!networkDisabled}
           disabled={switching || admissionPreflight}
           retryDisabled={networkDisabled || admissionPreflight}
+          compact={viewportLimits.auxiliaryMaxHeight < 64}
           onPreview={openPreview}
           onRemove={fileId => { if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) removeUpload(fileId, profileGeneration, sessionId) }}
           onRemoveFailed={fileUri => { if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) removeFailedUpload(fileUri, profileGeneration, sessionId) }}
@@ -1383,7 +1384,14 @@ function chatTargetStatus(session: Session, active: boolean, queued: number): st
   return 'Idle'
 }
 
-function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady, disabled, retryDisabled, onPreview, onRemove, onRemoveFailed, onRetry }: {
+function failedUploadLabel(file: FailedUpload, connected: boolean) {
+  if (!connected) return 'Reconnect to retry'
+  if (file.failureKind === 'connection') return 'Retry · Connection lost'
+  if (file.failureKind === 'timeout') return 'Retry · Timed out'
+  return 'Retry upload'
+}
+
+function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady, disabled, retryDisabled, compact, onPreview, onRemove, onRemoveFailed, onRetry }: {
   sessionId: string
   uploads: AgentFile[]
   pending: UploadRef[]
@@ -1391,16 +1399,20 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
   connectionReady: boolean
   disabled: boolean
   retryDisabled: boolean
+  compact: boolean
   onPreview: (name: string, source: AttachmentImageSource) => void
   onRemove: (fileId: string) => void
   onRemoveFailed: (fileUri: string) => void
   onRetry: (file: FailedUpload) => void
 }) {
   const colors = usePalette()
+  const rowStyle = [styles.upload, compact && styles.uploadCompact]
+  const identityStyle = [styles.uploadIdentity, compact && styles.uploadIdentityCompact]
+  const thumbnailStyle = [styles.fileIconWell, compact && styles.fileIconCompact]
   return <ScrollView
     horizontal
     testID="attachment-shelf"
-    style={styles.uploadRail}
+    style={[styles.uploadRail, compact && styles.uploadRailCompact]}
     contentContainerStyle={styles.uploads}
     showsHorizontalScrollIndicator={false}
     keyboardShouldPersistTaps="handled"
@@ -1411,9 +1423,9 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
       // fileURL/authHeaders intentionally assert a validated connection, so
       // never evaluate them while the app is offline or switching servers.
       const source = image && connectionReady ? { uri: client.fileURL(sessionId, file.id), headers: client.authHeaders() } : null
-      return <View key={`ready:${file.id}`} testID={`attachment-ready-${file.id}`} style={[styles.upload, { backgroundColor: colors.raised, borderColor: colors.border }]}>
-        <Pressable disabled={!source} accessibilityRole={source ? 'button' : undefined} accessibilityLabel={source ? `Preview ${file.filename}` : file.filename} onPress={() => source && onPreview(file.filename, source)} style={styles.uploadIdentity}>
-          <View style={[styles.fileIconWell, { backgroundColor: colors.surface }]}>{source ? <Image source={source} contentFit="cover" style={StyleSheet.absoluteFill} transition={120} /> : video ? <VideoIcon size={21} color={colors.muted} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.muted} strokeWidth={1.8} />}</View>
+      return <View key={`ready:${file.id}`} testID={`attachment-ready-${file.id}`} style={[rowStyle, { backgroundColor: colors.raised, borderColor: colors.border }]}>
+        <Pressable disabled={!source} accessibilityRole={source ? 'button' : undefined} accessibilityLabel={source ? `Preview ${file.filename}` : file.filename} onPress={() => source && onPreview(file.filename, source)} style={identityStyle}>
+          <View style={[thumbnailStyle, { backgroundColor: colors.surface }]}>{source ? <Image source={source} contentFit="cover" style={StyleSheet.absoluteFill} transition={120} /> : video ? <VideoIcon size={21} color={colors.muted} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.muted} strokeWidth={1.8} />}</View>
           <View style={styles.uploadText}><Text style={[styles.uploadName, { color: colors.text }]} numberOfLines={1}>{file.filename}</Text><Text style={[styles.uploadMeta, { color: colors.muted }]} numberOfLines={1}>{formatBytes(file.size) || (image ? 'Photo ready' : video ? 'Video ready' : 'File ready')}</Text></View>
         </Pressable>
         <IconButton icon={X} size={14} disabled={disabled} onPress={() => onRemove(file.id)} label={`Remove ${file.filename}`} />
@@ -1423,18 +1435,18 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
       const image = isImageUpload(file)
       const video = isVideoUpload(file)
       const source = image ? { uri: file.uri } : null
-      return <View key={`pending:${file.uri}`} testID={`attachment-pending-${index}`} style={[styles.upload, { backgroundColor: colors.raised, borderColor: colors.border }]}>
-        <Pressable disabled={!source} accessibilityRole={source ? 'button' : undefined} accessibilityLabel={source ? `Preview ${file.name}` : file.name} onPress={() => source && onPreview(file.name, source)} style={styles.uploadIdentity}>
-          <View style={[styles.fileIconWell, { backgroundColor: colors.surface }]}>{source ? <Image source={source} contentFit="cover" style={StyleSheet.absoluteFill} /> : video ? <VideoIcon size={21} color={colors.muted} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.muted} strokeWidth={1.8} />}<View style={styles.uploadBusy}><ActivityIndicator size="small" color="white" /></View></View>
+      return <View key={`pending:${file.uri}`} testID={`attachment-pending-${index}`} style={[rowStyle, { backgroundColor: colors.raised, borderColor: colors.border }]}>
+        <Pressable disabled={!source} accessibilityRole={source ? 'button' : undefined} accessibilityLabel={source ? `Preview ${file.name}` : file.name} onPress={() => source && onPreview(file.name, source)} style={identityStyle}>
+          <View style={[thumbnailStyle, { backgroundColor: colors.surface }]}>{source ? <Image source={source} contentFit="cover" style={StyleSheet.absoluteFill} /> : video ? <VideoIcon size={21} color={colors.muted} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.muted} strokeWidth={1.8} />}<View style={styles.uploadBusy}><ActivityIndicator size="small" color="white" /></View></View>
           <View style={styles.uploadText}><Text style={[styles.uploadName, { color: colors.text }]} numberOfLines={1}>{file.name}</Text><Text style={[styles.uploadMeta, { color: colors.blue }]} numberOfLines={1} localize>Uploading…</Text></View>
         </Pressable>
         <View style={styles.uploadActionSpacer} />
       </View>
     })}
-    {failed.map((file, index) => <View key={`failed:${file.uri}`} testID={`attachment-failed-${index}`} style={[styles.upload, { backgroundColor: `${colors.red}12`, borderColor: colors.red }]}>
-      <Pressable disabled={retryDisabled} accessibilityRole="button" accessibilityLabel={`Retry ${file.name}`} onPress={() => onRetry(file)} style={styles.uploadIdentity}>
-        <View style={[styles.fileIconWell, { backgroundColor: colors.surface }]}>{isImageUpload(file) ? <Image source={{ uri: file.uri }} contentFit="cover" style={StyleSheet.absoluteFill} /> : isVideoUpload(file) ? <VideoIcon size={21} color={colors.red} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.red} strokeWidth={1.8} />}<View style={styles.uploadError}><AlertCircle size={15} color="white" fill={colors.red} /></View></View>
-        <View style={styles.uploadText}><Text style={[styles.uploadName, { color: colors.text }]} numberOfLines={1}>{file.name}</Text><Text style={[styles.uploadMeta, { color: colors.red }]} numberOfLines={1} localize>Upload failed · Tap to retry</Text></View>
+    {failed.map((file, index) => <View key={`failed:${file.uri}`} testID={`attachment-failed-${index}`} style={[rowStyle, { backgroundColor: `${colors.red}12`, borderColor: colors.red }]}>
+      <Pressable disabled={retryDisabled} accessibilityRole="button" accessibilityLabel={`Retry ${file.name}`} accessibilityState={{ disabled: retryDisabled }} accessibilityHint={file.error} onPress={() => onRetry(file)} style={identityStyle}>
+        <View style={[thumbnailStyle, { backgroundColor: colors.surface }]}>{isImageUpload(file) ? <Image source={{ uri: file.uri }} contentFit="cover" style={StyleSheet.absoluteFill} /> : isVideoUpload(file) ? <VideoIcon size={21} color={colors.red} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.red} strokeWidth={1.8} />}<View style={styles.uploadError}><AlertCircle size={15} color="white" fill={colors.red} /></View></View>
+        <View style={styles.uploadText}><Text style={[styles.uploadName, { color: colors.text }]} numberOfLines={1}>{file.name}</Text><Text style={[styles.uploadMeta, { color: colors.red }]} numberOfLines={1} localize>{failedUploadLabel(file, connectionReady)}</Text></View>
       </Pressable>
       <IconButton icon={X} size={14} disabled={disabled} onPress={() => onRemoveFailed(file.uri)} label={`Remove ${file.name}`} />
     </View>)}
@@ -2034,6 +2046,10 @@ const styles = StyleSheet.create({
   quickMessagesMenu: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, quickMessages: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   runtimeMenu: { minWidth: COMPOSER_TOOLBAR_TOUCH_SIZE, minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, justifyContent: 'center', flexShrink: 1 }, runtimeMenuCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0 }, runtimeMenuDense: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' }, runtime: { minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }, runtimeCompact: { width: COMPOSER_COMPACT_BACKEND_SLOT_WIDTH, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, justifyContent: 'center', gap: 0 }, runtimeDense: { width: COMPOSER_DENSE_BACKEND_SLOT_WIDTH }, backend: { minWidth: 0, flexShrink: 1, fontSize: 12, fontWeight: '700' }, toolbarSpacer: { flex: 1, minWidth: 0 },
   stop: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, stopWide: { width: 76 }, wideStopFace: { width: '100%', height: COMPOSER_SEND_FACE_SIZE, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }, compactStopFace: { width: COMPOSER_STOP_FACE_SIZE, height: COMPOSER_STOP_FACE_SIZE, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' }, stopLabel: { color: 'white', fontSize: 11, fontWeight: '800' }, send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' }, steer: { minHeight: COMPOSER_TOOLBAR_TOUCH_SIZE, flexShrink: 0, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }, steerCompact: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, paddingHorizontal: 0 },
+  uploadCompact: { height: 44, width: 230 },
+  uploadIdentityCompact: { height: 44 },
+  fileIconCompact: { width: 34, minWidth: 34, height: 34 },
+  uploadRailCompact: { minHeight: 44, maxHeight: 44 },
   uploadRail: { flexGrow: 0, minHeight: 64, maxHeight: 64 }, uploads: { flexDirection: 'row', gap: 7, paddingRight: 2 }, upload: { width: 216, height: 64, flexShrink: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingLeft: 7, flexDirection: 'row', alignItems: 'center' }, uploadIdentity: { minWidth: 0, flex: 1, height: 62, flexDirection: 'row', alignItems: 'center', gap: 8 }, fileIconWell: { width: 48, height: 48, minWidth: 48, flexShrink: 0, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }, uploadText: { minWidth: 0, flex: 1, gap: 2 }, uploadName: { fontSize: 12, fontWeight: '700' }, uploadMeta: { fontSize: 10.5 }, uploadActionSpacer: { width: 44, height: 44, flexShrink: 0 }, uploadBusy: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000066' }, uploadError: { position: 'absolute', right: 3, bottom: 3, width: 19, height: 19, borderRadius: radius.round, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
   previewImage: { flex: 1 },
   targetPickerSafe: { flex: 1 },

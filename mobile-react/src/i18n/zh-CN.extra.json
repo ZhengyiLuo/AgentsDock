@@ -1,4 +1,9 @@
 {
+  "Reconnect to retry": "重新连接后重试",
+  "Retry · Connection lost": "重试 · 连接已断开",
+  "Retry · Timed out": "重试 · 请求超时",
+  "Retry upload": "重试上传",
+  "Reconnecting to chat…": "正在重新连接对话…",
   "Show media controls": "显示媒体控件",
   "Open image full screen": "全屏查看图片",
   "Return to workspace file": "返回工作区文件",

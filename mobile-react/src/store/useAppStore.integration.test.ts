@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as SecureStore from 'expo-secure-store'
 import * as Notifications from 'expo-notifications'
 import { AppState as NativeAppState } from 'react-native'
-import { AgentServerClientUnvalidatedError, ServerError } from '../api/AgentServerClient'
+import { AgentServerClientUnvalidatedError, AgentServerRequestInterruptedError, ServerError } from '../api/AgentServerClient'
 import { SNAPSHOT_CACHE_VERSION } from '../lib/history'
 import { projectTimeline, rowText } from '../lib/timeline'
 import type { AgentFile, Event, Health, QueuedTurn, Session, Snapshot, StoredProfileSettings, WorkspacePreferences } from '../types'
@@ -1673,7 +1673,7 @@ try {
     let uploadAttempts = 0
     activeClient.upload = async (sessionId, file) => {
       uploadAttempts += 1
-      if (uploadAttempts === 1) throw new Error('temporary upload failure')
+      if (uploadAttempts === 1) throw new AgentServerRequestInterruptedError()
       return { id: 'retry-ready', session_id: sessionId, filename: file.name, content_type: file.type, size: file.size }
     }
     useAppStore.setState(state => ({
@@ -1689,7 +1689,9 @@ try {
     await useAppStore.getState().attachFiles([pickedPhoto], generation, 'shared-session')
     assert.equal(useAppStore.getState().uploadPending['shared-session']?.length, 0)
     assert.equal(useAppStore.getState().uploadFailed['shared-session']?.[0]?.uri, pickedPhoto.uri, 'a failed picker item must remain visible and retryable')
-    assert.match(useAppStore.getState().uploadFailed['shared-session']?.[0]?.error ?? '', /temporary upload failure/)
+    assert.equal(useAppStore.getState().uploadFailed['shared-session']?.[0]?.failureKind, 'connection')
+    assert.equal(useAppStore.getState().error, null, 'a retryable attachment reports its failure inside the draft')
+    assert.equal(useAppStore.getState().drafts['shared-session'], 'Do not send around a failed photo')
     assert.equal(await useAppStore.getState().sendPrompt(false, generation, 'shared-session'), false, 'failed attachments must block an incomplete send')
     assert.equal(sendCalls, 3)
     await useAppStore.getState().attachFiles([pickedPhoto], generation, 'shared-session')

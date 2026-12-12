@@ -52,6 +52,15 @@ afterEach(async () => {
   tree = null
 })
 
+test('the strip describes a scheduled reconnect and offers a manual resync', async () => {
+  await update({ syncStatus: 'reconnecting', syncRetryAt: Date.now() + 5000, syncRetryAttempt: 1 })
+  await mount()
+  assert.match(JSON.stringify(tree!.toJSON()), /Reconnecting to chat…/)
+  assert.equal(button().props.disabled, false)
+  await update({ syncStatus: 'error', syncRetryAt: null })
+  assert.match(JSON.stringify(tree!.toJSON()), /Chat sync paused/)
+})
+
 test('recovery is available for active list, offline and selected chat failures only', async () => {
   await mount()
   assert.equal(buttons().length, 0)
