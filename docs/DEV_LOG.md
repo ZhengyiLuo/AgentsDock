@@ -1,5 +1,22 @@
 # Public development log
 
+## 2026-12-11 — Restore the iOS chat box after reopening
+
+- The chat box now uses the iOS keyboard layout guide to check whether the
+  keyboard covers the chat. A delayed keyboard notification after reopening a
+  workspace can no longer reserve typing space on its own.
+- An interrupted image upload keeps the attachment and draft together. The
+  attachment shows a retry action, and the chat keeps its Resync button.
+  **Add → Paste image** can present the system Paste button after the Add menu
+  closes, including for a copied HEIC image that requires system paste access.
+- On the unfolded Duo simulator with a running Codex chat and both sidebars
+  visible, the composer moved up 264 points while typing and returned to its
+  resting position after switching workspace tabs or reopening the app. On
+  folded Duo, interrupting a pasted HEIC upload and tapping Resync and Retry
+  preserved the draft, stored one image, and sent no chat message.
+- TestFlight 0.1.4 (230) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/4e6f90eadb617cd2fd6bef9c1dea4a5e4fde5d2b)
+
 ## 2026-12-07 — Restore mobile chat scrolling and open media full screen
 
 - A timeline drag can begin slightly sideways and continue vertically in a
