@@ -122,8 +122,54 @@ private enum PastedImage {
   private var result: ((Result) -> Void)?
   private var loading = false
 
-  static func choose(from presenter: UIViewController, title: String) async -> Result {
-    await withCheckedContinuation { continuation in
+  @MainActor static func readImages(title: String, window: UIWindow?, owner: ComposerImagePasteView?) async -> [String: Any] {
+    let cancelled: [String: Any] = ["files": [], "failures": 0, "cancelled": true]
+    guard let window else { return cancelled }
+    func ownsRequest() -> Bool {
+      guard let owner else { return true }
+      return owner.window === window && owner.pasteEnabled
+    }
+    guard ownsRequest() else { return cancelled }
+    var batch = await PastedImage.readClipboard()
+    if batch.files.isEmpty, UIPasteboard.general.hasImages {
+      guard let presenter = await presentationAnchor(in: window, owner: owner) else { return cancelled }
+      guard let chosen = await choose(from: presenter, title: title, owner: owner) else { return cancelled }
+      batch = chosen
+    }
+    guard ownsRequest() else {
+      for file in batch.files { try? FileManager.default.removeItem(at: file.url) }
+      return cancelled
+    }
+    return ["files": batch.files.map(\.payload), "failures": batch.failures]
+  }
+
+  private static func presentationAnchor(in window: UIWindow, owner: ComposerImagePasteView?) async -> UIViewController? {
+    // An Add action fires inside UIAlertAction, before dismissal necessarily starts.
+    // Resolve the current chain in the originating window on each pass.
+    let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+    repeat {
+      guard !Task.isCancelled, window.windowScene?.activationState == .foregroundActive,
+            let root = window.rootViewController else { return nil }
+      if let owner, owner.window !== window || !owner.pasteEnabled { return nil }
+      var top = root
+      while let next = top.presentedViewController { top = next }
+      if !(top is UIAlertController), !top.isBeingDismissed, !top.isBeingPresented,
+         top.transitionCoordinator == nil, let view = top.viewIfLoaded, view.window === window {
+        if let owner, !owner.isDescendant(of: view) { return nil }
+        return top
+      }
+      // A coordinator can be absent on the callback's first runloop turn.
+      // A bounded wait also covers an interactive dismissal which gets cancelled.
+      do { try await Task.sleep(nanoseconds: 25_000_000) } catch { return nil }
+    } while ProcessInfo.processInfo.systemUptime < deadline
+    return nil
+  }
+
+  private static func choose(from presenter: UIViewController, title: String, owner: ComposerImagePasteView?) async -> Result {
+    guard let window = presenter.viewIfLoaded?.window, window.windowScene?.activationState == .foregroundActive,
+          presenter.presentedViewController == nil, !presenter.isBeingDismissed else { return nil }
+    if let owner, owner.window !== window || !owner.pasteEnabled { return nil }
+    return await withCheckedContinuation { continuation in
       let controller = SystemImagePasteController()
       controller.title = title
       controller.result = { continuation.resume(returning: $0) }
@@ -131,17 +177,16 @@ private enum PastedImage {
       navigation.modalPresentationStyle = .pageSheet
       navigation.sheetPresentationController?.detents = [.custom { _ in 150 }]
       navigation.presentationController?.delegate = controller
-      let anchor = presenter.isBeingDismissed || presenter is UIAlertController ? presenter.presentingViewController ?? presenter : presenter
-      let show = {
-        guard anchor.viewIfLoaded?.window != nil, anchor.presentedViewController == nil else {
-          controller.complete(([], 1))
-          return
-        }
-        anchor.present(navigation, animated: true)
+      owner?.activeChooser = controller
+      presenter.present(navigation, animated: true) {
+        if let owner, owner.window == nil || !owner.pasteEnabled { controller.cancelForOwner() }
       }
-      if let transition = presenter.transitionCoordinator, transition.animate(alongsideTransition: nil, completion: { _ in show() }) { return }
-      show()
     }
+  }
+
+  func cancelForOwner() {
+    complete(nil)
+    navigationController?.dismiss(animated: false)
   }
 
   override func viewDidLoad() {
@@ -192,7 +237,10 @@ private enum PastedImage {
   private func complete(_ value: Result) {
     let callback = result
     result = nil
-    callback?(value)
+    if let callback { callback(value) }
+    else if let value {
+      for file in value.files { try? FileManager.default.removeItem(at: file.url) }
+    }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -204,18 +252,14 @@ public final class AgentsDockImagePasteModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AgentsDockImagePaste")
     AsyncFunction("readImages") { (title: String) async -> [String: Any] in
-      var batch = await PastedImage.readClipboard()
-      if batch.files.isEmpty, await MainActor.run(body: { UIPasteboard.general.hasImages }),
-         let presenter = await MainActor.run(body: { self.appContext?.utilities?.currentViewController() }) {
-        guard let chosen = await SystemImagePasteController.choose(from: presenter, title: title) else {
-          return ["files": [], "failures": 0, "cancelled": true]
-        }
-        batch = chosen
-      }
-      return ["files": batch.files.map(\.payload), "failures": batch.failures]
+      let window = await MainActor.run { self.appContext?.utilities?.currentViewController()?.viewIfLoaded?.window }
+      return await SystemImagePasteController.readImages(title: title, window: window, owner: nil)
     }
     View(ComposerImagePasteView.self) {
       Events("onImagePaste")
+      AsyncFunction("readImages") { (view: ComposerImagePasteView, title: String) async -> [String: Any] in
+        await view.readImages(title: title)
+      }
       Prop("enabled") { (view: ComposerImagePasteView, enabled: Bool) in
         view.pasteEnabled = enabled
       }
@@ -225,6 +269,11 @@ public final class AgentsDockImagePasteModule: Module {
 
 final class ComposerImagePasteView: ExpoView, UITextPasteDelegate {
   let onImagePaste = EventDispatcher()
+  fileprivate weak var activeChooser: SystemImagePasteController?
+  @MainActor fileprivate func readImages(title: String) async -> [String: Any] {
+    await SystemImagePasteController.readImages(title: title, window: window, owner: self)
+  }
+
   private weak var input: UITextView?
   private weak var previousDelegate: UITextPasteDelegate?
   private var previouslyAllowedAttributes = false
@@ -232,7 +281,10 @@ final class ComposerImagePasteView: ExpoView, UITextPasteDelegate {
   private var generation = 0
   private var pending: Task<Void, Never>?
   var pasteEnabled = false {
-    didSet { if pasteEnabled != oldValue { bindInput() } }
+    didSet {
+      if !pasteEnabled { activeChooser?.cancelForOwner() }
+      if pasteEnabled != oldValue { bindInput() }
+    }
   }
 
   override func layoutSubviews() {
@@ -242,6 +294,7 @@ final class ComposerImagePasteView: ExpoView, UITextPasteDelegate {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    if window == nil { activeChooser?.cancelForOwner() }
     bindInput()
   }
 
