@@ -68,6 +68,35 @@ final class DuoInstalledAppTests: XCTestCase {
         // the operator's full display screenshot / Device Hub pose inspection.
     }
 
+    /// Run on the disposable fixture with a chat open and a cross-app image on
+    /// the clipboard. The app must require user intent for cross-app paste.
+    func testFocusedAddMenuPresentsSystemPasteControl() throws {
+        guard phase == "paste-chooser" else { throw XCTSkip("Requires the cross-app clipboard fixture") }
+        app.activate()
+        let field = item("chat-composer-input")
+        try tap(field)
+        try waitForTypingReadiness(field)
+        let draft = field.value as? String
+        try tap(item("chat-attach"))
+        try tap(app.buttons["Paste image"].firstMatch)
+
+        let control = item("composer-system-paste")
+        let failure = app.alerts["Could not paste image"]
+        let deny = NSPredicate(format: "label IN %@", ["Don’t Allow Paste", "Don't Allow Paste"])
+        let systemDeny = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(deny).firstMatch
+        let appDeny = app.buttons.matching(deny).firstMatch
+        try wait("Paste permission, the system Paste control, or a failure must appear") {
+            control.isHittable || failure.exists || systemDeny.isHittable || appDeny.isHittable
+        }
+        if systemDeny.isHittable { systemDeny.tap() }
+        else if appDeny.isHittable { appDeny.tap() }
+        try wait("The system Paste control must follow the Add menu dismissal") { control.isHittable || failure.exists }
+        try require(!failure.exists && control.isHittable, "Add produced an error before showing the system Paste control")
+        try tap(app.buttons["Cancel"].firstMatch)
+        try wait("Cancelling the paste chooser must return to the original composer") { !control.exists && field.isHittable }
+        try require(field.value as? String == draft, "Cancelling Add > Paste changed the draft")
+    }
+
     func testUnsavedServerFormKeyboardRotationsAndDismissal() throws {
         try require(phase == "form", "Server form requires the isolated form phase")
         stage = "launch"

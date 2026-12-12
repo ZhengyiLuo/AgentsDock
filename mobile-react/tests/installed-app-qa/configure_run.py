@@ -14,7 +14,7 @@ parser.add_argument('input', type=Path)
 parser.add_argument('output', type=Path)
 parser.add_argument('--pose', required=True, choices=['default-unverified', 'closed', 'partially-open-book', 'partially-open-tabletop', 'open', 'not-applicable-standard-device'])
 parser.add_argument('--source', required=True)
-parser.add_argument('--phase', choices=['form', 'offline-chat', 'real-server', 'pose-prepare', 'pose-verify'], default='form')
+parser.add_argument('--phase', choices=['form', 'offline-chat', 'paste-chooser', 'real-server', 'pose-prepare', 'pose-verify'], default='form')
 parser.add_argument('--target', choices=['duo', 'duo-27-1', 'phone', 'ipad'], default='duo')
 parser.add_argument('--fixture-receipt', type=Path)
 parser.add_argument('--fixture-token-file', type=Path)
@@ -78,6 +78,7 @@ data = plistlib.loads(args.input.read_bytes())
 method = {
     'form': 'testUnsavedServerFormKeyboardRotationsAndDismissal',
     'offline-chat': 'testOfflineChatSidebarDraftAndResizing',
+    'paste-chooser': 'testFocusedAddMenuPresentsSystemPasteControl',
     'pose-prepare': 'testPrepareRetainedDraftForPosture',
     'pose-verify': 'testVerifyRetainedDraftAfterPosture',
     'real-server': 'testRealServerAddAuthenticationRetryAndPersistence',
