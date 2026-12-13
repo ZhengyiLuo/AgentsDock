@@ -23,8 +23,6 @@ public final class AgentsDockLayoutGeometryModule: Module {
 final class ChatKeyboardCoverageView: ExpoView {
   private let onCoverageChange = EventDispatcher()
   private let probe = KeyboardCoverageProbe()
-  private let windowContentHost = UIView()
-  private let windowContentProbe = KeyboardCoverageProbe()
   private weak var editor: UIView?
   private var sceneIsActive = false
   private var waitingForUncoveredGuide = false
@@ -56,28 +54,10 @@ final class ChatKeyboardCoverageView: ExpoView {
       probe.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
     probe.onLayout = { [weak self] in self?.reportCoverage() }
-
-    // On Duo the UIWindow's own guide can stay at its resting frame during
-    // a posture change. Observe the visible window content independently.
-    windowContentHost.isUserInteractionEnabled = false
-    windowContentHost.accessibilityElementsHidden = true
-    windowContentHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    windowContentHost.keyboardLayoutGuide.followsUndockedKeyboard = false
-    if #available(iOS 17.0, *) { windowContentHost.keyboardLayoutGuide.usesBottomSafeArea = false }
-    windowContentProbe.translatesAutoresizingMaskIntoConstraints = false
-    windowContentHost.addSubview(windowContentProbe)
-    NSLayoutConstraint.activate([
-      windowContentProbe.leadingAnchor.constraint(equalTo: windowContentHost.leadingAnchor),
-      windowContentProbe.widthAnchor.constraint(equalToConstant: 1),
-      windowContentProbe.topAnchor.constraint(equalTo: windowContentHost.keyboardLayoutGuide.topAnchor),
-      windowContentProbe.bottomAnchor.constraint(equalTo: windowContentHost.bottomAnchor),
-    ])
-    windowContentProbe.onLayout = { [weak self] in self?.reportCoverage() }
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    windowContentHost.removeFromSuperview()
     let center = NotificationCenter.default
     center.removeObserver(self)
     stopSampling()
@@ -90,7 +70,6 @@ final class ChatKeyboardCoverageView: ExpoView {
     sceneIsActive = window?.windowScene?.activationState == .foregroundActive
     emit(0)
     guard let window, let scene = window.windowScene else { return }
-    attachWindowContentGuide(to: window)
     center.addObserver(self, selector: #selector(sceneWillDeactivate), name: UIScene.willDeactivateNotification, object: scene)
     center.addObserver(self, selector: #selector(sceneDidActivate), name: UIScene.didActivateNotification, object: scene)
     for name in [UITextView.textDidBeginEditingNotification, UITextField.textDidBeginEditingNotification] {
@@ -105,12 +84,6 @@ final class ChatKeyboardCoverageView: ExpoView {
     }
     if sceneIsActive { editor = editingView(in: window) }
     setNeedsLayout()
-  }
-
-  private func attachWindowContentGuide(to window: UIWindow) {
-    guard let root = window.rootViewController?.viewIfLoaded, root !== windowContentHost.superview else { return }
-    windowContentHost.frame = root.bounds
-    root.insertSubview(windowContentHost, at: 0)
   }
 
   // Called only when attaching to an already-editing window or starting a new
@@ -141,7 +114,6 @@ final class ChatKeyboardCoverageView: ExpoView {
     // JS may have cleared its inset while scene activation was in flight. Replay
     // a fresh measurement even when the native value itself hasn't changed.
     lastInset = nil
-    attachWindowContentGuide(to: window)
     editor = editingView(in: window)
     setNeedsLayout()
     reportCoverage()
@@ -244,17 +216,12 @@ final class ChatKeyboardCoverageView: ExpoView {
   }
 
   private func windowGuideMatchesPane(in window: UIWindow) -> Bool {
-    guard windowContentHost.window === window, let root = windowContentHost.superview,
-          windowContentHost.bounds.size == root.bounds.size else { return false }
-    let rootHeight = windowContentProbe.bounds.height
-    let restingHeight: CGFloat
-    if #available(iOS 17.0, *) { restingHeight = 0 } else { restingHeight = windowContentHost.safeAreaInsets.bottom }
-    guard rootHeight > restingHeight + 0.5 else { return false }
-    let strip = CGRect(x: 0, y: windowContentHost.bounds.maxY - rootHeight,
-                       width: windowContentHost.bounds.width, height: rootHeight)
-    let intersection = windowContentHost.convert(strip, to: self).intersection(bounds)
-    // Both docked guides must agree in the resized pane's coordinates. Their
-    // bottom edges can differ when a chat occupies only the upper display.
+    // UIWindow's own guide may be CGRect.zero on Duo. The root content
+    // view continues reporting the physical docked keyboard through a resize.
+    guard let root = window.rootViewController?.viewIfLoaded, root.window === window else { return false }
+    let guide = root.keyboardLayoutGuide.layoutFrame
+    guard guide.height > root.safeAreaInsets.bottom + 0.5, abs(guide.maxY - root.bounds.maxY) <= 1 else { return false }
+    let intersection = root.convert(guide, to: self).intersection(bounds)
     guard !intersection.isNull, intersection.width >= bounds.width - 1,
           abs(intersection.maxY - bounds.maxY) <= 1 else { return false }
     return abs(intersection.height - probe.bounds.height) <= 1
