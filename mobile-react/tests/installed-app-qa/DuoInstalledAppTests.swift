@@ -68,6 +68,55 @@ final class DuoInstalledAppTests: XCTestCase {
         // the operator's full display screenshot / Device Hub pose inspection.
     }
 
+    /// Uses an open Duo showing the sidebar and two idle chats in one workspace.
+    func testWorkspaceChatReturnsToTheBottomWithoutAKeyboard() throws {
+        guard phase == "workspace-keyboard" else { throw XCTSkip("Requires a two-chat workspace on an unfolded Duo") }
+        app.activate()
+        let field = item("chat-composer-input")
+        let attachmentButton = item("chat-attach")
+        let sideButton = item("workspace-side-chat-rail-button")
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace-tab-"))
+        guard let originalID = tabs.allElementsBoundByIndex.first(where: { $0.isSelected })?.identifier,
+              let adjacentID = tabs.allElementsBoundByIndex.first(where: { !$0.isSelected && $0.isHittable })?.identifier else {
+            XCTFail("Open a workspace with two visible chat tabs on the disposable fixture")
+            return
+        }
+
+        func expectRestingToolbar(_ label: String) throws {
+            stage = label
+            try wait("Keyboard stayed visible or the composer stayed raised after " + label) {
+                guard self.visibleKeyboardFrames().isEmpty, attachmentButton.isHittable, sideButton.isHittable else { return false }
+                let bottom = self.mainWindowFrame().maxY
+                // The right rail and chat each have a bottom control. Both must
+                // remain near the window edge even on the very first check.
+                return bottom - sideButton.frame.maxY < 100
+                    && abs(sideButton.frame.maxY - attachmentButton.frame.maxY) < 65
+            }
+            capture(label)
+        }
+
+        func focusComposer() throws {
+            try tap(field)
+            try waitForTypingReadiness(field)
+            try wait("The software keyboard covers the attachment button") {
+                guard let top = self.visibleKeyboardFrames().map(\.minY).min() else { return false }
+                return attachmentButton.frame.maxY <= top && attachmentButton.isHittable
+            }
+        }
+
+        try expectRestingToolbar("initial-chat")
+        try focusComposer()
+        try tap(item(adjacentID))
+        try wait("The adjacent chat never became active") { self.item(adjacentID).isSelected }
+        try expectRestingToolbar("focused-tab-switch")
+        try tap(item(originalID))
+        try wait("The original chat never became active") { self.item(originalID).isSelected }
+        try focusComposer()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        try expectRestingToolbar("foreground-without-keyboard")
+    }
+
     /// Run on the disposable fixture with a chat open and a cross-app image on
     /// the clipboard. The app must require user intent for cross-app paste.
     func testFocusedAddMenuPresentsSystemPasteControl() throws {
