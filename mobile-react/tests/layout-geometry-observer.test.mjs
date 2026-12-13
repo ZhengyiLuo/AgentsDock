@@ -16,8 +16,8 @@ await build({
   bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic', logLevel: 'silent',
   plugins: [{ name: 'native-geometry-host', setup(context) {
     const mocks = {
-      'react-native': `export const Platform={get OS(){return globalThis.layoutGeometryHost.os}}; export const StyleSheet={absoluteFill:{position:'absolute',left:0,top:0,right:0,bottom:0}};`,
-      'expo-modules-core': `export const requireOptionalNativeModule=()=>globalThis.layoutGeometryHost.available?{}:null; export const requireNativeViewManager=()=>{globalThis.layoutGeometryHost.resolutions++; return 'NativeGeometry'};`,
+      'react-native': `export const Platform={get OS(){return globalThis.layoutGeometryHost.os}}; export const View='View'; export const StyleSheet={create:styles=>styles,absoluteFill:{position:'absolute',left:0,top:0,right:0,bottom:0}};`,
+      'expo-modules-core': `export const requireOptionalNativeModule=()=>globalThis.layoutGeometryHost.available?{measuredChatKeyboardInset:globalThis.layoutGeometryHost.measured,ViewPrototypes:{AgentsDockLayoutGeometry_ChatKeyboardCoverageView:{}}}:null; export const requireNativeViewManager=()=>{globalThis.layoutGeometryHost.resolutions++; return 'NativeGeometry'};`,
     }
     context.onResolve({ filter: /.*/ }, args => mocks[args.path] ? { path: args.path, namespace: 'geometry-mock' } : undefined)
     context.onLoad({ filter: /.*/, namespace: 'geometry-mock' }, args => ({ contents: mocks[args.path], loader: 'js' }))
@@ -59,4 +59,52 @@ test('older binaries and non-iOS clients use the ordinary layout without resolvi
       assert.equal(globalThis.layoutGeometryHost.resolutions, 0)
     } finally { await act(async () => tree.unmount()) }
   }
+})
+
+test('the measured chat frame uses only current native overlap, resets on background, and keeps its children mounted', async () => {
+  globalThis.layoutGeometryHost = { os: 'ios', available: true, measured: true, resolutions: 0 }
+  const { MeasuredChatKeyboardLayout, hasMeasuredChatKeyboardInset } = await import(`${pathToFileURL(outfile).href}?measured`)
+  assert.equal(hasMeasuredChatKeyboardInset(), true)
+  const transitions = []
+  let renders = 0
+  const child = React.createElement(() => { renders++; return React.createElement('Timeline') })
+  const onCoveredChange = value => transitions.push(value)
+  const frame = active => React.createElement(MeasuredChatKeyboardLayout, { active, onCoveredChange }, child)
+  let tree
+  await act(async () => { tree = TestRenderer.create(frame(true)) })
+  const padding = () => tree.root.find(node => node.type === 'View' && node.props.testID === 'chat-keyboard-layout').props.style.at(-1).paddingBottom
+  const nativeEvent = async (covered, inset) => {
+    await act(async () => tree.root.findByType('NativeGeometry').props.onCoverageChange({ nativeEvent: { covered, inset } }))
+  }
+  try {
+    assert.equal(padding(), 0)
+    await nativeEvent(true, 264)
+    assert.equal(padding(), 264)
+    await nativeEvent(true, 101.5)
+    assert.equal(padding(), 101.5)
+    assert.deepEqual(transitions, [true])
+    await nativeEvent(false, 264)
+    assert.equal(padding(), 0)
+    await nativeEvent(true, 264)
+    await act(async () => tree.update(frame(false)))
+    assert.equal(padding(), 0)
+    await nativeEvent(true, 264)
+    await act(async () => tree.update(frame(true)))
+    assert.equal(padding(), 0)
+    await nativeEvent(true, NaN)
+    assert.equal(padding(), 0)
+    await nativeEvent(true, 315)
+    assert.equal(padding(), 315)
+    await nativeEvent(false, 0)
+    assert.equal(padding(), 0)
+    assert.equal(renders, 1)
+    assert.deepEqual(transitions, [true, false, true, false, true, false])
+  } finally { await act(async () => tree.unmount()) }
+})
+
+test('a boolean-only iOS native view uses the compatible layout path', async () => {
+  globalThis.layoutGeometryHost = { os: 'ios', available: true, measured: false, resolutions: 0 }
+  const { hasChatKeyboardCoverage, hasMeasuredChatKeyboardInset } = await import(`${pathToFileURL(outfile).href}?boolean-only`)
+  assert.equal(hasChatKeyboardCoverage(), true)
+  assert.equal(hasMeasuredChatKeyboardInset(), false)
 })

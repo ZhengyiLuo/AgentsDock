@@ -215,13 +215,22 @@ test('iOS keyboard avoidance keeps the composer toolbar above attachment pickers
   assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
   assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top \+ viewportTop : 0\}/)
   assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
-  assert.match(chatScreen, /state !== 'active'\) cancelHideFallback\(\)/)
+  assert.match(chatScreen, /state !== 'active'\) \{\s*cancelHideFallback\(\)/)
   assert.match(chatScreen, /state === 'active' \|\| state === 'inactive' \|\| state === 'background'/)
   assert.match(chatScreen, /const safeBottom = bottomSafeArea \?\? insets\.bottom/)
   assert.match(chatScreen, /const dockBottom = Platform\.OS === 'ios'[\s\S]*?\? iosKeyboard\.avoidanceEnabled \? 0 : safeBottom/)
   assert.match(chatScreen, /paddingBottom: dockBottom/)
   assert.match(keyboardLifecycle, /if \(event\.status !== 'active'\)/)
   assert.match(keyboardLifecycle, /appActive: false, visible: false, avoidanceEnabled: false/)
+})
+
+test('measured iOS chat has one keyboard layout owner and shares it across inline workspace columns', () => {
+  const measuredBranch = chatScreen.slice(chatScreen.indexOf('{measuredKeyboard ? ('), chatScreen.indexOf(') : (', chatScreen.indexOf('{measuredKeyboard ? (')))
+  assert.match(measuredBranch, /<MeasuredChatKeyboardLayout[\s\S]*?\{columns\}/)
+  assert.doesNotMatch(measuredBranch, /KeyboardAvoidingView/)
+  assert.match(chatScreen, /chat-composer-dock"[\s\S]*?automaticallyAdjustKeyboardInsets=\{false\}/)
+  assert.match(chatScreen, /chat-interaction-shelves" automaticallyAdjustKeyboardInsets=\{false\}/)
+  assert.match(chatScreen, /const ChatTimeline = memo\(Timeline\)/)
 })
 
 test('chat search validates locally and dismisses its keyboard reliably', () => {
@@ -1028,7 +1037,7 @@ test('foregrounding and hidden views cannot resurrect a phantom keyboard', () =>
   assert.match(keyboardControllerPatch, /if \(behavior === "padding"\) \{[\s\S]*?return \{ paddingBottom: 0 \};/)
   assert.match(chatScreen, /dispatchIOSKeyboard\(\{ type: 'app-state', status: state \}\)/)
   assert.match(keyboardLifecycle, /event\.status !== 'active'[\s\S]*?visible: false[\s\S]*?avoidanceEnabled: false[\s\S]*?hideCompletionPending: false/)
-  assert.match(chatScreen, /if \(state !== 'active'\) cancelHideFallback\(\)/)
+  assert.match(chatScreen, /if \(state !== 'active'\) \{\s*cancelHideFallback\(\)/)
   assert.match(chatScreen, /hideFallbackTimer = setTimeout\([\s\S]*?keyboard-hide-timeout[\s\S]*?IOS_KEYBOARD_HIDE_FALLBACK_MS/)
   assert.match(chatScreen, /cancelHideFallback\(\)[\s\S]*?dispatchIOSKeyboard\(\{ type: 'keyboard-will-show' \}\)/)
   assert.match(keyboardLifecycle, /keyboard-will-hide[\s\S]*?visible: false[\s\S]*?keyboard-did-hide[\s\S]*?avoidanceEnabled: false/)

@@ -1,5 +1,5 @@
-import { useCallback, type ComponentType } from 'react'
-import { Platform, StyleSheet, type NativeSyntheticEvent, type ViewProps } from 'react-native'
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { Platform, StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from 'react-native'
 import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core'
 import type { LayoutGeometrySnapshot } from '../../../src/lib/layout-geometry'
 
@@ -41,8 +41,13 @@ export function LayoutGeometryObserver({ onGeometryChange, testID = 'layout-geom
   /> : null
 }
 
+export interface ChatKeyboardGeometry {
+  covered: boolean
+  inset: number
+}
+
 type KeyboardCoverageProps = ViewProps & {
-  onCoverageChange: (event: NativeSyntheticEvent<{ covered: boolean }>) => void
+  onCoverageChange: (event: NativeSyntheticEvent<{ covered: boolean; inset?: number }>) => void
 }
 
 let coverageView: ComponentType<KeyboardCoverageProps> | null | undefined
@@ -64,10 +69,16 @@ export function hasChatKeyboardCoverage(): boolean {
   return keyboardCoverageView() != null
 }
 
-export function ChatKeyboardCoverageObserver({ onChange }: { onChange: (covered: boolean) => void }) {
+export function hasMeasuredChatKeyboardInset(): boolean {
+  return hasChatKeyboardCoverage() &&
+    requireOptionalNativeModule<{ measuredChatKeyboardInset?: boolean }>('AgentsDockLayoutGeometry')?.measuredChatKeyboardInset === true
+}
+
+export function ChatKeyboardCoverageObserver({ onChange }: { onChange: (geometry: ChatKeyboardGeometry) => void }) {
   const NativeCoverageView = keyboardCoverageView()
-  const report = useCallback((event: NativeSyntheticEvent<{ covered: boolean }>) => {
-    onChange(event.nativeEvent.covered)
+  const report = useCallback((event: NativeSyntheticEvent<{ covered: boolean; inset?: number }>) => {
+    const { covered, inset } = event.nativeEvent
+    onChange({ covered, inset: typeof inset === 'number' && Number.isFinite(inset) ? Math.max(0, inset) : 0 })
   }, [onChange])
   return NativeCoverageView ? <NativeCoverageView
     testID="chat-keyboard-coverage"
@@ -79,3 +90,31 @@ export function ChatKeyboardCoverageObserver({ onChange }: { onChange: (covered:
     onCoverageChange={report}
   /> : null
 }
+
+/** Own the changing numeric inset here so the transcript does not rerender for every animation frame. */
+export function MeasuredChatKeyboardLayout({ active, children, onCoveredChange }: {
+  active: boolean
+  children: ReactNode
+  onCoveredChange: (covered: boolean) => void
+}) {
+  const [inset, setInset] = useState(0)
+  const covered = useRef(false)
+  const apply = useCallback((height: number) => {
+    setInset(height)
+    const next = height > 0
+    if (covered.current !== next) {
+      covered.current = next
+      onCoveredChange(next)
+    }
+  }, [onCoveredChange])
+  useLayoutEffect(() => { if (!active) apply(0) }, [active, apply])
+  const onGeometry = useCallback((geometry: ChatKeyboardGeometry) => {
+    apply(active && geometry.covered ? geometry.inset : 0)
+  }, [active, apply])
+  return <>
+    <View testID="chat-keyboard-layout" style={[keyboardStyles.body, { paddingBottom: active ? inset : 0 }]}>{children}</View>
+    <ChatKeyboardCoverageObserver onChange={onGeometry} />
+  </>
+}
+
+const keyboardStyles = StyleSheet.create({ body: { flex: 1, minHeight: 0 } })

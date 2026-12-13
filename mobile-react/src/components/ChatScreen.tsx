@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type Ref } from 'react'
+import { memo, useCallback, useEffect, useReducer, useRef, useState, type Ref } from 'react'
 import { AppState, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, KeyboardController, useGenericKeyboardHandler } from 'react-native-keyboard-controller'
 import { runOnJS } from 'react-native-reanimated'
-import { ChatKeyboardCoverageObserver, hasChatKeyboardCoverage } from '../../modules/agentsdock-layout-geometry/src'
+import { ChatKeyboardCoverageObserver, hasChatKeyboardCoverage, hasMeasuredChatKeyboardInset, MeasuredChatKeyboardLayout, type ChatKeyboardGeometry } from '../../modules/agentsdock-layout-geometry/src'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { initialIOSKeyboardLifecycle, iosChatKeyboardLayout, IOS_KEYBOARD_HIDE_FALLBACK_MS, reduceIOSKeyboardLifecycle } from '../lib/keyboard-lifecycle'
 import { usePalette } from '../theme'
@@ -29,6 +29,10 @@ import { sideChatPaneSize } from '../lib/side-chat-layout'
 import { composerViewportLimits } from '../lib/composer-input-size'
 import { COMPOSER_SHELL_PADDING, isCompactComposerToolbar } from '../lib/composer-toolbar-layout'
 
+// Native body layout also changes while dragging the keyboard. Only timeline props
+// or its own subscriptions should render the transcript during those frames.
+const ChatTimeline = memo(Timeline)
+
 export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspace, onOpenChatWorkspaces, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; timelineRef?: Ref<TimelineHandle>; workspaceSheetOpen?: boolean; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
@@ -40,7 +44,9 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
   const beginSend = useCallback(() => { holdTimelinePosition.current = false }, [])
   const [nonIOSKeyboardVisible, setNonIOSKeyboardVisible] = useState(() => Platform.OS !== 'ios' && KeyboardController.isVisible())
   const [iosLifecycle, dispatchIOSKeyboard] = useReducer(reduceIOSKeyboardLifecycle, AppState.currentState === 'active', initialIOSKeyboardLifecycle)
+  const [measuredKeyboard] = useState(hasMeasuredChatKeyboardInset)
   const [keyboardCoverage, setKeyboardCoverage] = useState<boolean | null>(() => hasChatKeyboardCoverage() ? false : null)
+  const readLegacyCoverage = useCallback((geometry: ChatKeyboardGeometry) => setKeyboardCoverage(geometry.covered), [])
   const iosKeyboard = iosChatKeyboardLayout(iosLifecycle, keyboardCoverage)
   const keyboardVisible = Platform.OS === 'ios' ? iosKeyboard.visible : nonIOSKeyboardVisible
   // During interactive iOS dismissal, `visible` clears at willHide while the
@@ -79,9 +85,9 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
   useGenericKeyboardHandler({
     onEnd: event => {
       'worklet'
-      if (event.height <= 0) runOnJS(completeIOSKeyboardControllerHide)()
+      if (!measuredKeyboard && event.height <= 0) runOnJS(completeIOSKeyboardControllerHide)()
     },
-  }, [completeIOSKeyboardControllerHide])
+  }, [completeIOSKeyboardControllerHide, measuredKeyboard])
   useEffect(() => {
     let hideFallbackTimer: ReturnType<typeof setTimeout> | null = null
     const cancelHideFallback = () => {
@@ -129,7 +135,10 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
       // the scene resigns active, so revoke avoidance geometry on that exact
       // transition instead of waiting for a hide completion that may not come.
       if (Platform.OS === 'ios') {
-        if (state !== 'active') cancelHideFallback()
+        if (state !== 'active') {
+          cancelHideFallback()
+          if (measuredKeyboard) setKeyboardCoverage(false)
+        }
         if (state === 'active' || state === 'inactive' || state === 'background') {
           dispatchIOSKeyboard({ type: 'app-state', status: state })
         }
@@ -144,7 +153,7 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
       didHide?.remove()
       appState.remove()
     }
-  }, [])
+  }, [measuredKeyboard])
   const main = (
     <View style={styles.root}>
       <View onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setHeaderHeight(current => current === value ? current : value) }}>
@@ -158,9 +167,9 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
       }}>
         <WorkspaceTranscriptSwipe index={workspace?.index ?? -1} count={workspace?.count ?? 0}
           onStep={workspace?.onStep} style={styles.timeline}>
-          <Timeline ref={timelineRef} panelLayout={`${sidebarVisible}:${Boolean(rail?.open)}:${paneSize != null}:${Boolean(workspaceSheetOpen)}`} panelCovered={Boolean(rail?.open && !paneSize)} holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
+          <ChatTimeline ref={timelineRef} panelLayout={`${sidebarVisible}:${Boolean(rail?.open)}:${paneSize != null}:${Boolean(workspaceSheetOpen)}`} panelCovered={Boolean(rail?.open && !paneSize)} holdPosition={holdTimelinePosition} sessionId={sessionId} scrollRequest={scrollRequest} keyboardVisible={keyboardVisible} keyboardSettleRequest={keyboardSettleRequest} bottomInset={0} onReview={onReview} />
         </WorkspaceTranscriptSwipe>
-        <ScrollView testID="chat-interaction-shelves" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
+        <ScrollView testID="chat-interaction-shelves" automaticallyAdjustKeyboardInsets={false} contentInsetAdjustmentBehavior="never" style={{ flexGrow: 0, maxHeight: bodyHeight == null ? 160 : Math.max(44, Math.min(160, Math.floor(bodyHeight * 0.3))) }} keyboardShouldPersistTaps="handled" nestedScrollEnabled
           onLayout={event => { const value = Math.ceil(event.nativeEvent.layout.height); setShelfHeight(current => current === value ? current : value) }}>
         {!welcome ? <CodexInteractionShelf /> : null}
         {!welcome ? <ClaudeInteractionShelf /> : null}
@@ -168,6 +177,7 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
         </ScrollView>
         <ScrollView
           testID="chat-composer-dock"
+          automaticallyAdjustKeyboardInsets={false} automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never"
           style={[styles.composerDock, { maxHeight: bodyHeight == null ? undefined : Math.max(0, bodyHeight - shelfHeight) }]}
           contentContainerStyle={{ paddingBottom: dockBottom }}
           // Very short resized windows cannot fit the minimum input and
@@ -180,31 +190,40 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
       </View>
     </View>
   )
+  const columns = (
+    <View style={styles.workspace}>
+      {main}
+      {/* Keep the open draft through transient health or validation loss. */}
+      {!welcome && rail?.open ? <SideChatSheet key={sideChatScope} sessionId={sessionId} onClose={rail.close}
+        pane={paneSize && mainWidth != null ? {
+          ...paneSize,
+          bottomInset: dockBottom,
+          compactToolbar: isCompactComposerToolbar((bodySize?.width ?? mainWidth) - 2 * COMPOSER_SHELL_PADDING),
+          inputMaxHeight: composerViewportLimits(paneSize.width, viewportHeight ?? bodyHeight ?? 0, composerKeyboardConstrained, composerBodyHeight).inputMaxHeight,
+          onWidthChange: rail.setPreferredWidth,
+        } : undefined} /> : null}
+    </View>
+  )
   const content = (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <KeyboardAvoidingView
-        style={styles.body}
-        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-        enabled={Platform.OS !== 'ios' || iosKeyboard.avoidanceEnabled}
-        // Both columns share one keyboard-adjusted bottom edge. On Android
-        // measure the pane in screen coordinates; iOS uses its safe-area origin.
-        automaticOffset={Platform.OS === 'android'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + viewportTop : 0}
-      >
-        <View style={styles.workspace}>
-          {main}
-          {/* Keep the open draft through transient health or validation loss. */}
-          {!welcome && rail?.open ? <SideChatSheet key={sideChatScope} sessionId={sessionId} onClose={rail.close}
-            pane={paneSize && mainWidth != null ? {
-              ...paneSize,
-              bottomInset: dockBottom,
-              compactToolbar: isCompactComposerToolbar((bodySize?.width ?? mainWidth) - 2 * COMPOSER_SHELL_PADDING),
-              inputMaxHeight: composerViewportLimits(paneSize.width, viewportHeight ?? bodyHeight ?? 0, composerKeyboardConstrained, composerBodyHeight).inputMaxHeight,
-              onWidthChange: rail.setPreferredWidth,
-            } : undefined} /> : null}
-        </View>
-      </KeyboardAvoidingView>
-      <ChatKeyboardCoverageObserver onChange={setKeyboardCoverage} />
+      {measuredKeyboard ? (
+        <MeasuredChatKeyboardLayout active={iosLifecycle.appActive} onCoveredChange={setKeyboardCoverage}>
+          {columns}
+        </MeasuredChatKeyboardLayout>
+      ) : (
+        <>
+          <KeyboardAvoidingView
+            style={styles.body}
+            behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+            enabled={Platform.OS !== 'ios' || iosKeyboard.avoidanceEnabled}
+            automaticOffset={Platform.OS === 'android'}
+            keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + viewportTop : 0}
+          >
+            {columns}
+          </KeyboardAvoidingView>
+          <ChatKeyboardCoverageObserver onChange={readLegacyCoverage} />
+        </>
+      )}
     </View>
   )
   if (welcome) return content
