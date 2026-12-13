@@ -12,6 +12,9 @@ public final class AgentsDockLayoutGeometryModule: Module {
 
     View(ChatKeyboardCoverageView.self) {
       Events("onCoverageChange")
+      Prop("appActive") { (view: ChatKeyboardCoverageView, active: Bool) in
+        if active { view.reconcileActiveWindow() }
+      }
     }
   }
 }
@@ -23,6 +26,10 @@ final class ChatKeyboardCoverageView: ExpoView {
   private weak var editor: UIView?
   private var sceneIsActive = false
   private var waitingForUncoveredGuide = false
+  private var windowSize: CGSize = .zero
+  private weak var lastVisibleEditor: UIView?
+  private weak var editorAcrossResize: UIView?
+  private var resizeDeadline: CFTimeInterval = 0
   private var lastInset: CGFloat?
   private var displayLink: CADisplayLink?
   private var sampleUntil: CFTimeInterval = 0
@@ -57,6 +64,9 @@ final class ChatKeyboardCoverageView: ExpoView {
     lastInset = nil
     editor = nil
     waitingForUncoveredGuide = false
+    windowSize = window?.bounds.size ?? .zero
+    lastVisibleEditor = nil
+    editorAcrossResize = nil
     sceneIsActive = window?.windowScene?.activationState == .foregroundActive
     emit(0)
     guard let window, let scene = window.windowScene else { return }
@@ -96,8 +106,15 @@ final class ChatKeyboardCoverageView: ExpoView {
 
   @objc private func sceneDidActivate() {
     sceneIsActive = true
-    // The app ends editing when it resigns active. Never reuse its old editor
-    // or guide here. A new editing session or an actual guide movement follows.
+    reconcileActiveWindow()
+  }
+
+  fileprivate func reconcileActiveWindow() {
+    guard let window, window.windowScene?.activationState == .foregroundActive else { return }
+    // JS may have cleared its inset while scene activation was in flight. Replay
+    // a fresh measurement even when the native value itself hasn't changed.
+    lastInset = nil
+    editor = editingView(in: window)
     setNeedsLayout()
     reportCoverage()
   }
@@ -163,6 +180,14 @@ final class ChatKeyboardCoverageView: ExpoView {
       emit(0)
       return
     }
+    if windowSize != window.bounds.size {
+      windowSize = window.bounds.size
+      editorAcrossResize = lastVisibleEditor
+      // A posture change can hide the old keyboard and present the new one
+      // without the layout guide or the retained responder ever going away.
+      resizeDeadline = CACurrentMediaTime() + 2
+      editor = editingView(in: window)
+    }
     let restingHeight: CGFloat
     if #available(iOS 17.0, *) { restingHeight = 0 }
     else { restingHeight = safeAreaInsets.bottom }
@@ -173,12 +198,33 @@ final class ChatKeyboardCoverageView: ExpoView {
       emit(0)
       return
     }
-    guard !waitingForUncoveredGuide, let editor, editor.window === window, editor.isFirstResponder else {
+    guard let editor, editor.window === window, editor.isFirstResponder else {
       emit(0)
       return
     }
+    if waitingForUncoveredGuide {
+      guard editor === editorAcrossResize, CACurrentMediaTime() <= resizeDeadline,
+            windowGuideMatchesPane(in: window) else {
+        emit(0)
+        return
+      }
+      waitingForUncoveredGuide = false
+    }
+    lastVisibleEditor = editor
     let scale = window.traitCollection.displayScale
     emit(scale > 0 ? (height * scale).rounded() / scale : height)
+  }
+
+  private func windowGuideMatchesPane(in window: UIWindow) -> Bool {
+    let guide = window.keyboardLayoutGuide.layoutFrame
+    let pane = convert(bounds, to: window)
+    let intersection = guide.intersection(pane)
+    // Validate both guides in the new window's coordinates. A late notification,
+    // an old responder, or one stale guide alone cannot restore a hidden inset.
+    guard guide.width >= window.bounds.width - 1, guide.height > window.safeAreaInsets.bottom + 0.5,
+          abs(guide.maxY - window.bounds.maxY) <= 1, !intersection.isNull,
+          intersection.width >= pane.width - 1, abs(intersection.maxY - pane.maxY) <= 1 else { return false }
+    return abs(intersection.height - probe.bounds.height) <= 1
   }
 
   private func emit(_ inset: CGFloat) {
