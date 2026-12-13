@@ -47,6 +47,7 @@ export interface ChatKeyboardGeometry {
 }
 
 type KeyboardCoverageProps = ViewProps & {
+  appActive?: boolean
   onCoverageChange: (event: NativeSyntheticEvent<{ covered: boolean; inset?: number }>) => void
 }
 
@@ -74,7 +75,7 @@ export function hasMeasuredChatKeyboardInset(): boolean {
     requireOptionalNativeModule<{ measuredChatKeyboardInset?: boolean }>('AgentsDockLayoutGeometry')?.measuredChatKeyboardInset === true
 }
 
-export function ChatKeyboardCoverageObserver({ onChange }: { onChange: (geometry: ChatKeyboardGeometry) => void }) {
+export function ChatKeyboardCoverageObserver({ active, onChange }: { active?: boolean; onChange: (geometry: ChatKeyboardGeometry) => void }) {
   const NativeCoverageView = keyboardCoverageView()
   const report = useCallback((event: NativeSyntheticEvent<{ covered: boolean; inset?: number }>) => {
     const { covered, inset } = event.nativeEvent
@@ -82,6 +83,7 @@ export function ChatKeyboardCoverageObserver({ onChange }: { onChange: (geometry
   }, [onChange])
   return NativeCoverageView ? <NativeCoverageView
     testID="chat-keyboard-coverage"
+    {...(active === undefined ? {} : { appActive: active })}
     style={StyleSheet.absoluteFill}
     pointerEvents="none"
     accessible={false}
@@ -113,7 +115,7 @@ export function MeasuredChatKeyboardLayout({ active, children, onCoveredChange }
   }, [active, apply])
   return <>
     <View testID="chat-keyboard-layout" style={[keyboardStyles.body, { paddingBottom: active ? inset : 0 }]}>{children}</View>
-    <ChatKeyboardCoverageObserver onChange={onGeometry} />
+    <ChatKeyboardCoverageObserver active={active} onChange={onGeometry} />
   </>
 }
 
