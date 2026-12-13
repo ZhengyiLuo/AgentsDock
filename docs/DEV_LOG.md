@@ -1,5 +1,19 @@
 # Public development log
 
+## 2026-12-12 — Keep the iOS message box at the keyboard edge
+
+- The chat now measures how much of its pane the docked iOS keyboard covers.
+  Dismissing the keyboard, switching workspace chats, or reopening the app
+  brings the message box back to the bottom. Unfolding Duo while typing
+  preserves focus and adjusts the box to the new keyboard height.
+- A controlled replay of a dismissed 264-point keyboard left the message box
+  raised in build 230. The same replay left zero extra space in build 231.
+  On the iOS 27.2 Duo simulator, the signed release kept an unsent draft
+  editable through repeated folds and returned the composer to the bottom
+  after reopening an idle workspace chat with both sidebars visible.
+- TestFlight 0.1.4 (231) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/4b7b76d3d2e2f637810a0cea050776c6e24020a9)
+
 ## 2026-12-11 — Restore the iOS chat box after reopening
 
 - The chat box now uses the iOS keyboard layout guide to check whether the
