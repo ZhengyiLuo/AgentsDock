@@ -35,6 +35,8 @@ class SharedChatHTTPError extends Error {
 class SharedChatWriteDenied extends Error {}
 class SharedChatMalformedResponse extends Error {}
 export type SharedChatConnectionStatus = 'live' | 'reconnecting' | 'offline' | 'terminal'
+const INITIAL_STREAM_RETRY_MS = 2_000
+const MAX_STREAM_RETRY_MS = 30_000
 const unsupported: unknown = new Proxy(() => Promise.reject(new Error('This action is not available in a shared chat.')), {
   get: (_target, key) => key === 'then' ? undefined : unsupported
 })
@@ -59,6 +61,8 @@ export function createSharedChatBridge(
   let recoveryListenersActive = false
   let lastAutomaticRecovery = 0
   let recoveryInFlight: Promise<void> | null = null
+  let retryTimer: number | undefined
+  let retryDelay = INITIAL_STREAM_RETRY_MS
   let streamEpoch = 0
   let refreshRequest = 0
   let uncertainWrite: string | null = null
@@ -83,6 +87,7 @@ export function createSharedChatBridge(
     if (disposed || terminalError) return
     terminalError = message
     streamLive = false
+    cancelScheduledRetry()
     source?.close()
     connection('terminal', message)
   }
@@ -366,8 +371,25 @@ export function createSharedChatBridge(
     })
   }
   const api = group(methods) as unknown as AgentsDockAPI
+  function cancelScheduledRetry() {
+    window.clearTimeout(retryTimer)
+    retryTimer = undefined
+  }
+  function scheduleClosedStreamRetry() {
+    // A rejected HTTP handshake leaves EventSource CLOSED. CONNECTING streams
+    // already have a native retry pending and must keep their connection.
+    if (disposed || terminalError || !source || source.readyState !== EventSource.CLOSED
+      || retryTimer !== undefined || navigator.onLine === false) return
+    const delay = retryDelay * (0.8 + 0.2 * Math.random())
+    retryDelay = Math.min(retryDelay * 2, MAX_STREAM_RETRY_MS)
+    retryTimer = window.setTimeout(() => {
+      retryTimer = undefined
+      if (navigator.onLine !== false) void retryStream().catch(() => { /* retryStream reports the failure. */ })
+    }, delay)
+  }
   const connectStream = () => {
     if (disposed || terminalError) return
+    cancelScheduledRetry()
     streamLive = false
     source?.close()
     connection(navigator.onLine === false ? 'offline' : 'reconnecting')
@@ -383,6 +405,7 @@ export function createSharedChatBridge(
         if (uncertainWrite) latchTerminal(uncertainWrite)
         else {
           streamLive = true
+          retryDelay = INITIAL_STREAM_RETRY_MS
           connection('live')
         }
       } catch {
@@ -393,9 +416,9 @@ export function createSharedChatBridge(
       if (source === nextSource) latchTerminal('This shared chat is no longer available.')
     })
     nextSource.onerror = () => {
-      if (source === nextSource) reportInterrupted()
-      // Do not close a transiently failed EventSource. The browser owns its
-      // retry policy and a later authenticated state event restores live sync.
+      if (source !== nextSource) return
+      reportInterrupted()
+      scheduleClosedStreamRetry()
     }
   }
   const recover = () => {
@@ -408,10 +431,14 @@ export function createSharedChatBridge(
   async function retryStream() {
     if (disposed || terminalError) return
     if (recoveryInFlight) return recoveryInFlight
+    cancelScheduledRetry()
     const attempt = (async () => {
       try { await refresh() }
       catch (error) {
-        if (!terminalError && !streamLive) reportInterrupted()
+        if (!terminalError && !streamLive) {
+          reportInterrupted()
+          scheduleClosedStreamRetry()
+        }
         throw error
       }
       if (!streamLive) connectStream()
@@ -463,6 +490,7 @@ export function createSharedChatBridge(
     close() {
       disposed = true
       streamLive = false
+      cancelScheduledRetry()
       source?.close()
       removeRecoveryListeners()
       listeners.clear()
