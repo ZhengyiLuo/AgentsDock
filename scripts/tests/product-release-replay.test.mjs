@@ -906,3 +906,11 @@ test('1.0.15-beta.1 replay admits the legacy and published incumbent baselines',
   assert.throws(() => replayBaselineMetadata('1.0.11', '1.0.15-beta.1', true))
   assert.throws(() => replayBaselineMetadata('1.0.12-beta.13', '1.0.15-beta.1', false))
 })
+
+test('1.0.15-beta.2 replay admits only legacy, stable 1.0.14 and the preceding beta', () => {
+  for (const baseline of ['1.0.6', '1.0.14', '1.0.15-beta.1']) {
+    assert.equal(replayBaselineMetadata(baseline, '1.0.15-beta.2', true).track, baseline.includes('-') ? 'beta' : 'stable')
+  }
+  assert.throws(() => replayBaselineMetadata('1.0.12-beta.13', '1.0.15-beta.2', true))
+  assert.throws(() => replayBaselineMetadata('1.0.15-beta.1', '1.0.15-beta.2', false))
+})

@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-14 — Prepare the shared chat connection beta
+
+The 1.0.15-beta.2 candidate keeps shared chats live when many people join and releases subscriptions as viewers leave. A browser tab reconnects after a temporary failure and enables the composer once fresh conversation state arrives. In an isolated Chrome session against the candidate's embedded renderer and server, two rejected connections were followed by a successful stream and an enabled composer. The browser test sent no prompts.
+
 ## 2026-12-13 — Shared chat live connections
 
 - Closing a shared browser tab now releases its subscription through the split
