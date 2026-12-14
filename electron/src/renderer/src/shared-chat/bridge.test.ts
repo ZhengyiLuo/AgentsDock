@@ -8,7 +8,21 @@ const prefix = '/interactive-chat/interactive_' + '1'.repeat(32)
 const analytics = vi.hoisted(() => ({ trackSharedChatEvent: vi.fn() }))
 vi.mock('./analytics', () => analytics)
 const state = { revision: '1111111111111111:1', csrf: 'synthetic-csrf', session: { id: 'shared-one', backend: 'codex', title: 'Synthetic shared chat' }, events: [], queue: [], active: false, jobs: [], goal: { goal: null }, codex_runtime: null, claude_runtime: null, health: null, runtime_catalog: null } as unknown as SharedChatState
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); analytics.trackSharedChatEvent.mockClear() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); analytics.trackSharedChatEvent.mockClear() })
+
+function stubStreamHandshakes() {
+  class Stream extends EventTarget {
+    static CLOSED = 2
+    static instances: Stream[] = []
+    readyState = 0
+    onerror: (() => void) | null = null
+    constructor() { super(); Stream.instances.push(this) }
+    close() { this.readyState = Stream.CLOSED }
+    rejectHandshake() { this.close(); this.onerror?.() }
+  }
+  vi.stubGlobal('EventSource', Stream)
+  return Stream.instances
+}
 
 describe('the restricted shared browser bridge', () => {
   it.each([false, true])('counts a confirmed submission (queued=%s), not a refused one', async queued => {
@@ -417,6 +431,72 @@ describe('the restricted shared browser bridge', () => {
     window.dispatchEvent(new Event('online'))
     window.dispatchEvent(new Event('focus'))
     expect(Stream.instances).toHaveLength(2)
+  })
+
+  it('retries CLOSED handshakes and failed state reads with capped backoff until live', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const streams = stubStreamHandshakes()
+    const request = vi.fn(async (_url: RequestInfo | URL) => Response.json(state))
+    const connection = vi.fn()
+    const bridge = createSharedChatBridge(prefix, vi.fn(), connection, request)
+    await bridge.start()
+    // CONNECTING is already retrying on its own.
+    streams[0]!.onerror?.()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(request).toHaveBeenCalledTimes(1)
+    async function expectRetryAfter(delay: number) {
+      const calls = request.mock.calls.length
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(request).toHaveBeenCalledTimes(calls)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(request).toHaveBeenCalledTimes(calls + 1)
+      expect(connection).toHaveBeenLastCalledWith('reconnecting')
+    }
+    request.mockResolvedValueOnce(Response.json({ detail: 'Busy' }, { status: 503 }))
+    streams[0]!.rejectHandshake()
+    streams[0]!.onerror?.()
+    await expectRetryAfter(1_600)
+    expect(streams).toHaveLength(1)
+    await expectRetryAfter(3_200) // No new error or focus event on the closed source.
+    for (const delay of [6_400, 12_800, 24_000, 24_000]) {
+      streams.at(-1)!.rejectHandshake()
+      await expectRetryAfter(delay)
+    }
+    streams.at(-1)!.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(state) }))
+    expect(connection).toHaveBeenLastCalledWith('live')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(request).toHaveBeenCalledTimes(7)
+    streams.at(-1)!.rejectHandshake()
+    await vi.advanceTimersByTimeAsync(1_600)
+    expect(request).toHaveBeenCalledTimes(8)
+    expect(request.mock.calls.every(([url]) => url === prefix + '/state')).toBe(true)
+    streams.at(-1)!.rejectHandshake()
+    bridge.close()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(request).toHaveBeenCalledTimes(8)
+  })
+
+  it('cancels scheduled handshake recovery when an in-flight prompt loses its receipt', async () => {
+    vi.useFakeTimers()
+    const streams = stubStreamHandshakes()
+    let rejectWrite!: (error: Error) => void
+    const request = vi.fn(async (url: RequestInfo | URL) => String(url).endsWith('/state')
+      ? Response.json(state)
+      : new Promise<Response>((_resolve, reject) => { rejectWrite = reject }))
+    const connection = vi.fn()
+    const bridge = createSharedChatBridge(prefix, vi.fn(), connection, request)
+    await bridge.start()
+    streams[0]!.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(state) }))
+    const pending = bridge.api.turns.send({ sessionId: state.session.id, prompt: 'Send once', fileIds: [] })
+    streams[0]!.rejectHandshake()
+    rejectWrite(new Error('Connection lost'))
+    await expect(pending).rejects.toThrow('Acceptance is unconfirmed')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(connection).toHaveBeenLastCalledWith('terminal', expect.stringContaining('Acceptance is unconfirmed'))
+    expect(request.mock.calls.map(([url]) => url)).toEqual([prefix + '/state', prefix + '/prompts'])
+    expect(streams).toHaveLength(1)
+    bridge.close()
   })
 
   it('turns a revoked EventSource handshake into a terminal state during lifecycle recovery', async () => {
