@@ -1,5 +1,18 @@
 # Public development log
 
+## 2026-12-13 — Shared chat live connections
+
+- Closing a shared browser tab now releases its subscription through the split
+  gateway, even when the chat is idle. Multiple viewers can keep watching the
+  same chat as new viewers join. A tab whose live connection is rejected
+  retries automatically and enables sending after it receives fresh chat state.
+- Tested 51 authenticated browser-stream connections through a loopback gateway
+  and worker, including 34 viewers sharing one chat. Closing one viewer left
+  the others receiving updates. Closing all viewers released every subscription.
+  In a separate Chrome run against the embedded web bundle, the same tab
+  recovered after two injected HTTP 503 responses without reloading or
+  resubmitting a message.
+
 ## 2026-12-08 - Codex connection selection
 
 - Selecting the current Codex connection keeps the native thread and applies
