@@ -732,6 +732,8 @@ export interface QueuedTurn extends SharedChatAttribution {
   secure_peer_envelope_id?: string | null
   position?: number | null
   created_at?: string | null
+  /** This exact message is waiting in the live Claude process. */
+  claude_followup_pending?: boolean
   /** The server is deliberately holding this turn until an explicit Send now. */
   paused?: boolean | null
   pause_reason?: 'stopped' | 'delivery_uncertain' | null
@@ -1080,6 +1082,7 @@ export interface Event extends SharedChatAttribution {
   promoted?: boolean | null
   superseded_queued_ids?: string[] | null
   superseded_by_queued_id?: string | null
+  claude_followup_pending?: boolean
   position?: number | null
   purpose?: string | null
   /** Exact server-authored quiet mailbox wake; its provider input is not user text. */
@@ -1799,6 +1802,7 @@ export interface SessionForkCompletedPrefixCapability {
 }
 
 export interface HealthCapabilities {
+  claude_turn_followup_v1?: { available: boolean; version?: number }
   codex_turn_steer_v1?: { available: boolean; version?: number }
   provider_history_delete?: { backends: Backend[]; available?: boolean; version?: number }
   provider_usage?: { available: boolean; version: number; backends?: Backend[] }
@@ -2570,9 +2574,11 @@ export interface SendTurnResult {
   delivery_uncertain?: boolean
   delivery_held?: boolean
 }
+export type TurnDeliveryMode = 'steer' | 'followup'
+
 export interface SendTurnInput {
   clientRequestId?: string
-  deliveryMode?: 'steer'
+  deliveryMode?: TurnDeliveryMode
   sessionId: string
   prompt: string
   fileIds: string[]

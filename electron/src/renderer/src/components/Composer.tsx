@@ -192,6 +192,7 @@ function composerHealthContractRevisions(health: Health | null): ComposerHealthC
       capabilities?.agent_team_mail_v1 ?? null,
       capabilities?.codex_controls ?? null,
       capabilities?.codex_turn_steer_v1?.available === true,
+      capabilities?.claude_turn_followup_v1?.available === true,
       capabilities?.codex_provider_v1 ?? null,
       capabilities?.claude_controls ?? null,
       capabilities?.cursor_backend ?? null,
@@ -550,6 +551,8 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
   const health = useMemo(() => useAppStore.getState().health, [healthRevision])
   const codexFollowUp = useCodexFollowUpMode()
   const desktopCodexFollowUp = running && session?.backend === 'codex' && !window.agentsDock.sharedChat
+  const desktopClaudeFollowUp = running && session?.backend === 'claude' && !window.agentsDock.sharedChat
+  const canQueueWithClaude = desktopClaudeFollowUp && health?.capabilities?.claude_turn_followup_v1?.available === true
   const canSteerCodex = desktopCodexFollowUp && health?.capabilities?.codex_turn_steer_v1?.available === true
   const connected = useAppStore(state => state.connected)
   const connectionGeneration = useAppStore(state => state.connectionGeneration)
@@ -1535,7 +1538,8 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
       // same submitting chat, even if navigation happens before the receipt.
       const messageProps = messageAnalyticsProps(useAppStore.getState().sessions.find(candidate => candidate.id === session.id))
       const sent = await useAppStore.getState().sendPromptForSession(session.id, outgoing, steer && !desktopCodexFollowUp, {
-        deliveryMode: steer && desktopCodexFollowUp ? 'steer' : undefined,
+        deliveryMode: steer && desktopCodexFollowUp ? 'steer'
+          : canQueueWithClaude && !alternate ? 'followup' : undefined,
         consumeComposer,
         admissionToken,
         chatReferences: outgoingReferences,
@@ -2003,7 +2007,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
   const primaryLabel = running ? primarySteers ? steerLabel : queueLabel : sendLabel
   const alternateCodexLabel = primarySteers ? queueLabel : steerLabel
   const legacyFollowUp = running && !desktopCodexFollowUp && session.backend !== 'opencode'
-  const sendTooltip = legacyFollowUp
+  const sendTooltip = canQueueWithClaude ? t('composer.claudeFollowUpHint') : legacyFollowUp
     ? t(activeCodexGoal ? 'composer.queueMessageDuringGoal' : 'ui.Composer.Composer.queue_message_steer_now_eea53cb')
     : primaryLabel
   const pendingChange = pendingCodexChangeLabel(session)
@@ -2360,6 +2364,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
               else if (composerEmpty && (event.metaKey || event.ctrlKey)) void steerFirstQueued()
               else if (
                 composerEmpty
+                && !desktopClaudeFollowUp
                 && running
                 && !steeringPending
                 && session.backend !== 'opencode'
@@ -4766,6 +4771,8 @@ function QueuedRow({ profileId, profileGeneration, steeringScope, turn, sourceSe
       {bodyError && <small role="alert">{bodyError}</small>}
       {promoted
         ? <small>{securePeerDelivery ? 'Starting… · waiting for the provider' : t("ui.Composer.QueuedRow.starting_handed_to_the_provider_6aa0965")}</small>
+        : turn.claude_followup_pending
+        ? <small>{t('composer.claudeFollowUpQueued')}</small>
         : turn.send_when_idle && !turn.paused
         ? <small role="status">{t('composer.queue.waitingForStop')}</small>
         : deliveryBarrier && !agentMessage
@@ -4828,7 +4835,7 @@ function QueuedRow({ profileId, profileGeneration, steeringScope, turn, sourceSe
       onClick={() => void skipBlockingDelivery()}
     >{skippingDelivery ? <LoaderCircle className="spin" size={13} /> : <X size={13} />} <b>{skippingDelivery ? t("ui.Composer.QueuedRow.skipping_3aaedc1") : t("ui.Composer.QueuedRow.skip_delivery_7a6d970")}</b></button>}
     <button type="button" className="queue-action" title={t("ui.Composer.QueuedRow.remove_from_queue_c0b9d9e")} onClick={() => void runAndRefresh(() => window.agentsDock.queue.remove(sessionId, turn.queued_id))}><Trash2 size={13} /></button>
-    {movementMenu}
+    {!turn.claude_followup_pending && movementMenu}
     </div>}
   </div>
 }

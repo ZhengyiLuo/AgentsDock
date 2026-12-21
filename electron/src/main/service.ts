@@ -4347,7 +4347,7 @@ export class AppService {
     this.assertCurrentScope(scope)
     const turns = result.deferred === true
       ? refreshed
-      : refreshed.filter(turn => turn.queued_id !== queuedId || turn.promoted === true || turn.paused === true)
+      : refreshed.filter(turn => turn.queued_id !== queuedId || turn.promoted === true || turn.paused === true || turn.claude_followup_pending === true)
     this.cache.putQueuedTurns(scope.namespace, sessionId, turns)
     return result
   }
