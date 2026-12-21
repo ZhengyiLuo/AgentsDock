@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-21 — Publish the paired mid-turn follow-up beta
+
+- AgentsDock 1.0.15-beta.3, native build 1289, pairs the desktop app and server from commit `f295fe5a7939745549635adb12fa4316c0576f2d`. Live chats on the signed Mac app verified Codex steering and explicit queueing, Claude follow-ups during tools and text generation, and withdrawal of a waiting Claude message. Each provider also accepted messages with the app and server one version apart. [Desktop build](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/50913070336)
+- In a disposable beta.1 Codex chat, the server deferred restart until an active turn and its queued message had completed. After a fixture-controlled handoff to beta.3, the native thread and history persisted and the queued message appeared once. Separate native jobs exercised Mac upgrades and recovery, and Linux rollback. The 31 hosted reports recorded 48 passed observations and eight fixture coverage gaps. The release notes describe those limits. [macOS upgrades](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/50916133026) · [Linux rollback](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/50916137009)
+- The npm beta tags for `agentsdock` and `@agentsdock/server` point to 1.0.15-beta.3. The signed server bridge and both desktop feeds serve the tested beta. Both npm latest tags and both desktop stable feeds still select 1.0.14. [npm publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/50918624254) · [Desktop publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/50920277483) · [Release](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.15-beta.3)
+
 ## 2026-12-21 — Prepare the paired mid-turn follow-up beta
 
 The 1.0.15-beta.3 candidate combines the desktop and server follow-up changes with the shared-chat connection repair prepared for beta.2. The upgrade rehearsals use the public beta.1 and stable 1.0.14 baselines.
