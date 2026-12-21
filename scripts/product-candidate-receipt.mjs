@@ -79,8 +79,8 @@ const BETA11212_BASELINE = Object.freeze({
 })
 
 export function candidateBaselineProfile(name, candidateVersion) {
-  if (candidateVersion === '1.0.15-beta.2') {
-    assert(Object.hasOwn(BETA1152_BASELINES, name), 'Unknown 1.0.15-beta.2 baseline profile')
+  if (['1.0.15-beta.2', '1.0.15-beta.3'].includes(candidateVersion)) {
+    assert(Object.hasOwn(BETA1152_BASELINES, name), `Unknown ${candidateVersion} baseline profile`)
     return BETA1152_BASELINES[name]
   }
   if (candidateVersion === '1.0.15-beta.1') {

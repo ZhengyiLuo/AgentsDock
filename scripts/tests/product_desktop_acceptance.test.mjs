@@ -799,6 +799,8 @@ test('1.0.15 betas exercise the subscribed tracks and server-first install for t
     ['1.0.15-beta.1', '1.0.12-beta.13', 'beta11213', 'beta'],
     ['1.0.15-beta.2', '1.0.14', 'stable114', 'stable'],
     ['1.0.15-beta.2', '1.0.15-beta.1', 'beta1151', 'beta'],
+    ['1.0.15-beta.3', '1.0.14', 'stable114', 'stable'],
+    ['1.0.15-beta.3', '1.0.15-beta.1', 'beta1151', 'beta'],
   ]) {
     assert.deepEqual(desktopJourney(candidate, baseline, profile), {
       initialTrack, installedTrack: 'beta', switchToBeta: initialTrack === 'stable',
@@ -807,4 +809,6 @@ test('1.0.15 betas exercise the subscribed tracks and server-first install for t
   }
   assert.throws(() => desktopJourney('1.0.15-beta.1', '1.0.11', 'stable111'))
   assert.throws(() => desktopJourney('1.0.15-beta.2', '1.0.12-beta.13', 'beta11213'))
+  assert.throws(() => desktopJourney('1.0.15-beta.3', '1.0.12-beta.13', 'beta11213'))
+  assert.throws(() => desktopJourney('1.0.15-beta.3', '1.0.15-beta.2', 'beta1151'))
 })

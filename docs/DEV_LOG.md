@@ -1,5 +1,9 @@
 # Public development log
 
+## 2026-12-21 — Prepare the paired mid-turn follow-up beta
+
+The 1.0.15-beta.3 candidate combines the desktop and server follow-up changes with the shared-chat connection repair prepared for beta.2. The upgrade rehearsals use the public beta.1 and stable 1.0.14 baselines.
+
 ## 2026-12-21 — Claude follow-ups during a running turn
 
 - On desktop, pressing Enter during a Claude tool call sends the message to Claude’s native queue. Claude can read it when the tool finishes and continue the same turn. Send now remains a separate action. An older AgentsServer keeps the follow-up for the next turn.
