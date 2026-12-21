@@ -152,7 +152,7 @@ export function exactQueuedDeliveryReorderAvailable(health: Health | null | unde
 }
 
 export function isReorderableQueuedTurn(turn: QueuedTurn, mixedReorder = false): boolean {
-  return !isQueuedTurnStarting(turn) && isVisibleQueuedTurn(turn) && (mixedReorder || !isImmutableQueuedTurn(turn))
+  return !turn.claude_followup_pending && !isQueuedTurnStarting(turn) && isVisibleQueuedTurn(turn) && (mixedReorder || !isImmutableQueuedTurn(turn))
 }
 
 /** Stable server queue order, with transient positionless rows kept at the end. */
@@ -286,7 +286,7 @@ async function performSteerQueuedTurn(
   }
   return result?.deferred === true
     ? turns
-    : turns.filter(turn => turn.queued_id !== queuedId || turn.promoted === true || turn.paused === true)
+    : turns.filter(turn => turn.queued_id !== queuedId || turn.promoted === true || turn.paused === true || turn.claude_followup_pending === true)
 }
 
 export function steerQueuedTurn(

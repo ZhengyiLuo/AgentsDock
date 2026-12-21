@@ -3703,15 +3703,15 @@ describe('AgentServerClient live stream', () => {
     expect(timeout).toHaveBeenCalledWith(15_000)
   })
 
-  it('sends the native follow-up and its receipt ID in one ordinary turns request', async () => {
+  it.each(['steer', 'followup'] as const)('sends %s and its receipt ID in one ordinary turns request', async mode => {
     const post = vi.fn().mockResolvedValue(new Response(JSON.stringify({ session: { id: 'chat' }, queued: false })))
     vi.stubGlobal('fetch', post)
     const client = new AgentServerClient('http://example.test:7850', 'test-token')
-    await client.sendTurn('chat', 'Adjust the task', [], null, null, [], [], [], undefined, 'request_test', 'steer')
+    await client.sendTurn('chat', 'Adjust the task', [], null, null, [], [], [], undefined, 'request_test', mode)
     expect(post).toHaveBeenCalledOnce()
     const [url, init] = post.mock.calls[0]
     expect(String(url)).toMatch(/\/api\/sessions\/chat\/turns$/)
-    expect(JSON.parse(init.body)).toMatchObject({ delivery_mode: 'steer', client_request_id: 'request_test' })
+    expect(JSON.parse(init.body)).toMatchObject({ delivery_mode: mode, client_request_id: 'request_test' })
   })
 
   it('opts Electron turns into interactive app-server prompts without changing the public composer input', async () => {

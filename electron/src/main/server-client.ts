@@ -108,6 +108,7 @@ import type {
   TimelineTracePage,
   TmuxPane,
   SendTurnResult,
+  TurnDeliveryMode,
   TurnStopResult,
   UpdateAgentCrossChatRouteInput,
   UpdateJobInput,
@@ -1406,13 +1407,13 @@ export class AgentServerClient {
     teamReferences: TeamReference[] = [],
     skillSelection?: ProviderCommandSelection,
     clientRequestId?: string,
-    deliveryMode?: 'steer'
+    deliveryMode?: TurnDeliveryMode
   ): Promise<SendTurnResult> {
     const selection = providerCommandSelectionPayload(skillSelection)
     const response = await this.post<SendTurnResult>(`/api/sessions/${encodeURIComponent(sessionId)}/turns`, {
       prompt,
       ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
-      ...(deliveryMode === 'steer' ? { delivery_mode: deliveryMode } : {}),
+      ...(deliveryMode ? { delivery_mode: deliveryMode } : {}),
       file_ids: fileIds,
       ...(model !== undefined ? { model: model ?? '' } : {}),
       ...(effort !== undefined ? { effort: effort ?? '' } : {}),

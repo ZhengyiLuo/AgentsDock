@@ -5508,6 +5508,44 @@ describe('Composer', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  describe('desktop Claude follow-ups', () => {
+    it('shows an input waiting for Claude and keeps Send now and Remove available', () => {
+      const session: Session = { id: 'chat-1', title: 'Chat', backend: 'claude' }
+      const queued = { queued_id: 'native-a', session_id: session.id, prompt: 'Follow up', backend: 'claude' as const, file_ids: [], claude_followup_pending: true }
+      useAppStore.setState({ sessions: [session], activeSessionIds: new Set([session.id]), snapshots: {
+        [session.id]: { session, queuedTurns: [queued], events: [], files: [], filesTotal: 0, hasMoreEvents: false, cachedAt: 0 }
+      } })
+      render(<Composer />)
+      const row = screen.getByText('Follow up').closest('.queued-row') as HTMLElement
+      expect(within(row).getByText('Waiting for Claude to read this')).toBeVisible()
+      expect(within(row).getByRole('button', { name: 'Send now' })).toBeEnabled()
+      expect(within(row).getByTitle('Remove from queue')).toBeEnabled()
+      expect(within(row).queryByTitle('More queue actions')).toBeNull()
+    })
+
+    it.each([
+      { available: true, click: false },
+      { available: true, click: true },
+      { available: false, click: false }
+    ])('uses native delivery for regular busy input when available ($available, click $click)', async ({ available, click }) => {
+      const session: Session = { id: 'chat-1', title: 'Chat', backend: 'claude' }
+      const send = vi.fn<AgentsDockAPI['turns']['send']>().mockResolvedValue({ session, queued: true, queued_id: 'follow-up' })
+      const runNow = vi.fn()
+      window.agentsDock.turns = { send } as unknown as AgentsDockAPI['turns']
+      window.agentsDock.queue = { runNow } as unknown as AgentsDockAPI['queue']
+      useAppStore.setState({ sessions: [session], activeSessionIds: new Set([session.id]),
+        health: { ok: true, capabilities: available ? { claude_turn_followup_v1: { available } } : {} } })
+      render(<Composer />)
+      const editor = screen.getByPlaceholderText('Message')
+      fireEvent.change(editor, { target: { value: 'Check the result' } })
+      if (click) fireEvent.click(screen.getByRole('button', { name: 'Queue message' }))
+      else fireEvent.keyDown(editor, { key: 'Enter' })
+      await waitFor(() => expect(send).toHaveBeenCalledOnce())
+      expect(send.mock.calls[0][0].deliveryMode).toBe(available ? 'followup' : undefined)
+      expect(runNow).not.toHaveBeenCalled()
+    })
+  })
+
   describe('desktop Codex follow-ups', () => {
     afterEach(() => {
       setCodexFollowUpMode('steer')

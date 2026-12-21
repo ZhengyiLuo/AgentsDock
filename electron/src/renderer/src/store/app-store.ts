@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type {
   AgentCrossChatRoutesSnapshot, AgentFile, Backend, BootstrapPayload, ChatReference, ChatSyncStatus, CreateSessionInput, Event, ForwardedPort, Health, Job, NativeFileRef, QueuedTurn, TeamReference,
   ProfileBootstrapPayload, ProfileConnectionEvent, ProfileNotificationRoute, ProviderCommandSelection, PublicServerProfile, RuntimeCatalog, SendTurnResult, Session, SessionSnapshot,
-  ServerForceRestartConfirmation, SidebarSortMode, TimelinePage, UpdateServerProfilePatch, WorkspaceProfileScope
+  TurnDeliveryMode, ServerForceRestartConfirmation, SidebarSortMode, TimelinePage, UpdateServerProfilePatch, WorkspaceProfileScope
 } from '@shared/types'
 import { updateQueuedTurns as reduceQueuedTurns } from '@shared/queue'
 import type { TeamHubScope } from '@shared/team-hub'
@@ -94,7 +94,7 @@ interface ModalState {
 }
 
 interface SendPromptOptions {
-  deliveryMode?: 'steer'
+  deliveryMode?: TurnDeliveryMode
   /** Return true when the submitting composer displays the error inline. */
   onError?: (message: string) => boolean
   consumeComposer?: boolean
@@ -1997,8 +1997,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     // A native follow-up is a single admission. It must never enter the
     // legacy queue/run-now flow, even on a server that can only queue it.
-    const nativeFollowUp = options?.deliveryMode === 'steer' && target.backend === 'codex'
-    const promoteQueued = steer && !nativeFollowUp
+    const deliveryMode = options?.deliveryMode
+    const promoteQueued = steer && !deliveryMode
     const steeringScope = captureSteeringScope(sessionId, get())
     const preflightSubmission = options?.admissionToken
       && get().pendingTurnSubmissions[sessionId]?.token === options.admissionToken
@@ -2116,7 +2116,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const session = currentTarget
     const queuedBeforeSend = new Set((get().snapshots[sessionId]?.queuedTurns ?? []).map(turn => turn.queued_id))
     const currentState = get()
-    const deliverToActiveTurn = nativeFollowUp && currentState.health?.capabilities?.codex_turn_steer_v1?.available === true
+    const capabilities = currentState.health?.capabilities
+    const deliverToActiveTurn = (
+      deliveryMode === 'steer' && session.backend === 'codex' && capabilities?.codex_turn_steer_v1?.available === true
+    ) || (
+      deliveryMode === 'followup' && session.backend === 'claude' && capabilities?.claude_turn_followup_v1?.available === true
+    )
     const stagedSubmission = currentState.pendingTurnSubmissions[sessionId]?.token === admissionToken
       ? currentState.pendingTurnSubmissions[sessionId]
       : undefined
@@ -2136,7 +2141,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         (latest, event) => Math.max(latest, event.seq),
         session.latest_event_seq ?? 0
       ),
-      mode: promoteQueued || deliverToActiveTurn ? 'steer' : currentState.activeSessionIds.has(sessionId) ? 'queue' : 'start',
+      mode: promoteQueued || (deliverToActiveTurn && deliveryMode === 'steer') ? 'steer' : currentState.activeSessionIds.has(sessionId) ? 'queue' : 'start',
       phase: 'submitting',
       consumeComposer
     }
@@ -2161,7 +2166,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const response: SendTurnResult = await window.agentsDock.turns.send({
         sessionId,
         prompt,
-        ...(deliverToActiveTurn ? { deliveryMode: 'steer' as const } : {}),
+        ...(deliverToActiveTurn ? { deliveryMode } : {}),
         fileIds: uploads.map(file => file.id),
         ...(pendingSubmission.sharedChatRequestId ? { sharedChatRequestId: pendingSubmission.sharedChatRequestId } : {}),
         model: selectedRuntime.model,
@@ -2189,8 +2194,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         set(state => ({
           pendingTurnSubmissions: removePendingTurnSubmission(state.pendingTurnSubmissions, sessionId, admissionToken),
           error: response.delivery_uncertain
-            ? t('connections.codexFollowUpUnconfirmed', { chat: target.title })
-            : t('connections.codexFollowUpHeld', { chat: target.title })
+            ? t('connections.followUpUnconfirmed', { chat: target.title, provider: session.backend === 'claude' ? 'Claude' : 'Codex' })
+            : t('connections.followUpHeld', { chat: target.title })
         }))
         void get().reloadSession(sessionId, true).catch(() => undefined)
         return true
@@ -2214,7 +2219,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           response.queued_id
           && snapshot?.queuedTurns.some(turn => turn.queued_id === response.queued_id)
         )
-        const nextEvents = response.event && snapshot ? upsertEvent(snapshot.events, response.event) : null
+        const receipt = response.event
+        // A native queue or consumption event can beat the initial HTTP acknowledgement.
+        const staleQueueReceipt = receipt?.type === 'turn_queued' && snapshot?.events.some(event =>
+          event.seq > receipt.seq && event.queued_id === receipt.queued_id && eventAffectsQueuedTurns(event))
+        const nextEvents = receipt && snapshot ? upsertEvent(snapshot.events, receipt) : null
         const nextSnapshot = response.event && snapshot && nextEvents
           ? {
               ...snapshot,
@@ -2224,7 +2233,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 nextEvents,
                 nextEvents.length === snapshot.events.length + 1 && nextEvents.at(-1) === response.event
               ),
-              queuedTurns: reduceQueuedTurns(snapshot.queuedTurns, response.event)
+              queuedTurns: staleQueueReceipt ? snapshot.queuedTurns : reduceQueuedTurns(snapshot.queuedTurns, response.event)
             }
           : null
         const [reconciledSession] = applyPendingSessionPatches([response.session])
