@@ -45,6 +45,7 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
     return [...current.filter(turn => turn.queued_id !== next.queued_id), next].sort(queueSort)
   }
   if (event.type === 'turn_queue_delivery_fenced' && event.queued_id) {
+    const waitingForClaude = event.claude_followup_pending === true
     const next: QueuedTurn = {
       queued_id: event.queued_id,
       session_id: event.session_id,
@@ -66,8 +67,9 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
       conversation_mode: event.conversation_mode,
       source_title: event.source_title,
       created_at: event.ts,
-      paused: true,
-      pause_reason: 'delivery_uncertain',
+      ...(waitingForClaude ? { claude_followup_pending: true } : {}),
+      paused: !waitingForClaude,
+      pause_reason: waitingForClaude ? null : 'delivery_uncertain',
       promoted: false,
       ...asyncQueuedMessageProjection(event, current.find(turn => turn.queued_id === event.queued_id))
     }
@@ -84,6 +86,7 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
       ) return turn
       changed = true
       return { ...turn, promoted: false, paused: true,
+        ...(turn.claude_followup_pending ? { claude_followup_pending: false } : {}),
         pause_reason: turn.pause_reason === 'delivery_uncertain' ? 'delivery_uncertain' as const : 'stopped' as const }
     })
     return changed ? next : current

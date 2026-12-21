@@ -1385,6 +1385,60 @@ describe('live queue state', () => {
     expect(useAppStore.getState().snapshots['chat-b'].queuedTurns).toMatchObject([{ queued_id: 'queued-new' }])
   })
 
+  it.each([
+    { available: true, held: false },
+    { available: false, held: false },
+    { available: true, held: true }
+  ])('uses a single submission for Codex follow-ups ($available capability, $held uncertain delivery)', async ({ available, held }) => {
+    const session = sessionFor('chat-a')
+    const runNow = vi.fn()
+    const send = vi.fn().mockResolvedValue(held ? { session, queued: false, delivery_held: true, delivery_uncertain: true } : { session, queued: true, event: eventFor(session.id, 2, {
+      type: 'turn_queued', queued_id: 'deferred', prompt: 'Adjust the task', position: 1
+    }) })
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { turns: { send }, queue: { runNow } } })
+    useAppStore.setState({
+      activeProfileId: null, profileGeneration: 0, switchingProfileId: null, selectedSessionId: session.id,
+      sessions: [session], chatPanes: { primary: session.id, secondary: null }, activeSessionIds: new Set([session.id]),
+      health: { ok: true, capabilities: available ? { codex_turn_steer_v1: { available } } : {} },
+      snapshots: { [session.id]: snapshot(session.id, []) }, drafts: {}, uploadsBySession: {}, uploadPathsBySession: {},
+      turnAdmissionTokens: {}, pendingTurnSubmissions: {}
+    })
+    await expect(useAppStore.getState().sendPromptForSession(session.id, 'Adjust the task', false, { deliveryMode: 'steer' })).resolves.toBe(true)
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0][0].deliveryMode).toBe(available ? 'steer' : undefined)
+    expect(runNow).not.toHaveBeenCalled()
+    const state = useAppStore.getState()
+    if (held) {
+      expect(state.error).toContain('Codex did not confirm receipt')
+      expect(state.pendingTurnSubmissions[session.id]).toBeUndefined()
+      expect(state.drafts[session.id]).toBe('')
+    } else {
+      expect(state.snapshots[session.id].queuedTurns[0].queued_id).toBe('deferred')
+    }
+  })
+
+  it('keeps a native follow-up consumed when its initial HTTP queue receipt arrives late', async () => {
+    const session: Session = { ...sessionFor('chat-a'), backend: 'claude' }
+    const receipt = eventFor(session.id, 2, { type: 'turn_queued', queued_id: 'native', prompt: 'Check the result' })
+    const consumed = eventFor(session.id, 3, { ...receipt, id: 'consumed', seq: 3, type: 'turn_steered',
+      backend: 'claude', run_id: 'run-1', provider_message_id: 'native-input', native_followup: true,
+      native_steer: true, provider_user_authored: true })
+    const send = vi.fn().mockImplementation(async () => {
+      useAppStore.setState({ snapshots: { [session.id]: snapshot(session.id, [receipt, consumed]) } })
+      return { session, queued: true, queued_id: 'native', event: receipt }
+    })
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { turns: { send } } })
+    useAppStore.setState({ sessions: [session], selectedSessionId: session.id, activeProfileId: null,
+      profileGeneration: 0, switchingProfileId: null, chatPanes: { primary: session.id, secondary: null },
+      activeSessionIds: new Set([session.id]), health: { ok: true, capabilities: { claude_turn_followup_v1: { available: true } } },
+      snapshots: { [session.id]: snapshot(session.id, []) }, drafts: {}, uploadsBySession: {},
+      uploadPathsBySession: {}, turnAdmissionTokens: {}, pendingTurnSubmissions: {}
+    })
+    await expect(useAppStore.getState().sendPromptForSession(session.id, receipt.prompt!, false, { deliveryMode: 'followup' })).resolves.toBe(true)
+    expect(send).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().snapshots[session.id].queuedTurns).toEqual([])
+  })
+
   it('rejects a queue response that predates a queued send result', async () => {
     const send = vi.fn().mockResolvedValue({
       session: sessionFor('chat-a'),
@@ -1448,6 +1502,16 @@ describe('live queue state', () => {
     })
     queue = updateQueuedTurns(queue, event('turn_started', { queued_id: 'b' }))
     expect(queue.map(turn => turn.queued_id)).toEqual(['a', 'c'])
+  })
+
+  it('distinguishes a follow-up waiting with Claude from a delivery that lost its acknowledgement', () => {
+    const claim = event('turn_queue_delivery_fenced', { queued_id: 'native-a', backend: 'claude', prompt: 'Follow up' })
+    const waiting = updateQueuedTurns([], { ...claim, claude_followup_pending: true })
+    expect(waiting[0]).toMatchObject({ claude_followup_pending: true, paused: false, pause_reason: null })
+    const held = updateQueuedTurns(waiting, claim)
+    expect(held[0].claude_followup_pending).toBeUndefined()
+    expect(held[0]).toMatchObject({ paused: true, pause_reason: 'delivery_uncertain' })
+    expect(updateQueuedTurns(waiting, event('turn_unqueued', { queued_id: 'native-a' }))).toEqual([])
   })
 
   it('projects durable stopped and delivery-uncertain queue holds', () => {

@@ -205,6 +205,7 @@ from interactive_chat_native import shared_events, shared_native_value, shared_s
 from interactive_chat_controls import InteractiveChatControls, ChatControlError
 from public_chat_transcript import (
     PublicTranscriptError,
+    is_native_user_followup as is_native_goal_steer_event,
     make_public_event_projector,
     read_public_transcript,
 )
@@ -6814,6 +6815,7 @@ class ProviderCommandSelectionUnavailable(HTTPException):
 
 class TurnRequest(BaseModel):
     prompt: str
+    delivery_mode: Literal["steer", "followup"] | None = None
     client_request_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,128}$")
     # Server-derived attribution only; the guest router accepts neither field
     # from its JSON body and never accepts arbitrary TurnRequest controls.
@@ -18125,6 +18127,7 @@ async def enqueue_turn(
             raise
         item = {
             "queued_id": queued_id,
+            **({"client_request_id": req.client_request_id} if getattr(req, "client_request_id", None) else {}),
             **(getattr(req, "shared_chat_metadata", None) or {}),
             "provider_team_mail_route_snapshot": team_mail_route_snapshot,
             **conversation_fields,
@@ -18500,6 +18503,9 @@ async def unqueue_turn(session_id: str, queued_id: str) -> dict[str, Any]:
     if session_id not in STORE.sessions:
         raise HTTPException(status_code=404, detail="session not found")
 
+    native = await control_claude_user_input(session_id, queued_id, cancel=True)
+    if native is not None:
+        return native
     removed: dict[str, Any] | None = None
     async with QUEUE_LOCK:
         update_blocker = managed_server_update_blocker()
@@ -18597,6 +18603,7 @@ async def unqueue_turn(session_id: str, queued_id: str) -> dict[str, Any]:
                     cancelled_exchange,
                     "Cross-chat exchange was cancelled with its queued source message.",
                 )
+        schedule_claude_user_inputs(session_id)
         return {
             "ok": True,
             "unqueued": True,
@@ -18635,14 +18642,22 @@ def merged_file_ids(*groups: list[str] | tuple[str, ...]) -> list[str]:
 def file_attachment_prompt_lines(
     session_id: str,
     file_ids: list[str] | tuple[str, ...],
+    *, require_files: bool = False,
 ) -> list[str]:
     lines: list[str] = []
-    for file_id in validate_session_file_ids(session_id, file_ids, reject_invalid=False):
-        with suppress(Exception):
+    for file_id in validate_session_file_ids(session_id, file_ids, reject_invalid=require_files):
+        try:
             rec = load_file_meta(file_id)
-            lines.append(
-                f"- {rec.get('path')} ({rec.get('filename')}, {rec.get('content_type')})"
-            )
+            path = rec.get("path")
+            if require_files:
+                path = fork_file_source_path(file_id, rec)
+                if path is None:
+                    raise HTTPException(status_code=409, detail="The selected attachment is no longer available.")
+        except Exception:
+            if require_files:
+                raise
+            continue
+        lines.append(f"- {path} ({rec.get('filename')}, {rec.get('content_type')})")
     return lines
 
 
@@ -18763,9 +18778,10 @@ def build_user_provider_prompt(
     session_id: str,
     prompt: str,
     file_ids: list[str] | tuple[str, ...],
+    *, require_files: bool = False,
 ) -> str:
     provider_prompt = prompt
-    attachment_lines = file_attachment_prompt_lines(session_id, file_ids)
+    attachment_lines = file_attachment_prompt_lines(session_id, file_ids, require_files=require_files)
     if attachment_lines:
         provider_prompt += "\n\n[Attached files]\n"
         provider_prompt += "\n".join(attachment_lines) + "\n"
@@ -22995,13 +23011,15 @@ def public_queued_turn(
             if display_file_ids is not None
             else item.get("file_ids") or []
         )
-    delivery_uncertain = item.get("_native_delivery_fenced") is True
-    paused = item.get("_paused_after_stop") is True or delivery_uncertain
+    native_pending = bool((ACTIVE.get(session_id) or {}).get("claude_user_inputs", {}).get(item.get("queued_id")))
+    delivery_uncertain = item.get("_native_delivery_fenced") is True and not native_pending
+    paused = (item.get("_paused_after_stop") is True and not native_pending) or delivery_uncertain
     return {
         "queued_id": str(item.get("queued_id") or ""),
         "session_id": session_id,
         "prompt": public_prompt,
         "file_ids": public_file_ids,
+        **({"claude_followup_pending": True} if native_pending else {}),
         "backend": None if secure_peer_barrier else item.get("backend"),
         "model": None if secure_peer_barrier else item.get("model"),
         "effort": None if secure_peer_barrier else item.get("effort"),
@@ -23043,9 +23061,14 @@ async def queued_turns_snapshot(session_id: str) -> list[dict[str, Any]]:
     async with QUEUE_LOCK:
         queue = list(QUEUED_TURNS.get(session_id) or [])
         run_now = RUN_NOW_TURNS.get(session_id)
+        waiting_ids = {item.get("queued_id") for item in queue}
+        submitted = [request["selected"] for queued_id, request in
+                     (ACTIVE.get(session_id) or {}).get("claude_user_inputs", {}).items()
+                     if queued_id not in waiting_ids]
     items: list[tuple[dict[str, Any], bool]] = []
     if run_now is not None:
         items.append((run_now, True))
+    items.extend((item, False) for item in submitted)
     items.extend((item, False) for item in queue)
     # Pre-upgrade queues saved only a generic display label. Resolve their
     # exact body on this explicit queue read, never by parsing a relay wrapper.
@@ -23080,6 +23103,8 @@ async def queued_turns_snapshot(session_id: str) -> list[dict[str, Any]]:
 def reject_promoted_queue_mutation(session_id: str, queued_id: str) -> None:
     """Return a truthful stable contract for a row already handed to a turn."""
 
+    if queued_id in (ACTIVE.get(session_id) or {}).get("claude_user_inputs", {}):
+        raise HTTPException(status_code=409, detail="Claude already has this follow-up. Its text and position can no longer be changed here.")
     promoted = RUN_NOW_TURNS.get(session_id)
     if promoted is None or str(promoted.get("queued_id") or "") != queued_id:
         return
@@ -23542,6 +23567,7 @@ async def update_queued_turn(session_id: str, queued_id: str, req: UpdateQueuedT
             cancelled_exchange,
             "Cross-chat exchange was cancelled because its queued source message was edited.",
         )
+    schedule_claude_user_inputs(session_id)
     return {"ok": True, "queued_id": queued_id, "item": updated}
 
 
@@ -23603,6 +23629,7 @@ async def move_queued_turn(session_id: str, queued_id: str, req: MoveQueuedTurnR
         except BaseException:
             QUEUED_TURNS[session_id] = deque(original_items)
             raise
+    schedule_claude_user_inputs(session_id)
     return {"ok": True, "queued_id": queued_id, "positions": positions}
 
 
@@ -24059,10 +24086,16 @@ async def reconcile_idle_queued_turns(*, reason: str) -> int:
     return repaired
 
 
-async def run_queued_turn_now(session_id: str, queued_id: str) -> dict[str, Any]:
+async def run_queued_turn_now(
+    session_id: str, queued_id: str, *,
+    codex_followup_owner: tuple[str, str, str] | None = None,
+) -> dict[str, Any]:
     """Coalesce duplicate Force Send requests without replaying a steer."""
     await wait_for_queue_recovery_admission(session_id)
     ensure_session_not_deleting(session_id)
+    native = await control_claude_user_input(session_id, queued_id, cancel=False)
+    if native is not None:
+        return native
     await reconcile_idle_queue_session(
         session_id,
         schedule=False,
@@ -24108,7 +24141,7 @@ async def run_queued_turn_now(session_id: str, queued_id: str) -> dict[str, Any]
         else:
             operation_id = f"force_send_{uuid.uuid4().hex[:16]}"
             task = asyncio.create_task(
-                _run_queued_turn_now_and_release(session_id, queued_id)
+                _run_queued_turn_now_and_release(session_id, queued_id, codex_followup_owner=codex_followup_owner)
             )
             setattr(task, "_agentsdock_force_send_operation_id", operation_id)
             setattr(task, "_agentsdock_force_send_queued_id", queued_id)
@@ -24172,6 +24205,8 @@ async def fence_native_steer_delivery(
     selected: dict[str, Any],
     *,
     backend: str,
+    claude_pending: bool = False,
+    settle_pending: bool = False,
 ) -> None:
     """Durably hold a queued message before it can reach a native provider.
 
@@ -24189,7 +24224,7 @@ async def fence_native_steer_delivery(
         # The coordinator watchdog and provider consumer can reach this fence
         # concurrently. Exactly one durable marker must win; both share the
         # same selected object and lock.
-        if selected.get("_native_delivery_fenced") is True:
+        if selected.get("_native_delivery_fenced") is True and not settle_pending:
             return
         queued_id = selected.get("queued_id")
         display_prompt = str(
@@ -24237,6 +24272,7 @@ async def fence_native_steer_delivery(
                     selected.get("client_capabilities") or []
                 ),
                 "position": selected.get("_native_delivery_queue_position"),
+                **({"claude_followup_pending": True} if claude_pending else {}),
                 "provider_team_mail_route_snapshot": team_mail_grants.snapshot(selected.get("provider_team_mail_route_snapshot")),
                 "provider_cross_chat_route_snapshot": [
                     dict(route)
@@ -24245,8 +24281,9 @@ async def fence_native_steer_delivery(
                     )
                 ],
                 "message": (
-                    "Force Send delivery started; keep this message paused until "
-                    "its provider lifecycle is durably committed."
+                    "Waiting for Claude to process this follow-up." if claude_pending else
+                    "Claude could not confirm receipt. Check the conversation before retrying." if settle_pending else
+                    "Force Send delivery started; keep this message paused until its provider lifecycle is durably committed."
                 ),
             }),
         ])
@@ -24413,6 +24450,7 @@ async def requeue_native_steer_after_safe_rejection(
     selected_predecessor_id: str | None,
     selected_successor_id: str | None,
     preserve_pause: bool = False,
+    followup_active_owner: dict[str, Any] | None = None,
 ) -> None:
     """Restore one definitely rejected steer without leaving a replay fence.
 
@@ -24426,6 +24464,9 @@ async def requeue_native_steer_after_safe_rejection(
 
     rollback_error: BaseException | None = None
     async with QUEUE_LOCK:
+        # This detached row was invisible to a concurrent Stop's queue scan.
+        # Keep that Stop even when its original ACTIVE slot has already retired.
+        preserve_pause = preserve_pause or bool(followup_active_owner and followup_active_owner.get("stop_requested"))
         items = list(QUEUED_TURNS.get(session_id) or [])
         successor_index = (
             next(
@@ -24494,7 +24535,7 @@ async def requeue_native_steer_after_safe_rejection(
             if preserve_pause:
                 event_specs.append(("turn_queue_paused", {
                     "queued_ids": [str(selected.get("queued_id") or "")],
-                    "message": "The goal follow-up was not delivered and remains paused until explicitly retried.",
+                    "message": "The follow-up was not delivered and remains paused until explicitly retried.",
                 }))
             await append_durable_event_batch(session_id, event_specs)
         except BaseException as exc:
@@ -24555,6 +24596,7 @@ def deferred_force_send_response_for_client(
 async def _run_queued_turn_now_and_release(
     session_id: str,
     queued_id: str,
+    *, codex_followup_owner: tuple[str, str, str] | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] | None = None
     uncertain_error: dict[str, Any] | None = None
@@ -24569,8 +24611,11 @@ async def _run_queued_turn_now_and_release(
                 session_id,
                 queued_id,
                 require_native=True,
+                codex_followup_owner=codex_followup_owner,
             )
         except NonNativeForceSendRequiresLifecycleLock:
+            if codex_followup_owner is not None:
+                return {"ok": False, "deferred": True, "queued_id": queued_id}
             async with session_lifecycle_lock(session_id):
                 result = await _run_queued_turn_now_once(session_id, queued_id)
         return result
@@ -24644,6 +24689,7 @@ async def _run_queued_turn_now_and_release(
                 await join_task_despite_caller_cancellation(settlement)
         schedule_requested_force_send(session_id)
         schedule_requested_claude_followup(session_id)
+        schedule_claude_user_inputs(session_id)
 
 
 def codex_goal_followup_requires_native(
@@ -24744,6 +24790,134 @@ def schedule_requested_claude_followup(session_id: str) -> None:
     active["claude_send_now_task"] = asyncio.create_task(deliver())
 
 
+def plain_claude_followup(session_id: str, item: dict[str, Any]) -> bool:
+    """Additional human text/files cannot change an ongoing turn's authority."""
+    current = CURRENT_TURNS.get(session_id) or {}
+    return bool(
+        current.get("run_id") and current["run_id"] == (ACTIVE.get(session_id) or {}).get("run_id")
+        and not current.get("purpose")
+        and not current.get("shared_chat_id")
+        and not current.get("cross_chat_envelope_id")
+        and not item.get("purpose") and not item.get("shared_chat_id")
+        and not item.get("source_session_id") and not item.get("target_session_id")
+        and not item.get("secure_peer_envelope_id") and not item.get("cross_chat_envelope_id")
+        and not item.get("cross_chat_obligation_ids") and not item.get("cross_chat_exchange_ids")
+        and not item.get("chat_references") and not item.get("team_references")
+        and not item.get("skill_selection")
+        and item.get("display_prompt") in (None, item.get("prompt"))
+        and not str(item.get("prompt") or "").lstrip().startswith(("/", "!"))
+        and item.get("backend") in (None, BACKEND_CLAUDE)
+    )
+
+
+def schedule_claude_user_inputs(session_id: str) -> None:
+    """Send FIFO frames, starting the next write only after Claude queues this UUID."""
+    active = ACTIVE.get(session_id)
+    if (not active or active.get("transport") != CLAUDE_TRANSPORT_AGENT_SDK
+            or not active.get("claude_followup_manager") or not active.get("provider_turn_ready")
+            or active.get("claude_input_writer") or active.get("stop_requested")):
+        return
+    head = next(iter(QUEUED_TURNS.get(session_id) or ()), None)
+    if (not head or head.get("_claude_followup_run") != active.get("run_id")
+            or not plain_claude_followup(session_id, head) or head.get("_paused_after_stop")):
+        return
+    active["claude_input_writer"] = asyncio.create_task(dispatch_claude_user_input(session_id, active, head))
+
+
+async def dispatch_claude_user_input(session_id: str, active: dict, item: dict) -> None:
+    writer = asyncio.current_task()
+    run_id, queued_id = active["run_id"], item["queued_id"]
+    live_inputs = active.setdefault("claude_user_inputs", {})
+    ready = asyncio.Event()
+    request = {"selected": item, "ready": ready, "task": writer}
+    successor = None
+    detached = False
+
+    def advance() -> None:
+        if active.get("claude_input_writer") is writer:
+            active.pop("claude_input_writer", None)
+            schedule_claude_user_inputs(session_id)
+
+    async def native_queued(message_id: str) -> None:
+        request["message_id"] = message_id
+        ready.set()
+        advance()
+
+    try:
+        async with QUEUE_LOCK:
+            queue = QUEUED_TURNS.get(session_id)
+            if (not queue or queue[0] is not item or ACTIVE.get(session_id) is not active
+                    or item.get("_paused_after_stop") or active.get("stop_requested")
+                    or not active.get("provider_turn_ready") or item.get("_claude_followup_run") != run_id
+                    or not plain_claude_followup(session_id, item)):
+                return
+            queue.popleft()
+            if queue:
+                successor = queue[0]["queued_id"]
+            else:
+                QUEUED_TURNS.pop(session_id, None)
+            item.pop("_claude_followup_run", None)
+            item["_native_delivery_queue_position"] = 1
+            live_inputs[queued_id] = request
+            detached = True
+        request["on_native_queued"] = native_queued
+        request["remaining"] = len(QUEUED_TURNS.get(session_id) or ())
+        await send_claude_followup(
+            session_id, run_id, active["claude_followup_manager"], active.get("claude_sdk_run"),
+            active.get("claude_sdk_owner_token") or "", active.get("provider_session_id") or "",
+            active["claude_followup_queue"], request,
+        )
+    except NativeSteerHandoffError as exc:
+        if getattr(exc.__cause__, "native_input_cancelled", False):
+            await append_durable_event(session_id, "turn_unqueued", {"queued_id": queued_id, "reason": "native_input_cancelled"})
+            request["cancelled"] = True
+        elif exc.safe_to_requeue:
+            await requeue_native_steer_after_safe_rejection(
+                session_id, item, selected_index=0, selected_predecessor_id=None,
+                selected_successor_id=successor, followup_active_owner=active,
+            )
+        else:
+            # Recovery must retain this row without replay. Only an exact
+            # provider receipt can tell us it is safe to consume or withdraw.
+            async with QUEUE_LOCK:
+                await fence_native_steer_delivery(session_id, item, backend=BACKEND_CLAUDE, settle_pending=True)
+                QUEUED_TURNS.setdefault(session_id, deque()).appendleft(item)
+    finally:
+        if detached:
+            live_inputs.pop(queued_id, None)
+        ready.set()
+        advance()
+
+
+async def control_claude_user_input(session_id: str, queued_id: str, *, cancel: bool) -> dict[str, Any] | None:
+    active = ACTIVE.get(session_id)
+    request = (active or {}).get("claude_user_inputs", {}).get(queued_id)
+    if request is None or active is None:
+        return None
+    await request["ready"].wait()
+    message_id = request.get("message_id")
+    if not message_id or (ACTIVE.get(session_id) is not active
+            or active.get("claude_user_inputs", {}).get(queued_id) is not request):
+        raise HTTPException(status_code=409, detail="Claude has already processed this queued message. Check the chat.")
+    manager = active["claude_followup_manager"]
+    control = manager.cancel_queued_input if cancel else manager.send_queued_input_now
+    try:
+        accepted = await control(session_id, message_id=message_id, run_id=active["run_id"],
+                                 ownership_token=active.get("claude_sdk_owner_token") or "")
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=concise_error_message(exc)) from exc
+    if not accepted:
+        raise HTTPException(status_code=409, detail="Claude is already processing this message.")
+    if cancel:
+        await asyncio.shield(request["task"])
+        if not request.get("cancelled"):
+            raise HTTPException(status_code=409, detail="Claude did not confirm removal of this message.")
+        return {"ok": True, "unqueued": True, "queued_id": queued_id,
+                "remaining": len(QUEUED_TURNS.get(session_id) or ()) + len(active.get("claude_user_inputs") or {})}
+    return {"ok": True, "queued_id": queued_id, "run_id": active["run_id"],
+            "native_followup": True, "interrupted": False}
+
+
 def codex_goal_steer_selection_is_supported(selected: dict[str, Any]) -> bool:
     """User follow-ups keep the current run owner and explicitly selected input."""
     routes = selected.get("provider_cross_chat_route_snapshot")
@@ -24776,6 +24950,7 @@ async def _run_queued_turn_now_once(
     queued_id: str,
     *,
     require_native: bool = False,
+    codex_followup_owner: tuple[str, str, str] | None = None,
 ) -> dict[str, Any]:
     if session_id not in STORE.sessions:
         raise HTTPException(status_code=404, detail="session not found")
@@ -24789,11 +24964,12 @@ async def _run_queued_turn_now_once(
     selected_successor_id: str | None = None
     selected_was_paused = False
     native_steer = False
+    followup_active_owner = None
     goal_followup = codex_goal_followup_requires_native(
         STORE.sessions[session_id], active_turn, interrupted_turn,
     )
     # A goal may be created during an ordinary turn, including a turn with
-    # run-bound provider authority. Its goal-only lane preserves that owner;
+    # run-bound provider authority. Same-owner steering preserves that owner;
     # it must never reopen the generic logical-run/authority replacement lane.
     native_steer_queue_key = (
         "codex_goal_steer_queue"
@@ -24912,6 +25088,10 @@ async def _run_queued_turn_now_once(
                     or STORE.sessions[session_id].get("backend")
                     or DEFAULT_BACKEND
                 )
+                if codex_followup_owner is not None and (
+                    selected_was_paused or stop_cleanup_in_progress(session_id)
+                ):
+                    return {"ok": False, "deferred": True, "queued_id": queued_id}
                 if stop_cleanup_in_progress(session_id):
                     # Accept the click while exact-owner teardown settles.
                     # Its completion callback drains this durable queue; a
@@ -24957,6 +25137,16 @@ async def _run_queued_turn_now_once(
                     active_turn.get("transport") == CLAUDE_TRANSPORT_AGENT_SDK
                     and "claude_followup_queue" in active_turn
                 )
+                ordinary_codex_followup = codex_followup_owner is not None and not goal_followup
+                if codex_followup_owner is not None and codex_followup_owner != (
+                    active_turn.get("run_id"), active_turn.get("provider_thread_id"),
+                    active_turn.get("provider_turn_id"),
+                ):
+                    return {"ok": False, "deferred": True, "queued_id": queued_id}
+                if ordinary_codex_followup:
+                    followup_active_owner = ACTIVE.get(session_id)
+                    # This queue retains the existing Responses metadata, tools and run.
+                    native_steer_queue_key = "codex_goal_steer_queue"
                 if claude_followup:
                     native_steer_queue_key = "claude_followup_queue"
                 native_steer_queue = active_turn.get(native_steer_queue_key)
@@ -25032,6 +25222,19 @@ async def _run_queued_turn_now_once(
                         )
                     )
                 )
+                if ordinary_codex_followup:
+                    native_steer = bool(
+                        selected_backend == BACKEND_CODEX
+                        and active_turn.get("transport") == CODEX_TRANSPORT_APP_SERVER
+                        and active_turn.get("provider_turn_ready") and not active_turn.get("stop_requested")
+                        and not interrupted_turn.get("purpose")
+                        and native_steer_queue is not None
+                        and codex_goal_steer_selection_is_supported(selected)
+                    )
+                if codex_followup_owner is not None and not native_steer:
+                    # Ordinary Enter never promotes another queue row or interrupts
+                    # an incompatible run. Normal queue delivery retains ownership.
+                    return {"ok": False, "deferred": True, "queued_id": queued_id}
                 if claude_followup:
                     # Additional user input belongs to this existing native
                     # run. Keep its process, child tasks, approvals, tool owner
@@ -25147,6 +25350,8 @@ async def _run_queued_turn_now_once(
                 "future": future,
                 "phase": "queued",
                 "preserve_claude_run": claude_followup,
+                "ordinary_codex_followup": ordinary_codex_followup,
+                "return_steer_event": codex_followup_owner is not None,
                 "accepted_event": asyncio.Event(),
                 "owner_task": owner_task,
                 "expected_provider_turn_id": (
@@ -25172,6 +25377,8 @@ async def _run_queued_turn_now_once(
                             and current.get("codex_native_operation_kind") == "goal_resume"
                         )
                     )
+                    or (codex_followup_owner is not None
+                        and current.get("provider_turn_id") != codex_followup_owner[2])
                     or current.get(native_steer_queue_key) is not native_steer_queue
                     or str(current.get("run_id") or "")
                     != str(active_turn.get("run_id") or "")
@@ -25232,6 +25439,7 @@ async def _run_queued_turn_now_once(
                         selected_predecessor_id=selected_predecessor_id,
                         selected_successor_id=selected_successor_id,
                         preserve_pause=goal_followup,
+                        followup_active_owner=followup_active_owner,
                     )
                 )
                 try:
@@ -31579,6 +31787,7 @@ async def mark_claude_sdk_turn_ready_after_ack(
             tools_ready.set()
     schedule_requested_force_send(session_id)
     schedule_requested_claude_followup(session_id)
+    schedule_claude_user_inputs(session_id)
     return True
 
 
@@ -31593,6 +31802,9 @@ def active_snapshot_input(active: dict[str, Any]) -> dict[str, Any]:
             "codex_goal_steer_queue",
             "codex_child_continuation_stop",
             "claude_send_now_task",
+            "claude_followup_manager",
+            "claude_user_inputs",
+            "claude_input_writer",
             "force_send_ready_task",
             "owner_task",
         }
@@ -36503,27 +36715,6 @@ def semantic_job_summary_event(
 
 def semantic_timeline_event_identity(event: dict[str, Any]) -> str:
     return str(event.get("id") or f"seq:{event.get('seq')}:{event.get('type')}")
-
-
-def is_native_goal_steer_event(event: dict[str, Any]) -> bool:
-    """An accepted human follow-up, not a new run or provider goal prompt."""
-    return bool(
-        event.get("type") == "turn_steered"
-        and event.get("native_steer") is True
-        and event.get("provider_user_authored") is True
-        and (
-            (event.get("native_goal_steer") is True
-             and event.get("backend") == BACKEND_CODEX
-             and event.get("purpose") == "codex_goal_resume")
-            or (event.get("native_followup") is True
-                and event.get("backend") == BACKEND_CLAUDE
-                and event.get("purpose") is None
-                and event.get("provider_generated") is not True
-                and isinstance(event.get("provider_message_id"), str)
-                and event["provider_message_id"].strip())
-        )
-        and str(event.get("run_id") or "").strip()
-    )
 
 
 def semantic_timeline_event_is_display(event: dict[str, Any]) -> bool:
@@ -58118,7 +58309,7 @@ async def send_codex_goal_steer(
     thread_id: str, reservation_id: str, subscription: Any,
     steer_queue: asyncio.Queue[dict[str, Any]], request: dict[str, Any],
 ) -> dict[str, Any]:
-    """Steer one exact native goal turn without replacing its authority/owner."""
+    """Deliver user input to an exact native Codex turn with its existing owner."""
     selected = request["selected"]
     selected_command = selected.get("skill_selection")
     command_selection = dict(selected_command) if isinstance(selected_command, dict) else selected_command
@@ -58158,8 +58349,14 @@ async def send_codex_goal_steer(
                 and str(getattr(turn, "thread_id", "")) == thread_id
             )
         )
+        ordinary_followup = request.get("ordinary_codex_followup") and request.get("goal_identity") is None
+        goal_valid = (
+            CODEX_GOALS_ENABLED and isinstance(goal, dict) and goal.get("status") == "active"
+            and goal_identity == request.get("goal_identity")
+            and not codex_goal_time_budget_is_exhausted(session)
+        )
         return bool(
-            CODEX_GOALS_ENABLED and manager.generation == generation
+            manager.generation == generation
             and not getattr(subscription, "_closed", False)
             and session_id not in DELETING_SESSIONS
             and session_id not in DELETED_SESSION_TOMBSTONES
@@ -58167,9 +58364,10 @@ async def send_codex_goal_steer(
             and session_id in BUSY_SESSIONS
             and session_id not in STOP_REQUESTS
             and operation_id not in STOPPED_RUNS
-            and isinstance(goal, dict) and goal.get("status") == "active"
-            and goal_identity == request.get("goal_identity")
-            and not codex_goal_time_budget_is_exhausted(session)
+            and (goal_valid or (
+                ordinary_followup and not reservation_id and not current.get("purpose")
+                and not (isinstance(goal, dict) and goal.get("status") == "active")
+            ))
             and same_owner_lane
             and not active.get("stop_requested")
             and active.get("provider_turn_ready")
@@ -58205,9 +58403,19 @@ async def send_codex_goal_steer(
                 safe_to_requeue=True,
             )
 
+    file_ids = list(selected.get("file_ids") or [])
+
     def before_send() -> bool:
         if not delivery_owner_valid():
             return False
+        if file_ids:
+            # Upload ownership or availability may change while awaiting the
+            # transport writer. A definitely unsent attachment can stay queued.
+            try:
+                if prompt != build_user_provider_prompt(session_id, user_prompt, file_ids, require_files=True):
+                    return False
+            except (HTTPException, OSError, ValueError):
+                return False
         suspend_codex_goal_steer_user_delegation(
             session_id, operation_id, request, user_prompt,
         )
@@ -58226,9 +58434,7 @@ async def send_codex_goal_steer(
                 client_capabilities=list(selected.get("client_capabilities") or []),
                 refresh_native=True, codex_manager=manager,
             )
-        prompt = build_user_provider_prompt(
-            session_id, user_prompt, list(selected.get("file_ids") or []),
-        )
+        prompt = build_user_provider_prompt(session_id, user_prompt, file_ids, require_files=True)
         input_items = codex_provider_command_turn_input(prompt, command)
         route_steer = await prepare_codex_goal_route_steer(session_id, operation_id, selected)
         await fence_native_steer_delivery(session_id, selected, backend=BACKEND_CODEX)
@@ -58305,22 +58511,31 @@ async def commit_codex_goal_steer(
     )
     reference_fields = ({"chat_references": selected["chat_references"]}
                         if selected.get("chat_references") else {})
-    await append_durable_event_batch(session_id, [
+    ordinary_followup = request.get("ordinary_codex_followup") and request.get("goal_identity") is None
+    kind_fields = {"native_followup": True} if ordinary_followup else {"native_goal_steer": True}
+    identity_fields = (
+        {"provider_message_id": selected["queued_id"]} if ordinary_followup
+        else {"purpose": "codex_goal_resume"}
+    )
+    events = await append_durable_event_batch(session_id, [
         ("turn_queue_run_now", {
             "queued_id": selected.get("queued_id"), "run_id": operation_id,
             "backend": BACKEND_CODEX, "prompt": display_prompt,
             "file_ids": display_file_ids,
             **reference_fields,
-            "native_steer": True, "native_goal_steer": True,
+            "native_steer": True, **kind_fields,
             "interrupted": False, "replays_interrupted_message": False,
             "remaining": request.get("remaining", 0), "superseded_queued_ids": [],
-            "message": "Follow-up sent to the active Codex goal without pausing it.",
+            "message": ("Follow-up sent to the active Codex turn." if ordinary_followup
+                        else "Follow-up sent to the active Codex goal without pausing it."),
         }),
         ("turn_steered", {
             "run_id": operation_id, "backend": BACKEND_CODEX,
-            "purpose": "codex_goal_resume", "provider_turn_id": pending["provider_turn_id"],
+            **identity_fields, "provider_turn_id": pending["provider_turn_id"],
             "queued_id": selected.get("queued_id"), "prompt": display_prompt,
-            "file_ids": display_file_ids, "native_steer": True, "native_goal_steer": True,
+            "file_ids": display_file_ids, "native_steer": True, **kind_fields,
+            **({key: selected[key] for key in ("client_request_id", "shared_chat_id", "shared_chat_request_id", "author_label")
+                if selected.get(key)}),
             "provider_user_authored": True,
             **reference_fields,
             **({"skill_selection": pending["skill_selection"],
@@ -58337,7 +58552,8 @@ async def commit_codex_goal_steer(
             access_applied = await commit_codex_goal_route_steer(session_id, operation_id, route_steer)
     return {
         "ok": True, "queued_id": selected.get("queued_id"), "run_id": operation_id,
-        "interrupted": False, "native_steer": True, "native_goal_steer": True,
+        "interrupted": False, "native_steer": True, **kind_fields,
+        **({"event": events[-1]} if request.get("return_steer_event") else {}),
         "replays_interrupted_message": False, "superseded_queued_ids": [],
         **({"chat_access_applied": access_applied} if route_steer is not None else {}),
         **({"message": "Message sent, but the selected chat access was revoked or became unavailable. The message will not be resent."}
@@ -66270,6 +66486,7 @@ async def send_claude_followup(
 ) -> dict[str, Any]:
     """Send native input without replacing the process, run or child authority."""
     selected = request["selected"]
+    passive = "on_native_queued" in request
     attempted = False
     acknowledged = False
 
@@ -66291,7 +66508,13 @@ async def send_claude_followup(
                 and session_id not in DELETING_SESSIONS
                 and run_id not in STOPPED_RUNS
                 and claude_followup_selection_is_supported(selected)
+                and (not passive or plain_claude_followup(session_id, selected))
             )
+        if valid and passive and selected.get("file_ids"):
+            try:
+                file_attachment_prompt_lines(session_id, list(selected["file_ids"]), require_files=True)
+            except (ValueError, OSError, HTTPException) as exc:
+                raise NativeSteerHandoffError(concise_error_message(exc), safe_to_requeue=True) from exc
         if not valid:
             raise NativeSteerHandoffError(
                 "Claude finished or stopped before this message could be sent",
@@ -66311,14 +66534,15 @@ async def send_claude_followup(
             )
         route_steer = await prepare_codex_goal_route_steer(session_id, run_id, selected)
         prompt = build_user_provider_prompt(
-            session_id, str(selected.get("prompt") or ""), list(selected.get("file_ids") or []),
+            session_id, str(selected.get("prompt") or ""), list(selected.get("file_ids") or []), require_files=passive,
         )
-        await fence_native_steer_delivery(session_id, selected, backend=BACKEND_CLAUDE)
+        await fence_native_steer_delivery(session_id, selected, backend=BACKEND_CLAUDE, claude_pending=passive)
         attempted = True
         request["_claude_followup_query_started"] = True
         message_id = await manager.steer_run(
             session_id, prompt, run_id=run_id, ownership_token=ownership_token,
             query_session_id=provider_id or None, on_before_send=before_send,
+            **({"send_now": False, "on_native_queued": request["on_native_queued"]} if passive else {}),
         )
         acknowledged = True
         chat_access_applied = await commit_codex_goal_route_steer(session_id, run_id, route_steer)
@@ -67049,7 +67273,9 @@ async def run_claude_sdk(
     sdk_ownership_token = str(
         startup_active.get("claude_sdk_owner_token") or ""
     )
+    startup_active["claude_followup_manager"] = manager
     schedule_requested_claude_followup(session_id)
+    schedule_claude_user_inputs(session_id)
     if native_continuation_ready is not None and not native_continuation_ready.done():
         native_continuation_ready.set_result(True)
     current_run_id = run_id
@@ -67630,6 +67856,15 @@ async def run_claude_sdk(
                     continue
                 result_details = projected_result
 
+            if result_details is not None:
+                owner = ACTIVE.get(session_id) or {}
+                if owner.get("run_id") == current_run_id and owner.get("claude_user_inputs"):
+                    # Native replay/Result can share a receive batch. Commit
+                    # the accepted input before publishing the terminal answer.
+                    owner["provider_turn_ready"] = False
+                    deliveries = [row["task"] for row in owner.get("claude_user_inputs", {}).values()]
+                    if deliveries:
+                        await asyncio.gather(*deliveries, return_exceptions=True)
             if result_details is not None and followup_task is not None:
                 # The provider may finish in the same batch as its replay ACK.
                 # Persist the accepted human input before projecting completion;
@@ -68275,6 +68510,18 @@ async def run_claude_sdk(
     async def cleanup_live_sdk_state() -> None:
         nonlocal retire_supervisor, stream_error
         unhandled_steer: dict[str, Any] | None = None
+        owner = ACTIVE.get(session_id) or {}
+        if owner.get("run_id") == current_run_id:
+            owner["provider_turn_ready"] = False
+            tasks = {request["task"] for request in owner.get("claude_user_inputs", {}).values()}
+            writer = owner.get("claude_input_writer")
+            if isinstance(writer, asyncio.Task):
+                tasks.add(writer)
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
         if followup_task is not None:
             if not followup_task.done():
                 followup_task.cancel()
@@ -72521,6 +72768,9 @@ async def run_codex_app_server(
     goal_continuation_result: dict[str, Any] | None = None
     pending_goal_steer_handoff: dict[str, Any] | None = None
     goal_steer_recovery_fenced = False
+    # Accepted ordinary follow-ups invalidate original-prompt replay while
+    # keeping native child continuation and its original supervisor intact.
+    ordinary_followup_accepted = False
     logical_state_lock = asyncio.Lock()
     steer_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     notification_task: asyncio.Task[tuple[int, dict[str, Any]]] | None = None
@@ -73279,7 +73529,7 @@ async def run_codex_app_server(
         return synthetic_notification_sequence, dict(notification)
 
     async def drain_notifications_through(
-        watermark: int, *, handoff_at_completion: bool = False,
+        watermark: int, *, handoff_at_completion: bool = False, retain_children: bool = False,
     ) -> None:
         """Persist exactly the provider notifications preceding steer ack."""
         nonlocal notification_task, handled_notification_sequence
@@ -73301,7 +73551,9 @@ async def run_codex_app_server(
                 )
             handled_notification_sequence = sequence
             last_activity = time.monotonic()
-            await handle_notification(notification)
+            completed = await handle_notification(notification)
+            if completed and retain_children:
+                await retain_ordinary_child_continuation(notification)
             if handoff_at_completion and turn_completed:
                 # The subscription is thread-wide. A native continuation may
                 # already follow this completion before the steer ACK. Leave
@@ -74295,7 +74547,7 @@ async def run_codex_app_server(
                     if runtime_env or provider_command is not None
                     else steer_queue
                 ),
-                # Goal steering retains this exact run, Responses metadata,
+                # Goal and ordinary user follow-ups retain this run, Responses metadata,
                 # authority and tool processes. Advertise separately even when
                 # ordinary logical-run replacement is unavailable.
                 "codex_goal_steer_queue": (
@@ -74691,7 +74943,7 @@ async def run_codex_app_server(
                                             str(live_goal.get("id") or ""),
                                             str(live_goal.get("objective") or ""),
                                         )
-                                    if command.get("goal_identity") is not None:
+                                    if command.get("goal_identity") is not None or command.get("ordinary_codex_followup"):
                                         pending = await send_codex_goal_steer(
                                             session_id, current_run_id, manager, provider_id,
                                             "", turn._subscription, steer_queue, command,
@@ -74699,10 +74951,15 @@ async def run_codex_app_server(
                                         # The original prompt no longer represents all
                                         # accepted user input. Never replay only that old
                                         # prompt through context-recovery after this point.
-                                        goal_steer_recovery_fenced = True
+                                        if command.get("goal_identity") is not None:
+                                            goal_steer_recovery_fenced = True
+                                        else:
+                                            ordinary_followup_accepted = True
                                         try:
                                             await drain_notifications_through(
-                                                pending["watermark"], handoff_at_completion=True,
+                                                pending["watermark"],
+                                                handoff_at_completion=command.get("goal_identity") is not None,
+                                                retain_children=command.get("goal_identity") is None,
                                             )
                                             if handled_notification_sequence < pending["watermark"]:
                                                 pending_goal_steer_handoff = pending
@@ -74745,7 +75002,7 @@ async def run_codex_app_server(
                                 raise
                             except Exception as exc:
                                 if (
-                                    command.get("goal_identity") is not None
+                                    (command.get("goal_identity") is not None or command.get("ordinary_codex_followup"))
                                     and getattr(exc, "delivery_uncertain", False)
                                 ):
                                     goal_steer_recovery_fenced = True
@@ -75078,7 +75335,7 @@ async def run_codex_app_server(
             and not standalone_provider_context and resumed_provider_id == provider_id
             and not produced_activity and not compaction_execution_seen
             and not delivery_unknown and not ambiguous_turn_start
-            and not goal_steer_recovery_fenced and not child_continuation_attempts
+            and not goal_steer_recovery_fenced and not ordinary_followup_accepted and not child_continuation_attempts
             and goal_continuation_result is None and turn_completed
             and current_run_id == run_id and turn is not None
         ):
@@ -75155,7 +75412,7 @@ async def run_codex_app_server(
         not delivery_unknown
         and not compaction_failed
         and not (selected_provider and (first_activity_stalled or not produced_activity))
-        and not goal_steer_recovery_fenced
+        and not goal_steer_recovery_fenced and not ordinary_followup_accepted
         and not child_continuation_attempts
         and goal_continuation_result is None
         and should_recover_codex_resume(
@@ -84943,6 +85200,10 @@ async def health() -> dict[str, Any]:
                              "native_goals": False, "native_side_questions": False,
                              "managed_subagents": False, "native_compaction_control": False,
                              "permission_mode_control": True},
+            },
+            "claude_turn_followup_v1": {"version": 1, "available": True},
+            "codex_turn_steer_v1": {
+                "available": True, "version": 1, "required": False,
             },
             "opencode_backend": {
                 # ``available`` advertises the server contract. Runtime
@@ -95349,23 +95610,36 @@ def recover_turn_receipt(session_id: str, value: dict) -> dict | None:
     # An ambiguous old receipt must not cause an unbounded scan or a resend.
     if stamp[2] - offset > 32 * 1024 * 1024:
         raise ValueError("send receipt recovery requires a larger journal scan")
+    result = None
+    queued_id = None
     with path.open("rb") as stream:
         stream.seek(offset)
         while stream.tell() < stamp[2]:
             line = stream.readline(stamp[2] - stream.tell())
             if not line.endswith(b"\n"):
                 raise ValueError("send receipt journal has an incomplete record")
-            if b'"client_request_id"' not in line:
+            if b'"client_request_id"' not in line and not (queued_id and b'"queued_id"' in line):
                 continue
             event = json.loads(line)
-            if event.get("client_request_id") != value["request_id"]:
+            matches_request = event.get("client_request_id") == value["request_id"]
+            if not matches_request and (not queued_id or event.get("queued_id") != queued_id):
                 continue
-            if event.get("type") == "turn_started":
+            kind = event.get("type")
+            if kind == "turn_started":
                 return {"run_id": event["run_id"], "queued": False}
-            if event.get("type") == "turn_queued":
-                return {"queued_id": event["queued_id"], "queued": True,
-                        "position": event.get("position", 1)}
-    return None
+            if kind == "turn_steered" and is_native_goal_steer_event(event):
+                return {"run_id": event["run_id"], "queued": False, "steered": True, "event": event}
+            if kind == "turn_queued":
+                queued_id = event["queued_id"]
+                result = {"queued_id": queued_id, "queued": True, "position": event.get("position", 1)}
+                if value.get("delivery_mode") not in {"steer", "followup"}:
+                    return result
+            elif kind == "turn_queue_delivery_fenced":
+                result = {"queued": False, "delivery_uncertain": True,
+                          "message": "Delivery could not be confirmed. Check the chat before resending."}
+            elif kind == "turn_unqueued" and event.get("reason") == "native_input_cancelled":
+                result = {"queued": False, "removed": True}
+    return result
 
 
 async def execute_receipted_turn(session_id: str, req: TurnRequest, fingerprint: str) -> dict:
@@ -95374,7 +95648,8 @@ async def execute_receipted_turn(session_id: str, req: TurnRequest, fingerprint:
         value = await asyncio.to_thread(lambda: json.loads(path.read_text()))
     except FileNotFoundError:
         value = {"request_id": req.client_request_id, "fingerprint": fingerprint,
-                 "journal": history_file_stamp(events_path(session_id)), "status": "pending"}
+                 "journal": history_file_stamp(events_path(session_id)), "status": "pending",
+                 **({"delivery_mode": req.delivery_mode} if req.delivery_mode else {})}
         await asyncio.to_thread(write_turn_receipt, path, value)
     else:
         if value.get("fingerprint") != fingerprint:
@@ -95399,7 +95674,9 @@ async def execute_receipted_turn(session_id: str, req: TurnRequest, fingerprint:
 async def post_turn_with_receipt(session_id: str, req: TurnRequest) -> Any:
     if session_id not in STORE.sessions or session_id in DELETED_SESSION_TOMBSTONES:
         raise HTTPException(status_code=404, detail="session not found")
-    fingerprint = hashlib.sha256(json.dumps(req.model_dump(mode="json"), sort_keys=True,
+    # Keep receipts created before delivery_mode was introduced replayable.
+    payload = req.model_dump(mode="json", exclude={"delivery_mode"} if req.delivery_mode is None else set())
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True,
                                            separators=(",", ":")).encode()).hexdigest()
     key = (session_id, req.client_request_id)
     existing = TURN_RECEIPT_TASKS.get(key)
@@ -95434,7 +95711,28 @@ async def post_turn(session_id: str, req: TurnRequest) -> Any:
 async def post_turn_without_receipt(session_id: str, req: TurnRequest) -> dict[str, Any]:
     while True:
         try:
-            return await start_turn(session_id, req)
+            # Pin the provider turn seen at submission. If it rolls over while
+            # the message is being durably queued, leave queue ordering intact.
+            active = ACTIVE.get(session_id) or {}
+            owner = None
+            if (req.delivery_mode == "steer" and req.purpose is None
+                    and active.get("transport") == CODEX_TRANSPORT_APP_SERVER
+                    and active.get("provider_turn_ready")):
+                owner = (active.get("run_id"), active.get("provider_thread_id"), active.get("provider_turn_id"))
+            current = CURRENT_TURNS.get(session_id) or {}
+            claude_run = (current.get("run_id") if req.delivery_mode == "followup" and req.purpose is None
+                          and not req.shared_chat_id and current.get("backend") == BACKEND_CLAUDE else None)
+            receipt = await start_turn(session_id, req)
+            if claude_run and receipt.get("queued"):
+                async with QUEUE_LOCK:
+                    for item in QUEUED_TURNS.get(session_id) or ():
+                        if item["queued_id"] == receipt["queued_id"]:
+                            item["_claude_followup_run"] = claude_run
+                            break
+                schedule_claude_user_inputs(session_id)
+            if not owner or not all(owner) or not receipt.get("queued"):
+                return receipt
+            return await deliver_submitted_codex_followup(session_id, receipt, owner)
         except ManagedServerUpdatePendingError as exc:
             # The pending fence may be cancelled between admission and this
             # fallback. Revalidate chat lifecycle and the exact fence under the
@@ -95460,6 +95758,28 @@ async def post_turn_without_receipt(session_id: str, req: TurnRequest) -> dict[s
                 # Accept the user's message durably without materializing a
                 # new run. enqueue_turn owns scheduling once persistence wins.
                 return await enqueue_turn(session_id, req, sess)
+
+
+async def deliver_submitted_codex_followup(
+    session_id: str, receipt: dict[str, Any], owner: tuple[str, str, str],
+) -> dict[str, Any]:
+    """Attempt same-owner delivery of exactly the newly accepted queue item."""
+    try:
+        result = await run_queued_turn_now(session_id, receipt["queued_id"], codex_followup_owner=owner)
+    except NativeSteerHandoffError as exc:
+        # The journal already owns this input. A lost acknowledgement must
+        # never invite the caller to resubmit it under a new ID.
+        return {"session": receipt["session"], "queued": False, "delivery_uncertain": exc.delivery_uncertain,
+                "delivery_held": True, "message": str(exc)}
+    except HTTPException as exc:
+        if exc.status_code in {404, 409, 503}:
+            # Queue consumption, a concurrent steer, or maintenance won.
+            return receipt
+        raise
+    if not result.get("event"):
+        return receipt
+    return {"session": receipt["session"], "queued": False, "steered": True, "run_id": result["run_id"],
+            "event": result["event"], "message": result.get("message")}
 
 
 @app.get("/api/chats/search")

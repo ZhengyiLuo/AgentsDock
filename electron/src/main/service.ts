@@ -132,6 +132,7 @@ import type {
   TimelineSearchResult,
   TestServerConnectionInput,
   TmuxPane,
+  SendTurnResult,
   TurnStopResult,
   UpdateAgentCrossChatRouteInput,
   UpdateSessionInput,
@@ -3859,7 +3860,7 @@ export class AppService {
     return this.sideQuestions.close(expected, sessionId, sideChatId)
   }
 
-  async sendTurn(input: SendTurnInput): Promise<{ session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }> {
+  async sendTurn(input: SendTurnInput): Promise<SendTurnResult> {
     assertLocalAgentChatReferences(input.chatReferences)
     const scope = this.captureScope()
     await this.ensureValidatedScope(scope)
@@ -3880,7 +3881,8 @@ export class AppService {
       input.chatReferences ?? [],
       input.teamReferences ?? [],
       input.skillSelection,
-      requestId
+      requestId,
+      input.deliveryMode
     ).catch(error => {
       if (this.isCurrentScope(scope) && (error instanceof TypeError || error instanceof Error && error.name === 'TimeoutError')) {
         // A live receive socket is not proof that HTTP sends still work.
@@ -4345,7 +4347,7 @@ export class AppService {
     this.assertCurrentScope(scope)
     const turns = result.deferred === true
       ? refreshed
-      : refreshed.filter(turn => turn.queued_id !== queuedId || turn.promoted === true || turn.paused === true)
+      : refreshed.filter(turn => turn.queued_id !== queuedId || turn.promoted === true || turn.paused === true || turn.claude_followup_pending === true)
     this.cache.putQueuedTurns(scope.namespace, sessionId, turns)
     return result
   }

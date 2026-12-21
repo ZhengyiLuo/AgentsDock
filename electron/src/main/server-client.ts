@@ -107,6 +107,8 @@ import type {
   TimelineSearchResult,
   TimelineTracePage,
   TmuxPane,
+  SendTurnResult,
+  TurnDeliveryMode,
   TurnStopResult,
   UpdateAgentCrossChatRouteInput,
   UpdateJobInput,
@@ -1404,12 +1406,14 @@ export class AgentServerClient {
     chatReferences: ChatReference[] = [],
     teamReferences: TeamReference[] = [],
     skillSelection?: ProviderCommandSelection,
-    clientRequestId?: string
-  ): Promise<{ session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }> {
+    clientRequestId?: string,
+    deliveryMode?: TurnDeliveryMode
+  ): Promise<SendTurnResult> {
     const selection = providerCommandSelectionPayload(skillSelection)
-    const response = await this.post<{ session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }>(`/api/sessions/${encodeURIComponent(sessionId)}/turns`, {
+    const response = await this.post<SendTurnResult>(`/api/sessions/${encodeURIComponent(sessionId)}/turns`, {
       prompt,
       ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
+      ...(deliveryMode ? { delivery_mode: deliveryMode } : {}),
       file_ids: fileIds,
       ...(model !== undefined ? { model: model ?? '' } : {}),
       ...(effort !== undefined ? { effort: effort ?? '' } : {}),
