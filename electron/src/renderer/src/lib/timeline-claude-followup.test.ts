@@ -96,3 +96,31 @@ describe('accepted Claude native follow-up', () => {
     expect(updateQueuedTurns(queue, input)).toBe(queue)
   })
 })
+
+describe('ordinary Codex native follow-up', () => {
+  const accepted = followup(4, {
+    backend: 'codex', provider_turn_id: 'native-turn', provider_message_id: 'queued-4'
+  })
+  const queue = [4, 5].map(seq => ({ queued_id: `queued-${seq}`, session_id: 'chat', prompt: 'Same text', file_ids: [] }))
+
+  it('projects one human bubble on the original run during live delivery and after replay', () => {
+    const source = history().map(row => row.seq === 4 ? accepted : { ...row, backend: 'codex' as const })
+    for (const events of [source, mergeEvents(source.slice(0, 4), source)]) {
+      const rows = renderTimelineItems(projectTimeline(events, []))
+      expect(rows.filter(row => row.kind === 'message').map(row => [row.seq, row.role])).toEqual([[1, 'user'], [4, 'user']])
+      expect(rows.filter(row => row.kind === 'progress').at(-1)).toMatchObject({ active: true })
+      expect(incompleteLeadingRunId(events.slice(3))).toBeNull()
+    }
+    expect(updateQueuedTurns(queue, accepted)).toEqual([queue[1]])
+  })
+
+  it.each([
+    { provider_message_id: 'different-row' }, { provider_turn_id: '' }, { purpose: 'chat_mailbox_wake' },
+    { native_followup: false }, { provider_generated: true }
+  ])('keeps an unacknowledged message pending: %j', patch => {
+    const input = { ...accepted, ...patch }
+    expect(isNativeGoalSteerEvent(input)).toBe(false)
+    expect(updateQueuedTurns(queue, input)).toBe(queue)
+    expect(renderTimelineItems(projectTimeline([input], [])).some(row => row.kind === 'message')).toBe(false)
+  })
+})

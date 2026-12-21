@@ -95,6 +95,7 @@ import type {
   TimelinePage,
   TimelineTracePage,
   TimelineSearchResult,
+  SendTurnResult,
   TurnStopResult,
   TerminalConnectOptions,
   TerminalAction,
@@ -428,7 +429,7 @@ export interface AgentsDockAPI {
     get(sessionId: string, runId: string): Promise<string>
   }
   turns: {
-    send(input: SendTurnInput): Promise<{ session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }>
+    send(input: SendTurnInput): Promise<SendTurnResult>
     stop(sessionId: string): Promise<TurnStopResult>
   }
   providerConnections?: {

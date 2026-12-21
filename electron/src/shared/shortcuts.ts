@@ -23,7 +23,7 @@ export const APP_SHORTCUTS = {
   terminalSplitDown: { label: 'Split pane down', mac: '⇧⌘D', other: 'Ctrl+Shift+D' },
   terminalFind: { label: 'Find in terminal', mac: '⌘F', other: 'Ctrl+F' },
   sendMessage: { label: 'Send message', mac: '↩', other: 'Enter' },
-  steerMessage: { label: 'Steer now', mac: '⌘↩', other: 'Ctrl+Enter' },
+  steerMessage: { label: 'Alternate follow-up action', mac: '⌘↩', other: 'Ctrl+Enter' },
   stopAgent: { label: 'Stop agent', mac: '⎋', other: 'Esc' }
 } as const
 

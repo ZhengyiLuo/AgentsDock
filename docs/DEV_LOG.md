@@ -1,5 +1,10 @@
 # Public development log
 
+## 2026-12-21 — Steer an active Codex turn from desktop
+
+- Sending a follow-up in a running Codex chat steers the active turn. Use Command+Enter on macOS or Ctrl+Enter on Windows and Linux to queue the next turn. Settings → General → Codex follow-up behavior lets you swap the defaults. Older servers continue to queue.
+- Verified with two isolated desktop profiles, an authenticated loopback AgentsServer and the signed-in Codex CLI. The previous desktop build queued on Enter. The updated desktop delivered the follow-up on the original run, Codex used the new instruction in its answer, and the explicitly queued message started a separate turn after the original finished.
+
 ## 2026-12-14 — Prepare the shared chat connection beta
 
 The 1.0.15-beta.2 candidate keeps shared chats live when many people join and releases subscriptions as viewers leave. A browser tab reconnects after a temporary failure and enables the composer once fresh conversation state arrives. In an isolated Chrome session against the candidate's embedded renderer and server, two rejected connections were followed by a successful stream and an enabled composer. The browser test sent no prompts.

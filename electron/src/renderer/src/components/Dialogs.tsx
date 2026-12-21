@@ -32,7 +32,9 @@ import { ReasoningDisplaySettings } from './ReasoningDisplaySettings'
 import { CoordinatedServerUpdateRow, updateDescription } from './CoordinatedServerUpdateRow'
 import { ServerManagement } from './ServerManagement'
 import { KeyboardShortcutsSettings } from './KeyboardShortcutsSettings'
-import { ShortcutKey } from './ShortcutTooltip'
+import { ShortcutKey, currentShortcutPlatform } from './ShortcutTooltip'
+import { shortcutDisplay } from '@shared/shortcuts'
+import { setCodexFollowUpMode, useCodexFollowUpMode } from '../lib/codex-follow-up'
 import { WorkingDirectoryInput } from './WorkingDirectoryInput'
 import { ADD_SERVER_EVENT, MANAGE_SERVERS_EVENT } from './ServerSelector'
 import { TeamMentionPalette, type TeamMentionCandidate } from './Composer'
@@ -466,6 +468,7 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
 } = {}) {
   useLocale()
   const language = useLanguagePreference()
+  const codexFollowUp = useCodexFollowUpMode()
   const appSettingsOpen = Boolean(useAppStore(state => state.modals.appSettings))
   const legacyServerSettingsOpen = Boolean(useAppStore(state => state.modals.settings))
   const connected = useAppStore(state => state.connected)
@@ -653,6 +656,17 @@ export function AppSettingsDialog({ serverSettings, onServerUpdatesVisible, onSe
                   <option value="dark">{t('settings.darkTheme')}</option>
                 </select>
               </label>
+              {!window.agentsDock.sharedChat && <label className="app-settings-row">
+                <div className="app-settings-row-copy">
+                  <strong>{t('settings.codexFollowUp')}</strong>
+                  <span id="codex-follow-up-help">{t('settings.codexFollowUpHelp', { shortcut: shortcutDisplay('steerMessage', currentShortcutPlatform()) })}</span>
+                </div>
+                <select className="app-settings-select" aria-label={t('settings.codexFollowUp')} aria-describedby="codex-follow-up-help"
+                  value={codexFollowUp} onChange={event => setCodexFollowUpMode(event.currentTarget.value === 'queue' ? 'queue' : 'steer')}>
+                  <option value="steer">{t('settings.codexFollowUpSteer')}</option>
+                  <option value="queue">{t('settings.codexFollowUpQueue')}</option>
+                </select>
+              </label>}
               <div className="app-settings-row">
                 <strong className="app-settings-row-title">AgentsDock</strong>
                 <span className="app-settings-value">{update?.currentVersion ? t('settings.version', { version: update.currentVersion }) : t('settings.versionUnavailable')}</span>

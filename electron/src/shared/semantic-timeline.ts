@@ -45,13 +45,13 @@ export interface TimelineSemanticUnit {
 
 /** A proven human input boundary within one still-running native provider owner. */
 export function isNativeGoalSteerEvent(event: Event): boolean {
-  return event.type === 'turn_steered'
-    && event.native_steer === true
-    && event.provider_user_authored === true
-    && Boolean(event.run_id?.trim())
-    && ((event.native_goal_steer === true && event.backend === 'codex' && event.purpose === 'codex_goal_resume')
-      || (event.native_followup === true && event.backend === 'claude' && event.purpose == null
-        && event.provider_generated !== true && Boolean(event.provider_message_id?.trim())))
+  if (event.type !== 'turn_steered' || event.native_steer !== true
+    || event.provider_user_authored !== true || !event.run_id?.trim()) return false
+  if (event.backend === 'codex' && event.purpose === 'codex_goal_resume') return event.native_goal_steer === true
+  if (event.native_followup !== true || event.purpose != null || event.provider_generated === true
+    || !event.provider_message_id?.trim()) return false
+  if (event.backend === 'claude') return true
+  return event.backend === 'codex' && Boolean(event.provider_turn_id?.trim()) && event.provider_message_id === event.queued_id
 }
 
 export function timelineSemanticUnits(events: Event[]): TimelineSemanticUnit[] {
