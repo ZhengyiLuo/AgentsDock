@@ -1799,6 +1799,7 @@ export interface SessionForkCompletedPrefixCapability {
 }
 
 export interface HealthCapabilities {
+  codex_turn_steer_v1?: { available: boolean; version?: number }
   provider_history_delete?: { backends: Backend[]; available?: boolean; version?: number }
   provider_usage?: { available: boolean; version: number; backends?: Backend[] }
   subagent_limit_v1?: { version: number; backends?: Backend[] }
@@ -2560,8 +2561,18 @@ export interface UpdateSessionInput {
   pinned?: boolean
   archived?: boolean
 }
+export interface SendTurnResult {
+  session: Session
+  event?: Event
+  queued?: boolean
+  queued_id?: string
+  position?: number
+  delivery_uncertain?: boolean
+  delivery_held?: boolean
+}
 export interface SendTurnInput {
   clientRequestId?: string
+  deliveryMode?: 'steer'
   sessionId: string
   prompt: string
   fileIds: string[]

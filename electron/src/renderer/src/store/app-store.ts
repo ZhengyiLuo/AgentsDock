@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type {
   AgentCrossChatRoutesSnapshot, AgentFile, Backend, BootstrapPayload, ChatReference, ChatSyncStatus, CreateSessionInput, Event, ForwardedPort, Health, Job, NativeFileRef, QueuedTurn, TeamReference,
-  ProfileBootstrapPayload, ProfileConnectionEvent, ProfileNotificationRoute, ProviderCommandSelection, PublicServerProfile, RuntimeCatalog, Session, SessionSnapshot,
+  ProfileBootstrapPayload, ProfileConnectionEvent, ProfileNotificationRoute, ProviderCommandSelection, PublicServerProfile, RuntimeCatalog, SendTurnResult, Session, SessionSnapshot,
   ServerForceRestartConfirmation, SidebarSortMode, TimelinePage, UpdateServerProfilePatch, WorkspaceProfileScope
 } from '@shared/types'
 import { updateQueuedTurns as reduceQueuedTurns } from '@shared/queue'
@@ -94,6 +94,7 @@ interface ModalState {
 }
 
 interface SendPromptOptions {
+  deliveryMode?: 'steer'
   /** Return true when the submitting composer displays the error inline. */
   onError?: (message: string) => boolean
   consumeComposer?: boolean
@@ -1994,6 +1995,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return false
     }
+    // A native follow-up is a single admission. It must never enter the
+    // legacy queue/run-now flow, even on a server that can only queue it.
+    const nativeFollowUp = options?.deliveryMode === 'steer' && target.backend === 'codex'
+    const promoteQueued = steer && !nativeFollowUp
     const steeringScope = captureSteeringScope(sessionId, get())
     const preflightSubmission = options?.admissionToken
       && get().pendingTurnSubmissions[sessionId]?.token === options.admissionToken
@@ -2103,7 +2108,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (runtimeError) {
       return reportFailure(runtimeError)
     }
-    if (steer && currentTarget.backend === 'opencode' && get().activeSessionIds.has(sessionId)) {
+    if (promoteQueued && currentTarget.backend === 'opencode' && get().activeSessionIds.has(sessionId)) {
       return reportFailure(t('opencode.steerUnavailable'))
     }
     const admissionToken = options?.admissionToken ?? get().beginTurnAdmission(sessionId)
@@ -2111,6 +2116,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const session = currentTarget
     const queuedBeforeSend = new Set((get().snapshots[sessionId]?.queuedTurns ?? []).map(turn => turn.queued_id))
     const currentState = get()
+    const deliverToActiveTurn = nativeFollowUp && currentState.health?.capabilities?.codex_turn_steer_v1?.available === true
     const stagedSubmission = currentState.pendingTurnSubmissions[sessionId]?.token === admissionToken
       ? currentState.pendingTurnSubmissions[sessionId]
       : undefined
@@ -2130,7 +2136,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         (latest, event) => Math.max(latest, event.seq),
         session.latest_event_seq ?? 0
       ),
-      mode: steer ? 'steer' : currentState.activeSessionIds.has(sessionId) ? 'queue' : 'start',
+      mode: promoteQueued || deliverToActiveTurn ? 'steer' : currentState.activeSessionIds.has(sessionId) ? 'queue' : 'start',
       phase: 'submitting',
       consumeComposer
     }
@@ -2148,9 +2154,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!stagedSubmission) window.dispatchEvent(new CustomEvent('agentsdock:local-send', { detail: { sessionId } }))
     const observation = beginMessageObservation({ profileId: scope.profileId, generation: scope.profileGeneration, sessionId }, session.backend)
     try {
-      const response = await window.agentsDock.turns.send({
+      if (deliverToActiveTurn && options?.confirmSteer && !options.confirmSteer()) {
+        get().rollbackPendingTurnSubmission(sessionId, admissionToken)
+        return false
+      }
+      const response: SendTurnResult = await window.agentsDock.turns.send({
         sessionId,
         prompt,
+        ...(deliverToActiveTurn ? { deliveryMode: 'steer' as const } : {}),
         fileIds: uploads.map(file => file.id),
         ...(pendingSubmission.sharedChatRequestId ? { sharedChatRequestId: pendingSubmission.sharedChatRequestId } : {}),
         model: selectedRuntime.model,
@@ -2170,9 +2181,20 @@ export const useAppStore = create<AppState>((set, get) => ({
           session: get().sessions.find(candidate => candidate.id === sessionId) ?? session,
           event: accepted,
           queued: accepted.type === 'turn_queued',
-          queued_id: accepted.type === 'turn_queued' ? accepted.queued_id : undefined
+          queued_id: accepted.type === 'turn_queued' ? accepted.queued_id ?? undefined : undefined
         }
       })
+      if (response.delivery_uncertain || response.delivery_held) {
+        if (!profileScopeMatches(scope, get())) return false
+        set(state => ({
+          pendingTurnSubmissions: removePendingTurnSubmission(state.pendingTurnSubmissions, sessionId, admissionToken),
+          error: response.delivery_uncertain
+            ? t('connections.codexFollowUpUnconfirmed', { chat: target.title })
+            : t('connections.codexFollowUpHeld', { chat: target.title })
+        }))
+        void get().reloadSession(sessionId, true).catch(() => undefined)
+        return true
+      }
       observation.accepted(response.event, response.queued_id ?? undefined)
       if (!profileScopeMatches(scope, get())) return false
       // A stream reply can beat its HTTP acceptance receipt; inspect only this
@@ -2185,7 +2207,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Use the server receipt, not the optimistic busy state. A queue request
       // can start immediately and steering can require a second admission.
       if (responseQueued) trackEvent('message_queued', { backend: session?.backend })
-      else if (steer) trackEvent('message_steered', { backend: session?.backend })
+      else if (promoteQueued || response.event?.type === 'turn_steered') trackEvent('message_steered', { backend: session?.backend })
       set(state => {
         const snapshot = state.snapshots[sessionId]
         const authoritativeQueuedReceipt = Boolean(
@@ -2216,7 +2238,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 sessionId,
                 admissionToken,
                 'submitted',
-                responseQueued && !steer ? 'queue' : undefined
+                responseQueued && !promoteQueued ? 'queue' : undefined
               ),
           snapshots: nextSnapshot
             ? cacheSnapshot(state.snapshots, sessionId, nextSnapshot, visibleChatSessionIds(currentChatPaneLayout(state).panes))
@@ -2224,7 +2246,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       })
       if (!response.event) void get().reloadSession(sessionId, true).catch(() => undefined)
-      if (steer && responseQueued) {
+      if (promoteQueued && responseQueued) {
         try {
           const queuedId = response.queued_id
             || response.event?.queued_id
@@ -4544,7 +4566,7 @@ export function pendingTurnSubmissionAccepted(pending: PendingTurnSubmission, ev
   if (pending.phase === 'preflight') return false
   const pendingFileIds = pending.files.map(file => file.id).sort()
   return events.some(event => {
-    if (event.seq <= pending.afterSeq || !PENDING_TURN_ACCEPTANCE_TYPES.has(event.type)) return false
+    if (event.seq <= pending.afterSeq || (!PENDING_TURN_ACCEPTANCE_TYPES.has(event.type) && !isNativeGoalSteerEvent(event))) return false
     // Shared attachment handles intentionally differ from temporary upload
     // IDs. The server echoes this exact browser request identity on its event.
     if (pending.sharedChatRequestId) return event.shared_chat_request_id === pending.sharedChatRequestId

@@ -9,6 +9,7 @@ import type { TeamHubStatus, TeamHubTeamDetails, TeamHubWorkspace } from '@share
 import type { AgentCrossChatRoute, AgentFile, ChatReference, ClaudeRuntimeSnapshot, CodexRuntimeSnapshot, CrossChatHandoffsCapability, Health, PublicServerProfile, QueuedTurn, RuntimeCatalog, Session, TeamReference } from '@shared/types'
 import { queueClaudePermissionUpdate } from '../lib/claude-permission-updates'
 import { queueCodexPermissionUpdate } from '../lib/codex-permission-updates'
+import { setCodexFollowUpMode } from '../lib/codex-follow-up'
 import { closeTopTransient, resetTransientCloseStackForTests } from '../lib/transient-close'
 import { loadTeamNetworkCore, loadTeamNetworkWorkspace, resetTeamNetworkSnapshotCacheForTests, seedTeamNetworkRoster } from '../lib/team-network-snapshot-cache'
 import { flushActiveWorkspace, useAppStore } from '../store/app-store'
@@ -3143,7 +3144,7 @@ describe('Composer', () => {
     expect(useAppStore.getState().uploadsBySession['chat-1']).toEqual([])
   })
 
-  it('steers a ready image-only turn with Command-Enter', async () => {
+  it('queues a ready Codex image-only message on Command-Enter without promoting it', async () => {
     const send = vi.fn().mockResolvedValue({
       session: { id: 'chat-1', title: 'Chat', backend: 'codex' },
       queued: true,
@@ -3168,13 +3169,13 @@ describe('Composer', () => {
 
     fireEvent.keyDown(screen.getByPlaceholderText('Message'), { key: 'Enter', metaKey: true })
 
-    await waitFor(() => expect(runNow).toHaveBeenCalledWith('chat-1', 'queued-image'))
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 'chat-1', prompt: '', fileIds: ['image-1'],
-    }))
+    })))
+    expect(runNow).not.toHaveBeenCalled()
   })
 
-  it('sends the first queued message now with a plain Enter on an empty composer while running', async () => {
+  it('leaves queued Codex messages in place when Enter is pressed on an empty running composer', async () => {
     const queued = { queued_id: 'queued-1', prompt: 'follow up', file_ids: [], position: 0 } as QueuedTurn
     const runNow = vi.fn().mockResolvedValue(true)
     const send = vi.fn()
@@ -3197,9 +3198,13 @@ describe('Composer', () => {
     })
     render(<Composer />)
 
-    fireEvent.keyDown(screen.getByPlaceholderText('Message'), { key: 'Enter' })
-
-    await waitFor(() => expect(runNow).toHaveBeenCalledWith('chat-1', 'queued-1'))
+    const editor = screen.getByPlaceholderText('Message')
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' })
+      fireEvent.keyDown(editor, { key: 'Enter', metaKey: true })
+    })
+    expect(runNow).not.toHaveBeenCalled()
+    expect(window.agentsDock.queue.list).not.toHaveBeenCalled()
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -4300,9 +4305,7 @@ describe('Composer', () => {
     )
     const user = userEvent.setup()
     await user.hover(screen.getByRole('button', { name: 'Queue message' }))
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'Queue message · Send now sends it to the running agent'
-    )
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Queue message')
     await user.unhover(screen.getByRole('button', { name: 'Queue message' }))
 
     act(() => {
@@ -4329,10 +4332,11 @@ describe('Composer', () => {
     const list = vi.fn().mockResolvedValue([])
     const setGoal = vi.fn()
     Object.assign(window.agentsDock, { turns: { send }, queue: { runNow, list }, codex: { setGoal } })
-    useAppStore.setState({ sessions: [goalSession], activeSessionIds: new Set(['chat-1']), drafts: { 'chat-1': 'Additional context' },
+    useAppStore.setState({ sessions: [goalSession], activeSessionIds: new Set(['chat-1']),
+      health: { ok: true, capabilities: { codex_turn_steer_v1: { available: true } } }, drafts: { 'chat-1': 'Additional context' },
       snapshots: { 'chat-1': { session: goalSession, events: [], queuedTurns: [], files: [], hasMoreEvents: false, filesTotal: 0, cachedAt: 0 } } })
     render(<Composer />)
-    if (path === 'button') fireEvent.click(screen.getByRole('button', { name: 'Queue message' }))
+    if (path === 'button') fireEvent.click(screen.getByRole('button', { name: 'Steer running turn' }))
     else fireEvent.keyDown(screen.getByPlaceholderText('Message'), { key: 'Enter', metaKey: path === 'command-enter' })
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
@@ -4341,14 +4345,10 @@ describe('Composer', () => {
     }))
     expect(send.mock.calls[0][0]).not.toHaveProperty('skillSelection')
     await waitFor(() => expect(useAppStore.getState().turnAdmissionTokens['chat-1']).toBeUndefined())
-    if (path === 'command-enter') {
-      expect(runNow).toHaveBeenCalledExactlyOnceWith('chat-1', queuedId)
-      expect(list).toHaveBeenCalledExactlyOnceWith('chat-1')
-    } else {
-      expect(runNow).not.toHaveBeenCalled()
-      expect(list).not.toHaveBeenCalled()
-      expect(useAppStore.getState().snapshots['chat-1'].queuedTurns).toMatchObject([{ queued_id: queuedId }])
-    }
+    expect(send.mock.calls[0][0].deliveryMode).toBe(path === 'command-enter' ? undefined : 'steer')
+    expect(runNow).not.toHaveBeenCalled()
+    expect(list).not.toHaveBeenCalled()
+    expect(useAppStore.getState().snapshots['chat-1'].queuedTurns).toMatchObject([{ queued_id: queuedId }])
     expect(setGoal).not.toHaveBeenCalled()
     expect(useAppStore.getState().sessions[0].codex_goal?.status).toBe('active')
   })
@@ -4358,10 +4358,10 @@ describe('Composer', () => {
     { path: 'Send now', outcome: 'accepted-access-unavailable' },
     { path: 'Send now', outcome: 'deferred' },
     { path: 'Send now', outcome: 'rejected' },
-    { path: 'Command-Enter', outcome: 'accepted' },
-    { path: 'Command-Enter', outcome: 'accepted-access-unavailable' },
-    { path: 'Command-Enter', outcome: 'deferred' },
-    { path: 'Command-Enter', outcome: 'rejected' }
+    { path: 'Enter on Send now', outcome: 'accepted' },
+    { path: 'Enter on Send now', outcome: 'accepted-access-unavailable' },
+    { path: 'Enter on Send now', outcome: 'deferred' },
+    { path: 'Enter on Send now', outcome: 'rejected' }
   ] as const)('preserves an active goal and its queued instruction while $path is pending then $outcome', async ({ path, outcome }) => {
     const goalSession: Session = {
       id: 'chat-1', title: 'Chat', backend: 'codex',
@@ -4390,18 +4390,20 @@ describe('Composer', () => {
     Object.assign(window.agentsDock, { turns: { send, stop }, queue: { runNow, list }, codex: { setGoal } })
     useAppStore.setState({
       sessions: [goalSession], activeSessionIds: new Set(['chat-1']),
-      drafts: path === 'Command-Enter' ? { 'chat-1': instruction.prompt } : {},
       snapshots: { 'chat-1': {
         session: goalSession, events: [],
-        queuedTurns: path === 'Command-Enter' ? [unrelated] : [unrelated, instruction],
+        queuedTurns: [unrelated, instruction],
         files: [], hasMoreEvents: false, filesTotal: 0, cachedAt: 0
       } }
     })
     render(<Composer />)
     const editor = screen.getByPlaceholderText('Message')
     const instructionRow = () => within(screen.getByText(instruction.prompt).closest('.queued-row') as HTMLElement)
-    if (path === 'Command-Enter') fireEvent.keyDown(editor, { key: 'Enter', metaKey: true })
-    else fireEvent.click(instructionRow().getByRole('button', { name: 'Send now' }))
+    const promote = instructionRow().getByRole('button', { name: 'Send now' })
+    if (path === 'Enter on Send now') {
+      promote.focus()
+      await userEvent.keyboard('{Enter}')
+    } else fireEvent.click(promote)
 
     try {
       await waitFor(() => expect(runNow).toHaveBeenCalledExactlyOnceWith('chat-1', instruction.queued_id))
@@ -4431,7 +4433,7 @@ describe('Composer', () => {
     expect(setGoal).not.toHaveBeenCalled()
     expect(stop).not.toHaveBeenCalled()
     expect(runNow).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledTimes(path === 'Command-Enter' ? 1 : 0)
+    expect(send).not.toHaveBeenCalled()
     expect(editor).toHaveValue('')
     if (outcome === 'deferred') {
       expect(list).toHaveBeenCalledExactlyOnceWith('chat-1')
@@ -5506,30 +5508,80 @@ describe('Composer', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
-  it('uses Command-Enter to steer a new message immediately', async () => {
-    const send = vi.fn().mockResolvedValue({
-      session: { id: 'chat-1', title: 'Chat', backend: 'codex' },
-      queued: true,
-      queued_id: 'queued-steer'
+  describe('desktop Codex follow-ups', () => {
+    afterEach(() => {
+      setCodexFollowUpMode('steer')
     })
-    const runNow = vi.fn().mockResolvedValue(true)
-    Object.defineProperty(window, 'agentsDock', {
-      configurable: true,
-      value: {
-        preferences: { get: vi.fn().mockResolvedValue(''), set: vi.fn().mockResolvedValue(undefined) },
-        turns: { send },
-        queue: { runNow, list: vi.fn().mockResolvedValue([]) }
-      } as unknown as AgentsDockAPI
-    })
-    useAppStore.setState({ activeSessionIds: new Set(['chat-1']) })
-    render(<Composer />)
-    const editor = screen.getByPlaceholderText('Message')
-    fireEvent.change(editor, { target: { value: 'Steer this now' } })
-    fireEvent.keyDown(editor, { key: 'Enter', metaKey: true })
 
-    await waitFor(() => expect(runNow).toHaveBeenCalledWith('chat-1', 'queued-steer'))
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'chat-1', prompt: 'Steer this now' }))
-    expect(editor).toHaveValue('')
+    function runningCodex(available = true) {
+      const session: Session = { id: 'chat-1', title: 'Chat', backend: 'codex' }
+      const send = vi.fn<AgentsDockAPI['turns']['send']>().mockResolvedValue({ session, queued: true, queued_id: 'follow-up' })
+      const runNow = vi.fn()
+      window.agentsDock.turns = { send } as unknown as AgentsDockAPI['turns']
+      window.agentsDock.queue = { runNow, list: vi.fn().mockResolvedValue([]) } as unknown as AgentsDockAPI['queue']
+      useAppStore.setState({
+        activeSessionIds: new Set([session.id]),
+        health: { ok: true, capabilities: available ? { codex_turn_steer_v1: { available: true } } : {} }
+      })
+      return { send, runNow }
+    }
+
+    it.each([
+      ['steer', 'enter', true], ['steer', 'command', false],
+      ['queue', 'enter', false], ['queue', 'control', true],
+      ['steer', 'primary click', true], ['steer', 'alternate click', false],
+      ['queue', 'primary click', false], ['queue', 'alternate click', true]
+    ] as const)('uses the %s preference for %s', async (preference, gesture, expectedSteer) => {
+      const { send, runNow } = runningCodex()
+      setCodexFollowUpMode(preference)
+      render(<Composer />)
+      const editor = screen.getByPlaceholderText('Message')
+      fireEvent.change(editor, { target: { value: 'Check the result' } })
+      if (gesture.endsWith('click')) {
+        const button = screen.getByRole('button', { name: expectedSteer ? 'Steer running turn' : 'Queue message' })
+        expect(button.classList.contains('send-button')).toBe(gesture === 'primary click')
+        fireEvent.click(button)
+      } else {
+        fireEvent.keyDown(editor, { key: 'Enter', metaKey: gesture === 'command', ctrlKey: gesture === 'control' })
+      }
+      await waitFor(() => expect(send).toHaveBeenCalledOnce())
+      expect(send.mock.calls[0][0].deliveryMode).toBe(expectedSteer ? 'steer' : undefined)
+      expect(send.mock.calls[0][0].prompt).toBe('Check the result')
+      expect(editor).toHaveValue('')
+      expect(runNow).not.toHaveBeenCalled()
+    })
+
+    it.each([{}, { metaKey: true }])('queues on an older server without interrupting (%j)', async modifiers => {
+      const { send, runNow } = runningCodex(false)
+      render(<Composer />)
+      expect(screen.queryByRole('button', { name: 'Steer running turn' })).toBeNull()
+      const editor = screen.getByPlaceholderText('Message')
+      fireEvent.change(editor, { target: { value: 'Follow up' } })
+      fireEvent.keyDown(editor, { key: 'Enter', ...modifiers })
+      await waitFor(() => expect(send).toHaveBeenCalledOnce())
+      expect(send.mock.calls[0][0].deliveryMode).toBeUndefined()
+      expect(runNow).not.toHaveBeenCalled()
+    })
+
+    it('keeps the draft when the user declines steering an active inbound delivery', async () => {
+      const { send, runNow } = runningCodex()
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      useAppStore.setState({ snapshots: { 'chat-1': {
+        session: { id: 'chat-1', title: 'Chat', backend: 'codex' },
+        events: [{ id: 'inbound', session_id: 'chat-1', seq: 5, type: 'turn_started',
+          ts: '2026-09-05T00:00:00Z', run_id: 'inbound', purpose: 'cross_chat_handoff_delivery' }],
+        queuedTurns: [], files: [], hasMoreEvents: false, filesTotal: 0, cachedAt: 0
+      } } })
+      render(<Composer />)
+      const editor = screen.getByPlaceholderText('Message')
+      fireEvent.change(editor, { target: { value: 'Follow up' } })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+      expect(confirm).toHaveBeenCalledWith('An incoming chat-to-chat delivery is running. Send this follow-up into that turn?')
+      expect(editor).toHaveValue('Follow up')
+      expect(send).not.toHaveBeenCalled()
+      expect(runNow).not.toHaveBeenCalled()
+      confirm.mockRestore()
+    })
   })
 
   it('rechecks a new inbound delivery after the send is admitted but before promotion', async () => {

@@ -7,6 +7,7 @@ import { openAIProviderSettings } from '../lib/provider-settings'
 import { isSharedChatCollaborator } from '@shared/chat-shares'
 import { issueReportURL } from '@shared/issue-report'
 import { useLocale } from '../lib/i18n'
+import { useCodexFollowUpMode } from '../lib/codex-follow-up'
 import { forwardRef, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -190,6 +191,7 @@ function composerHealthContractRevisions(health: Health | null): ComposerHealthC
       capabilities?.team_all_servers_alias_v1 ?? null,
       capabilities?.agent_team_mail_v1 ?? null,
       capabilities?.codex_controls ?? null,
+      capabilities?.codex_turn_steer_v1?.available === true,
       capabilities?.codex_provider_v1 ?? null,
       capabilities?.claude_controls ?? null,
       capabilities?.cursor_backend ?? null,
@@ -459,7 +461,7 @@ interface DraftFlushEventDetail {
   waitUntil?: (promise: PromiseLike<unknown> | unknown) => void
 }
 
-type InboundDeliveryInterruption = 'stop' | 'send_now'
+type InboundDeliveryInterruption = 'stop' | 'send_now' | 'steer'
 
 type InboundDeliveryConsent = {
   identity: string | null
@@ -469,6 +471,11 @@ export function inboundDeliveryInterruptionMessage(
   kind: ActiveInboundDeliveryKind,
   action: InboundDeliveryInterruption
 ): string {
+  if (action === 'steer') {
+    if (kind === 'unknown') return t('composer.confirmCodexSteerWhileSyncing')
+    if (kind === 'secure_peer') return 'An incoming encrypted peer delivery is running. Send this follow-up into that turn?'
+    return t('composer.confirmCodexSteerDuringDelivery')
+  }
   if (kind === 'unknown') {
     return action === 'stop'
       ? t("ui.Composer.inboundDeliveryInterruptionMessage.an_active_turn_is_running_while_chat_sync__4e1e87c")
@@ -541,6 +548,9 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
   const catalog = useAppStore(state => state.runtimeCatalog)
   const healthRevision = useAppStore(state => composerHealthContractRevision(state.health))
   const health = useMemo(() => useAppStore.getState().health, [healthRevision])
+  const codexFollowUp = useCodexFollowUpMode()
+  const desktopCodexFollowUp = running && session?.backend === 'codex' && !window.agentsDock.sharedChat
+  const canSteerCodex = desktopCodexFollowUp && health?.capabilities?.codex_turn_steer_v1?.available === true
   const connected = useAppStore(state => state.connected)
   const connectionGeneration = useAppStore(state => state.connectionGeneration)
   const serverInstanceId = health?.server_instance_id ?? null
@@ -1263,7 +1273,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
     }
   }, [activeProfileId, profileGeneration, routeHintsSupported, selectedId, serverIdentity, storedTeamReferences, teamReferences.length])
 
-  const send = async (steer = false, promptOverride?: string, consumeComposer = true) => {
+  const send = async (alternate = false, promptOverride?: string, consumeComposer = true) => {
     if (writeDisabled) return
     const modelCommandKey = `${activeProfileId}:${profileGeneration}:${session?.id}`
     if (modelCommandPendingRef.current === modelCommandKey) return
@@ -1306,10 +1316,14 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
       }
       return
     }
+    const steer = desktopCodexFollowUp
+      ? canSteerCodex && (alternate ? codexFollowUp === 'queue' : codexFollowUp === 'steer')
+      : alternate
+    const consentAction = desktopCodexFollowUp ? 'steer' : 'send_now'
     if (steer && running && session?.backend === 'opencode') { liveState.setError(t('opencode.steerUnavailable')); return }
     let steerConsent: InboundDeliveryConsent | undefined
     if (steer && selectedId) {
-      const consent = confirmInboundDeliveryInterruption(selectedId, 'send_now')
+      const consent = confirmInboundDeliveryInterruption(selectedId, consentAction)
       if (!consent) return
       steerConsent = consent
     }
@@ -1520,7 +1534,8 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
       // No await between this snapshot and store admission; both refer to the
       // same submitting chat, even if navigation happens before the receipt.
       const messageProps = messageAnalyticsProps(useAppStore.getState().sessions.find(candidate => candidate.id === session.id))
-      const sent = await useAppStore.getState().sendPromptForSession(session.id, outgoing, steer, {
+      const sent = await useAppStore.getState().sendPromptForSession(session.id, outgoing, steer && !desktopCodexFollowUp, {
+        deliveryMode: steer && desktopCodexFollowUp ? 'steer' : undefined,
         consumeComposer,
         admissionToken,
         chatReferences: outgoingReferences,
@@ -1532,7 +1547,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
           return message === TURN_SEND_UNAVAILABLE || isCodexLoginHandoffMessage(cleanActionError(message))
         },
         confirmSteer: steer
-          ? () => Boolean(confirmInboundDeliveryInterruption(session.id, 'send_now', steerConsent))
+          ? () => Boolean(confirmInboundDeliveryInterruption(session.id, consentAction, steerConsent))
           : undefined
       })
       submissionAccepted = sent
@@ -1981,6 +1996,16 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
     }
   }
   if (!session) return <div className="composer disabled"><span>{t("ui.Composer.Composer.select_or_create_a_chat_to_begin_3a0c22a")}</span></div>
+  const primarySteers = canSteerCodex && codexFollowUp === 'steer'
+  const steerLabel = sessionId === undefined ? t('composer.steerMessage') : t('composer.steerFor', { title: session.title })
+  const queueLabel = sessionId === undefined ? t('ui.Composer.Composer.queue_message_891d4ef') : t('ui.composer.queueFor', { title: session.title })
+  const sendLabel = sessionId === undefined ? t('ui.Composer.Composer.send_message_93a26b1') : t('ui.composer.sendTo', { title: session.title })
+  const primaryLabel = running ? primarySteers ? steerLabel : queueLabel : sendLabel
+  const alternateCodexLabel = primarySteers ? queueLabel : steerLabel
+  const legacyFollowUp = running && !desktopCodexFollowUp && session.backend !== 'opencode'
+  const sendTooltip = legacyFollowUp
+    ? t(activeCodexGoal ? 'composer.queueMessageDuringGoal' : 'ui.Composer.Composer.queue_message_steer_now_eea53cb')
+    : primaryLabel
   const pendingChange = pendingCodexChangeLabel(session)
   return (
     <div className="composer-dock">
@@ -2325,13 +2350,14 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
             }
             if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
               event.preventDefault()
-              const forceSend = (event.metaKey || event.ctrlKey) && !steeringPending && session.backend !== 'opencode'
+              const alternate = event.metaKey || event.ctrlKey
               const composerEmpty = !draft.trim() && uploads.length === 0 && uploadPaths.length === 0
-              if (canSend) void send(forceSend)
+              if (desktopCodexFollowUp) {
+                if (canSend) void send(alternate)
+                return
+              }
+              if (canSend) void send(alternate && !steeringPending && session.backend !== 'opencode')
               else if (composerEmpty && (event.metaKey || event.ctrlKey)) void steerFirstQueued()
-              // A second Enter on an empty composer is Send now for the first
-              // queued message: Claude takes it as a native follow-up, while
-              // plain Codex turns are stopped and continued with it.
               else if (
                 composerEmpty
                 && running
@@ -2467,7 +2493,16 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
             onClick={requestStop}
             title={stopping ? t("ui.Composer.Composer.stopping_agent_ec42789") : liveCodexChildren > 0 ? `${liveCodexSubagentLabel(liveCodexChildren)} · ${t(running ? 'subagents.stopAllDescription' : 'subagents.stopDescription')}` : t("ui.Composer.Composer.stop_f9da57a", { "provider": String(session.title) })}
           ><span className="activity-ring" /><Square size={12} fill="currentColor" /><span className="stop-button-label">{stopping ? t("ui.Composer.Composer.stopping_bbe8574") : stopLabel}</span></button></ShortcutTooltip>}
-          <ShortcutTooltip shortcut={running && session.backend !== 'opencode' ? ['sendMessage', 'steerMessage'] : 'sendMessage'} label={running ? session.backend === 'opencode' ? t("ui.Composer.Composer.queue_message_891d4ef") : activeCodexGoal ? t('composer.queueMessageDuringGoal') : t("ui.Composer.Composer.queue_message_steer_now_eea53cb") : t("ui.Composer.Composer.send_message_93a26b1")}><button className="send-button" aria-label={sessionId === undefined ? (running ? t("ui.Composer.Composer.queue_message_891d4ef") : t("ui.Composer.Composer.send_message_93a26b1")) : t(running ? 'ui.composer.queueFor' : 'ui.composer.sendTo', { title: session.title })} disabled={!canSend} onClick={() => void send()}><Send size={17} /></button></ShortcutTooltip>
+          {canSteerCodex && <ShortcutTooltip shortcut="steerMessage" label={alternateCodexLabel}>
+            <button type="button" className="composer-icon" aria-label={alternateCodexLabel} disabled={!canSend} onClick={() => void send(true)}>
+              {primarySteers ? <ListOrdered size={16} /> : <Send size={16} />}
+            </button>
+          </ShortcutTooltip>}
+          <ShortcutTooltip shortcut={legacyFollowUp ? ['sendMessage', 'steerMessage'] : 'sendMessage'} label={sendTooltip}>
+            <button type="button" className="send-button" aria-label={primaryLabel} disabled={!canSend} onClick={() => void send()}>
+              {desktopCodexFollowUp && !primarySteers ? <ListOrdered size={17} /> : <Send size={17} />}
+            </button>
+          </ShortcutTooltip>
         </div>
       </fieldset>
       <div className="drop-overlay" role="status" aria-label={dropActive ? t("ui.Composer.Composer.drop_to_attach_34a7a63") : undefined} aria-live="polite" aria-atomic="true" aria-hidden={!dropActive}>

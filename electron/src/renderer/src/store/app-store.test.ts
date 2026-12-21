@@ -1385,6 +1385,38 @@ describe('live queue state', () => {
     expect(useAppStore.getState().snapshots['chat-b'].queuedTurns).toMatchObject([{ queued_id: 'queued-new' }])
   })
 
+  it.each([
+    { available: true, held: false },
+    { available: false, held: false },
+    { available: true, held: true }
+  ])('uses a single submission for Codex follow-ups ($available capability, $held uncertain delivery)', async ({ available, held }) => {
+    const session = sessionFor('chat-a')
+    const runNow = vi.fn()
+    const send = vi.fn().mockResolvedValue(held ? { session, queued: false, delivery_held: true, delivery_uncertain: true } : { session, queued: true, event: eventFor(session.id, 2, {
+      type: 'turn_queued', queued_id: 'deferred', prompt: 'Adjust the task', position: 1
+    }) })
+    Object.defineProperty(window, 'agentsDock', { configurable: true, value: { turns: { send }, queue: { runNow } } })
+    useAppStore.setState({
+      activeProfileId: null, profileGeneration: 0, switchingProfileId: null, selectedSessionId: session.id,
+      sessions: [session], chatPanes: { primary: session.id, secondary: null }, activeSessionIds: new Set([session.id]),
+      health: { ok: true, capabilities: available ? { codex_turn_steer_v1: { available } } : {} },
+      snapshots: { [session.id]: snapshot(session.id, []) }, drafts: {}, uploadsBySession: {}, uploadPathsBySession: {},
+      turnAdmissionTokens: {}, pendingTurnSubmissions: {}
+    })
+    await expect(useAppStore.getState().sendPromptForSession(session.id, 'Adjust the task', false, { deliveryMode: 'steer' })).resolves.toBe(true)
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0][0].deliveryMode).toBe(available ? 'steer' : undefined)
+    expect(runNow).not.toHaveBeenCalled()
+    const state = useAppStore.getState()
+    if (held) {
+      expect(state.error).toContain('Codex did not confirm receipt')
+      expect(state.pendingTurnSubmissions[session.id]).toBeUndefined()
+      expect(state.drafts[session.id]).toBe('')
+    } else {
+      expect(state.snapshots[session.id].queuedTurns[0].queued_id).toBe('deferred')
+    }
+  })
+
   it('rejects a queue response that predates a queued send result', async () => {
     const send = vi.fn().mockResolvedValue({
       session: sessionFor('chat-a'),

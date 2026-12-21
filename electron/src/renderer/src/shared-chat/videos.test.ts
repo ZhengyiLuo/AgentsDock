@@ -80,9 +80,9 @@ describe('shared video descriptors', () => {
     expect(isSharedVideoId(`video_${'a'.repeat(954)}.${'b'.repeat(64)}`)).toBe(false)
   })
 
-  it('retains accepted Claude follow-up provenance and scoped file/video attachments', () => {
+  it.each(['claude', 'codex'] as const)('retains accepted %s follow-up provenance and scoped file/video attachments', backend => {
     const file = { id: `shared_file_YXR0YWNobWVudA.${'c'.repeat(64)}`, filename: 'notes.txt', content_type: 'text/plain', size: 12 }
-    const input = { ...event('turn_steered'), backend: 'claude', native_steer: true, native_followup: true,
+    const input = { ...event('turn_steered'), backend, queued_id: 'accepted-followup', provider_turn_id: 'same-turn', native_steer: true, native_followup: true,
       provider_user_authored: true, provider_message_id: 'accepted-followup', shared_files: [file] } as Event
     const projected = projectSharedVideoEvents([input], 'shared-one')
     expect(projected.events[0]).toMatchObject({ provider_message_id: 'accepted-followup', native_followup: true, provider_user_authored: true })

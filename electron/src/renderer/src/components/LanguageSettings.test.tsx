@@ -73,3 +73,19 @@ it('changes Settings > General language live and persists the selection without 
   expect(screen.getByRole('dialog', { name: 'Settings' })).toBe(originalDialog)
   expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en')
 })
+
+it('persists the Codex follow-up preference in General when settings reopen', async () => {
+  Object.defineProperty(window, 'agentsDock', { configurable: true, value: {
+    updates: { status: vi.fn().mockResolvedValue(null) },
+    events: { on: vi.fn().mockReturnValue(() => undefined) }
+  } })
+  useAppStore.getState().setModal('appSettings', true)
+  const view = render(<AppSettingsDialog />)
+  const selector = screen.getByRole('combobox', { name: 'Codex follow-up behavior' })
+  expect(selector).toHaveValue('steer')
+  fireEvent.change(selector, { target: { value: 'queue' } })
+  expect(localStorage.getItem('agentsdock.codexFollowUpMode')).toBe('queue')
+  view.unmount()
+  render(<AppSettingsDialog />)
+  expect(screen.getByRole('combobox', { name: 'Codex follow-up behavior' })).toHaveValue('queue')
+})
