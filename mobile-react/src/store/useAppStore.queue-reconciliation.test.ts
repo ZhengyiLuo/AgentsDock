@@ -10,7 +10,7 @@ const first: QueuedTurn = { queued_id: 'first', session_id: session.id, prompt: 
 const second: QueuedTurn = { ...first, queued_id: 'second' }
 const original = {
   page: client.sessionPage, queue: client.queue, stream: client.stream, update: client.updateQueued,
-  run: client.runQueuedNow, fetch: globalThis.fetch,
+  run: client.runQueuedNow, send: client.sendTurn, remove: client.removeQueued, move: client.moveQueued, fetch: globalThis.fetch,
   markRead: useAppStore.getState().markRead, refreshSessions: useAppStore.getState().refreshSessions,
   sync: useAppStore.getState().syncSelectedSession,
 }
@@ -41,6 +41,9 @@ function reset(turns: QueuedTurn[] = [first]) {
   client.sessionPage = async () => page()
   client.updateQueued = async () => {}
   client.runQueuedNow = async () => ({ ok: true })
+  client.sendTurn = original.send
+  client.removeQueued = original.remove
+  client.moveQueued = original.move
   useAppStore.setState({
     initialized: true, activeProfileId: 'uninitialized', profileGeneration: 0,
     connected: true, connecting: false, switchingProfileId: null, workspaceAdopting: false, health,
@@ -56,6 +59,99 @@ try {
   client.stream = (_id, _after, onEvent, onState) => { emit = onEvent; onState(true); return () => {} }
   reset()
   await original.sync('recovery')
+
+  for (const winner of ['pending', 'consumed', 'removed'] as const) {
+    await test(`late initial Claude queue receipt cannot overwrite a live ${winner} follow-up`, async () => {
+      reset([])
+      const claude: Session = { ...session, backend: 'claude' }
+      useAppStore.setState({
+        sessions: [claude], activeSessionIds: new Set([session.id]), drafts: { [session.id]: first.prompt },
+        health: { ...health, capabilities: { claude_turn_followup_v1: { available: true } } },
+        syncSelectedSession: async () => {},
+      })
+      const receipt = deferred<void>()
+      const queued = event('turn_queued', { queued_id: first.queued_id, backend: 'claude', prompt: first.prompt })
+      let submits = 0
+      client.sendTurn = async (...args) => {
+        submits++
+        assert.equal(args[8], 'followup')
+        await receipt.promise
+        return { session: claude, queued: true, event: queued, queued_id: first.queued_id }
+      }
+      const sending = useAppStore.getState().sendPrompt(true, 0, session.id, { deliveryMode: 'followup' })
+      await flush()
+      assert.equal(submits, 1)
+      if (winner === 'removed') {
+        emit(event('turn_unqueued', { queued_id: first.queued_id }))
+      } else {
+        emit(event('turn_queue_delivery_fenced', {
+          backend: 'claude', queued_id: first.queued_id, claude_followup_pending: true, prompt: first.prompt,
+        }))
+        if (winner === 'consumed') emit(event('turn_steered', {
+          queued_id: first.queued_id, backend: 'claude', run_id: 'run', native_steer: true,
+          native_followup: true, provider_user_authored: true, provider_message_id: 'msg', prompt: first.prompt,
+        }))
+      }
+      receipt.resolve()
+      assert.equal(await sending, true)
+      await flush()
+      assert.deepEqual(queuedIds(), winner === 'pending' ? [first.queued_id] : [])
+      if (winner === 'pending') assert.equal(useAppStore.getState().snapshots[session.id].queuedTurns[0].claude_followup_pending, true)
+      assert.equal(submits, 1)
+    })
+  }
+
+  await test('pending Claude input accepts normal sends, exact Send now and Remove but blocks edits and reordering', async () => {
+    const waiting = { ...first, claude_followup_pending: true }
+    reset([waiting, second])
+    const claude: Session = { ...session, backend: 'claude' }
+    useAppStore.setState({
+      sessions: [claude], activeSessionIds: new Set([session.id]), drafts: { [session.id]: 'Additional message' },
+      health: { ...health, capabilities: { claude_turn_followup_v1: { available: true } } },
+      syncSelectedSession: async () => {},
+    })
+    const requests: string[] = []
+    client.sendTurn = async (...args) => { requests.push(`submit:${args[1]}`); return { session: claude } }
+    client.updateQueued = async () => { requests.push('edit') }
+    client.moveQueued = async () => { requests.push('move') }
+    client.runQueuedNow = async (_sessionId, id) => {
+      requests.push(`run:${id}`)
+      return { ok: true, native_followup: true, run_id: 'current-run', queued_id: id }
+    }
+    client.removeQueued = async (_sessionId, id) => {
+      requests.push(`remove:${id}`)
+      publicQueue = [second]
+    }
+    const state = useAppStore.getState()
+    assert.equal(await state.sendPrompt(false, 0, session.id), true)
+    assert.equal(await state.updateQueued(session.id, first.queued_id, 'Edited', [], 0), false)
+    assert.equal(await state.moveQueued(session.id, first.queued_id, 'down', 0), false)
+    assert.equal(await state.moveQueued(session.id, second.queued_id, 'up', 0), false)
+    assert.equal(await state.runQueuedNow(session.id, second.queued_id, 0), false)
+    const run = state.runQueuedNow(session.id, first.queued_id, 0)
+    const duplicate = state.runQueuedNow(session.id, first.queued_id, 0)
+    assert.equal(await state.removeQueued(session.id, first.queued_id, 0), false)
+    assert.equal(await run, true)
+    assert.equal(await duplicate, true)
+    assert.equal(await state.removeQueued(session.id, first.queued_id, 0), true)
+    assert.deepEqual(requests, ['submit:Additional message', 'run:first', 'remove:first'])
+    assert.deepEqual(queuedIds(), [second.queued_id])
+  })
+
+  await test('Claude admission during permission preflight prevents a second Run now', async () => {
+    reset([{ ...first, claude_followup_pending: true }])
+    useAppStore.setState({ sessions: [{ ...session, backend: 'claude' }], syncSelectedSession: async () => {} })
+    let posts = 0
+    client.runQueuedNow = async () => { posts++; return { ok: true } }
+    const run = useAppStore.getState().runQueuedNow(session.id, first.queued_id, 0)
+    emit(event('turn_steered', {
+      queued_id: first.queued_id, backend: 'claude', run_id: 'run', native_steer: true,
+      native_followup: true, provider_user_authored: true, provider_message_id: 'msg', prompt: first.prompt,
+    }))
+    assert.equal(await run, true)
+    assert.equal(posts, 0)
+    assert.deepEqual(queuedIds(), [])
+  })
 
   await test('a delayed timeline page cannot resurrect a message admitted by the live stream', async () => {
     reset()
@@ -351,6 +447,9 @@ try {
   client.stream = original.stream
   client.updateQueued = original.update
   client.runQueuedNow = original.run
+  client.sendTurn = original.send
+  client.removeQueued = original.remove
+  client.moveQueued = original.move
   globalThis.fetch = original.fetch
   useAppStore.setState({ connected: false, markRead: original.markRead, refreshSessions: original.refreshSessions, syncSelectedSession: original.sync })
 }

@@ -110,6 +110,28 @@ choices follow the server catalog, and changing OpenCode permissions starts a
 new native context while preserving the displayed chat history. Unsupported
 Gemini fork and provider-reload controls are not offered.
 
+With a physical keyboard on iOS, use **⌘P** to search the current server's
+chats by title, folder or path. Use **↑** and **↓** to highlight a match,
+**Return** to open it, or **Esc** to cancel. **⌥⌘←/→** moves between chat
+tabs in the current workspace. **⌃⌘←/→** cycles through workspaces and
+returns to the last available chat you used in each one.
+
+In the main or side message box, **Return** sends and **Shift+Return**
+inserts a new line. The on-screen keyboard's Return key inserts a new line.
+
+While Codex is running, **Send** and hardware Return steer the current
+turn on supported servers. Choose **Queue** (the numbered list) to wait for
+the next turn. While Claude is running, **Send** passes the follow-up to
+Claude without stopping its current work. A waiting message stays visible
+until Claude takes it. You can choose **Send now** or remove it from the queue.
+On older servers, ordinary follow-ups go into the queue.
+
+Tap a supported attachment in the draft to review it, then close the viewer
+to keep writing. You can also send just a file. If the server rejects a send,
+the text and files stay with the originating chat. On servers that support
+native follow-ups, retrying an unchanged message uses the original request ID
+to avoid duplicate delivery after a lost response.
+
 On the iPhone Duo’s front display and fully open inner display, the chat tools
 sit in the margin beside the conversation. On the front display the margin
 is on the right in portrait and follows the status corner when rotated.

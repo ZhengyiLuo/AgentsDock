@@ -27,7 +27,7 @@ test('composer async callbacks carry and revalidate profile generation and sessi
   const source = component('Composer')
   assert.match(source, /client\.isValidated/)
   assert.match(source, /beginTurnAdmission\(sessionId\)/)
-  assert.match(source, /sendPrompt\(steer, profileGeneration, sessionId, \{[\s\S]*?admissionToken,[\s\S]*?\}\)/)
+  assert.match(source, /sendPrompt\(action === 'send-now', profileGeneration, sessionId, \{[\s\S]*?admissionToken,[\s\S]*?\}\)/)
   assert.match(source, /endTurnAdmission\(sessionId, admissionToken\)/)
   assert.match(source, /const admittedDraft = consumeComposer \? currentDraft : undefined/)
   assert.match(source, /const admittedFiles = consumeComposer \? currentUploads : undefined/)

@@ -5,6 +5,9 @@ export const StatusBar = 'StatusBar'
 export const SafeAreaProvider = 'SafeAreaProvider'
 export const SafeAreaView = 'SafeAreaView'
 export const LayoutGeometryObserver = 'LayoutGeometryObserver'
+export const ChatKeyboardShortcuts = 'ChatKeyboardShortcuts'
+export const ChatNavigationKeys = 'ChatNavigationKeys'
+export const ChatSwitcherKeys = 'ChatSwitcherKeys'
 export const useSafeAreaInsets = () => ({ top: 0, right: 0, bottom: 0, left: 0 })
 export const Svg = 'Svg'
 export default Svg

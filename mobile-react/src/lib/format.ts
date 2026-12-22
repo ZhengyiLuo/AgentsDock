@@ -37,7 +37,7 @@ export function normalizeServerURL(value: string): string {
 }
 
 export function messageText(event: Event): string {
-  const inputEvent = event.type === 'turn_started' || event.type === 'turn_queued' || event.type === 'turn_queue_run_now'
+  const inputEvent = event.type === 'turn_started' || event.type === 'turn_steered' || event.type === 'turn_queued' || event.type === 'turn_queue_run_now'
   const raw = inputEvent && event.display_prompt != null
     ? event.display_prompt
     : event.result_text ?? event.text ?? event.prompt ?? event.message ?? event.error ?? event.output ?? ''

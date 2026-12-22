@@ -1,7 +1,7 @@
 import type { AgentFile, Event } from '../types'
 import { messageText } from './format'
 import { foldMarkdownSource } from './math'
-import { isQueuedTurnAdmission } from './queue-admission'
+import { isAcceptedNativeInput, isQueuedTurnAdmission } from './queue-admission'
 import { importedCrossChatDelivery, type ImportedCrossChatDelivery } from './imported-cross-chat-delivery'
 
 export type TimelineRow = MessageRow | TraceRow | ProgressRow | MediaRow | SystemRow | JobRow
@@ -231,6 +231,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
   const filesById = new Map(knownFiles.map(file => [file.id, file]))
   const items: Array<Turn | SystemRow | JobRow> = []
   const turns = new Map<string, Turn>()
+  const nativeInputs = new Set<string>()
   const jobRows = new Map<string, JobRow>()
   const jobAssignments = jobProjectionAssignments(events)
   const jobTitles = new Map<string, string>()
@@ -463,6 +464,29 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
       items.push({ kind: 'system', key: `event:${event.id}`, seq: event.seq, event })
       continue
     }
+    if (event.type === 'turn_steered') {
+      if (!isAcceptedNativeInput(event)) continue
+      // The provider is still running. Start a display segment for this input
+      // so later replies and tool events appear below it, even on cold reopen.
+      const runId = event.run_id!
+      const key = `turn:${runId}:input:${event.queued_id || event.provider_message_id || event.id}`
+      if (nativeInputs.has(key)) continue
+      nativeInputs.add(key)
+      const prior = turns.get(runId)
+      if (prior) {
+        prior.finishedAt ||= event.ts
+        prior.finishedSeq ||= event.seq - 1
+      }
+      const segment = createTurn(event, key)
+      turns.set(runId, segment)
+      if (!jobAssignments.has(event)) active = segment
+      if (messageText(event).trim() || event.file_ids?.length) segment.user = event
+      for (const id of new Set(event.file_ids ?? [])) {
+        const file = filesById.get(id)
+        if (file && (!file.session_id || file.session_id === event.session_id)) segment.files.push(file)
+      }
+      continue
+    }
     const jobAssignment = jobAssignments.get(event)
     if (jobAssignment) {
       const { jobId, groupKey } = jobAssignment
@@ -585,6 +609,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
           if (
             'kind' in item
             || !item.user?.file_ids?.includes(file.id)
+            || (file.session_id && file.session_id !== item.user.session_id)
             || item.files.some(value => value.id === file.id)
           ) continue
           item.files.push(file)

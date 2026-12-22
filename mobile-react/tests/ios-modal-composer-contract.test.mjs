@@ -46,7 +46,7 @@ test('composer keeps auxiliary content scrollable above a pinned toolbar and pre
   assert.match(composer, /<View style=\{styles\.queueList\}>/)
   assert.match(composer, /style=\{\[styles\.composer/)
   assert.ok(composer.indexOf('testID="composer-auxiliary-scroll"') < composer.indexOf('style={[styles.composer'))
-  assert.match(chatScreen, /<Composer inlineSideChat=\{paneSize != null\}/)
+  assert.match(chatScreen, /<Composer\b[^>]*\binlineSideChat=\{paneSize != null\}/)
   assert.match(composer, /const intrinsicDraft = inlineSideChat && Platform\.OS === 'ios' && draft\.length > 0/)
   assert.match(composer, /height: intrinsicDraft \? undefined : displayedInputHeight, maxHeight: viewportLimits\.inputMaxHeight/)
   assert.match(composer, /if \(!text\.length\) setInputHeight\(COMPOSER_INPUT_MIN_HEIGHT\)/)
@@ -55,9 +55,9 @@ test('composer keeps auxiliary content scrollable above a pinned toolbar and pre
 
 test('iOS composer corrects the app safe-area coordinate space without fallible automatic measurement', () => {
   assert.match(app, /edges=\{\['top', 'left', 'right'\]\}/)
-  assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
-  assert.match(chatScreen, /keyboardVerticalOffset=\{Platform\.OS === 'ios' \? insets\.top \+ viewportTop : 0\}/)
-  assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
+  assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \|\| Platform\.OS === 'android' \? 'padding' : undefined\}/)
+  assert.match(chatScreen, /keyboardVerticalOffset=\{insets\.top \+ viewportTop\}/)
+  assert.doesNotMatch(chatScreen, /automaticOffset=/)
   assert.match(composerStyles, /toolbar: \{ minHeight: 48, flexShrink: 0/)
   assert.match(composerToolbarLayout, /COMPOSER_COMPACT_TOOLBAR_HEIGHT = 44/)
   assert.match(composerStyles, /toolbarCompact: \{ minHeight: COMPOSER_COMPACT_TOOLBAR_HEIGHT/)

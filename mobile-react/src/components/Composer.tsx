@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -20,7 +20,8 @@ import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
 import { useShallow } from 'zustand/react/shallow'
 import { MenuView, type MenuAction } from '@expo/ui/community/menu'
-import { AlertCircle, Check, ChevronDown, CornerDownRight, File as FileIcon, Mail, MessageCircleMore, MessageSquareShare, MessageSquareText, MoreHorizontal, Paperclip, Search, Send, Square, Trash2, Video as VideoIcon, X } from 'lucide-react-native'
+import { ChatKeyboardShortcuts } from '../../modules/agentsdock-layout-geometry/src'
+import { AlertCircle, Check, ChevronDown, CornerDownRight, File as FileIcon, ListOrdered, Mail, MessageCircleMore, MessageSquareShare, MessageSquareText, MoreHorizontal, Paperclip, Search, Send, Square, Trash2, Video as VideoIcon, X } from 'lucide-react-native'
 import { client, useAppStore } from '../store/useAppStore'
 import { useLanguageStore } from '../store/useLanguageStore'
 import { translate } from '../i18n'
@@ -36,6 +37,8 @@ import { fullscreenModalPadding } from '../lib/fullscreen-modal-layout'
 import { isAsyncQueuedChatMessage, isCrossChatDeliveryQueuedTurn, isQueuedTurnStarting, isUserQueuedTurn, isVisibleQueuedTurn, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier } from '../lib/queue'
 import { isImageUpload, isVideoUpload, mediaAssetsToUploads } from '../lib/uploads'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
+import { mobileFileViewerKind } from '../lib/file-viewer'
+import { useFileViewer } from './file-viewer/FileViewerContext'
 import { sideChatSupported } from '../lib/side-chat'
 import { awaitCodexPermissionUpdates } from '../lib/codex-permission-updates'
 import { awaitClaudePermissionUpdates } from '../lib/claude-permission-updates'
@@ -113,7 +116,7 @@ type AttachmentImageSource = { uri: string; headers?: Record<string, string> }
 type ComposerSelection = { start: number; end: number }
 type ComposerMentionTrigger = ChatMentionTrigger | TeamMentionTrigger
 
-export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat, onInspectGoal, onSendStart }: { sessionId: string; keyboardVisible: boolean; inlineSideChat?: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void; onInspectGoal?: () => void; onSendStart?: () => void }) {
+export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideChat = false, availableWidth, availableHeight, viewportHeight, onSent, onOpenMcp, onSideChat, onInspectGoal, onSendStart }: { sessionId: string; composerRef?: Ref<{ focus: () => void }>; keyboardVisible: boolean; inlineSideChat?: boolean; availableWidth?: number; availableHeight?: number; viewportHeight?: number; onSent: () => void; onOpenMcp: () => void; onSideChat?: () => void; onInspectGoal?: () => void; onSendStart?: () => void }) {
   const welcome = isWelcomeSession(sessionId)
   const colors = usePalette()
   const locale = useLanguageStore(state => state.locale)
@@ -152,6 +155,11 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
   const model = sourceSession?.model
   const effort = sourceSession?.effort
   const active = useAppStore(state => state.activeSessionIds.has(sessionId))
+  const deliveryMode = active && backend === 'codex' && health?.capabilities?.codex_turn_steer_v1?.available === true
+    ? 'steer' : active && backend === 'claude' && health?.capabilities?.claude_turn_followup_v1?.available === true
+      ? 'followup' : undefined
+  const primaryQueues = active && !deliveryMode
+  const alternateAction = deliveryMode === 'steer' ? 'queue' : 'send-now'
   const activeProfileId = useAppStore(state => state.activeProfileId)
   const profileGeneration = useAppStore(state => state.profileGeneration)
   const connected = useAppStore(state => state.connected)
@@ -195,6 +203,7 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
   const [composerWidth, setComposerWidth] = useState(0)
   const [leadingActionsWidth, setLeadingActionsWidth] = useState(0)
   const inputRef = useRef<TextInput>(null)
+  useImperativeHandle(composerRef, () => ({ focus: () => inputRef.current?.focus() }), [])
   const draftRef = useRef(draft)
   const referencesRef = useRef<ChatReference[]>(references)
   const teamReferencesRef = useRef<TeamReference[]>(teamReferences)
@@ -504,7 +513,7 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
     discoverMention(trigger)
   }, [discoverMention])
 
-  const send = async (steer = false, promptOverride?: string, consumeComposer = true) => {
+  const send = async (action: 'send' | 'queue' | 'send-now', promptOverride?: string, consumeComposer = true) => {
     if (welcome) {
       if (!consumeComposer) return
       const text = (useAppStore.getState().drafts[sessionId] ?? draftRef.current).trim()
@@ -617,7 +626,11 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
       }
       const unsubscribeConsumption = consumeComposer ? useAppStore.subscribe(clearConsumedInput) : () => {}
       try {
-        const request = sendPrompt(steer, profileGeneration, sessionId, {
+        // Native follow-ups go in the original submission. Only an explicit
+        // Send now may promote a queue item or interrupt the active provider.
+        const request = sendPrompt(action === 'send-now', profileGeneration, sessionId, {
+          deliveryMode: action === 'send' && consumeComposer ? deliveryMode : undefined,
+          queueOnly: action === 'queue',
           promptOverride,
           consumeComposer,
           admissionToken,
@@ -638,6 +651,9 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
     } finally {
       useAppStore.getState().endTurnAdmission(sessionId, admissionToken)
     }
+  }
+  const submitMessage = () => {
+    if (!effectiveSendDisabled) void send('send')
   }
   const pickFiles = async () => {
     if (attachmentDisabled || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
@@ -773,7 +789,7 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
       const prefix = 'quick-message:'
       if (!event.nativeEvent.event.startsWith(prefix)) return
       const phrase = QUICK_MESSAGES[Number(event.nativeEvent.event.slice(prefix.length))]
-      if (phrase) void send(false, translate(phrase, locale), false)
+      if (phrase) void send('send', translate(phrase, locale), false)
     }}
     style={styles.quickMessagesMenu}
   >
@@ -981,26 +997,28 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
           }}
           onError={() => { if (activePasteOwner.current === pasteOwner) nativePasteBatch.current.failed = true }}
         >
-          <MentionTextInput
-            ref={inputRef}
-            chatReferences={references}
-            teamReferences={teamReferences}
-            sourceSessionId={sessionId}
-            testID="chat-composer-input"
-            accessibilityLabel="Message"
-            value={draft}
-            onChangeText={updateComposerDraft}
-            onSelectionChange={handleSelectionChange}
-            onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
-            placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : active ? 'Queue a follow-up…' : 'Message'}
-            placeholderTextColor={colors.muted}
-            multiline
-            editable={!switching && !admissionPreflight}
-            textAlignVertical="top"
-            scrollEnabled
-            autoCorrect
-            style={[styles.input, { color: colors.text, height: intrinsicDraft ? undefined : displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
-          />
+          <ChatKeyboardShortcuts onSubmit={submitMessage}>
+            <MentionTextInput
+              ref={inputRef}
+              chatReferences={references}
+              teamReferences={teamReferences}
+              sourceSessionId={sessionId}
+              testID="chat-composer-input"
+              accessibilityLabel="Message"
+              value={draft}
+              onChangeText={updateComposerDraft}
+              onSelectionChange={handleSelectionChange}
+              onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
+              placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : primaryQueues ? 'Queue a follow-up…' : active ? 'Send a follow-up…' : 'Message'}
+              placeholderTextColor={colors.muted}
+              multiline
+              editable={!switching && !admissionPreflight}
+              textAlignVertical="top"
+              scrollEnabled
+              autoCorrect
+              style={[styles.input, { color: colors.text, height: intrinsicDraft ? undefined : displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
+            />
+          </ChatKeyboardShortcuts>
         </ComposerImagePaste>
         <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
           {/* Bound the labeled row to the space left by the pinned actions so the model pill can shrink.
@@ -1048,20 +1066,25 @@ export function Composer({ sessionId, keyboardVisible, inlineSideChat = false, a
           </Pressable> : null}
           {active && hasReadyContent && !mcpCommand ? <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Steer current turn"
+            accessibilityLabel={alternateAction === 'queue' ? 'Queue message' : 'Send now'}
             accessibilityState={{ disabled: sendDisabled, busy: sending || admitting }}
-            testID="chat-send-now"
+            testID={alternateAction === 'queue' ? 'chat-queue' : 'chat-send-now'}
             disabled={sendDisabled}
-            onPress={() => void send(true)}
+            onPress={() => void send(alternateAction)}
             style={({ pressed }) => [styles.steer, compactToolbar && styles.steerCompact, { opacity: sendDisabled || pressed ? 0.45 : 1 }]}
-          >{sending || admitting ? <ActivityIndicator size="small" color={colors.blue} /> : <CornerDownRight size={compactToolbar ? 17 : 13} color={colors.blue} />}{!compactToolbar ? <Text style={{ color: colors.blue, fontSize: 11, fontWeight: '700' }} localize>Steer</Text> : null}</Pressable> : null}
+          >
+            {alternateAction === 'queue'
+              ? <ListOrdered size={compactToolbar ? 19 : 15} color={colors.blue} />
+              : <CornerDownRight size={compactToolbar ? 17 : 13} color={colors.blue} />}
+            {!compactToolbar ? <Text style={{ color: colors.blue, fontSize: 11, fontWeight: '700' }} localize>{alternateAction === 'queue' ? 'Queue' : 'Send now'}</Text> : null}
+          </Pressable> : null}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={mcpCommand ? mcpCommandLabel : active ? 'Queue message' : 'Send message'}
+            accessibilityLabel={mcpCommand ? mcpCommandLabel : primaryQueues ? 'Queue message' : deliveryMode === 'steer' ? 'Steer current turn' : 'Send message'}
             accessibilityState={{ disabled: effectiveSendDisabled || !hasReadyContent, busy: effectiveSendBusy }}
             testID="chat-send"
             disabled={effectiveSendDisabled || !hasReadyContent}
-            onPress={() => void send(false)}
+            onPress={submitMessage}
             style={({ pressed }) => [styles.send, { opacity: effectiveSendDisabled || pressed ? 0.6 : 1 }]}
           >
             <View style={[styles.sendFace, { backgroundColor: !effectiveSendDisabled && hasReadyContent ? colors.blue : colors.raised }]}>{effectiveSendBusy ? <ActivityIndicator size="small" color={!effectiveSendDisabled && hasReadyContent ? 'white' : colors.muted} /> : <Send size={17} color={!effectiveSendDisabled && hasReadyContent ? 'white' : colors.muted} />}</View>
@@ -1411,6 +1434,11 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
 }) {
   const colors = usePalette()
   const rowStyle = [styles.upload, compact && styles.uploadCompact]
+  const { openArtifacts } = useFileViewer()
+  const profileId = useAppStore(state => state.activeProfileId)
+  const generation = useAppStore(state => state.profileGeneration)
+  const previewable = uploads.filter(file => (!file.session_id || file.session_id === sessionId)
+    && mobileFileViewerKind(file.filename, file.content_type) !== 'unsupported')
   const identityStyle = [styles.uploadIdentity, compact && styles.uploadIdentityCompact]
   const thumbnailStyle = [styles.fileIconWell, compact && styles.fileIconCompact]
   return <ScrollView
@@ -1426,9 +1454,19 @@ function AttachmentShelf({ sessionId, uploads, pending, failed, connectionReady,
       const video = isVideo(file)
       // fileURL/authHeaders intentionally assert a validated connection, so
       // never evaluate them while the app is offline or switching servers.
-      const source = image && connectionReady ? { uri: client.fileURL(sessionId, file.id), headers: client.authHeaders() } : null
+      const canPreview = connectionReady && previewable.includes(file)
+      const source = image && canPreview ? { uri: client.fileURL(sessionId, file.id), headers: client.authHeaders() } : null
       return <View key={`ready:${file.id}`} testID={`attachment-ready-${file.id}`} style={[rowStyle, { backgroundColor: colors.raised, borderColor: colors.border }]}>
-        <Pressable disabled={!source} accessibilityRole={source ? 'button' : undefined} accessibilityLabel={source ? `Preview ${file.filename}` : file.filename} onPress={() => source && onPreview(file.filename, source)} style={identityStyle}>
+        <Pressable testID={`attachment-preview-${file.id}`}
+          disabled={!canPreview}
+          accessibilityRole={canPreview ? 'button' : undefined}
+          accessibilityLabel={canPreview ? `Preview ${file.filename}` : file.filename}
+          onPress={() => {
+            if (!canPreview || !remoteComposerScopeIsCurrent(profileId, generation, sessionId)) return
+            if (source) return onPreview(file.filename, source)
+            openArtifacts({ sessionId, files: previewable, initialId: file.id, ownerKey: `draft:${sessionId}` })
+            requestAnimationFrame(dismissAppKeyboard)
+          }} style={identityStyle}>
           <View style={[thumbnailStyle, { backgroundColor: colors.surface }]}>{source ? <Image source={source} contentFit="cover" style={StyleSheet.absoluteFill} transition={120} /> : video ? <VideoIcon size={21} color={colors.muted} strokeWidth={1.8} /> : <FileIcon size={21} color={colors.muted} strokeWidth={1.8} />}</View>
           <View style={styles.uploadText}><Text style={[styles.uploadName, { color: colors.text }]} numberOfLines={1}>{file.filename}</Text><Text style={[styles.uploadMeta, { color: colors.muted }]} numberOfLines={1}>{formatBytes(file.size) || (image ? 'Photo ready' : video ? 'Video ready' : 'File ready')}</Text></View>
         </Pressable>
@@ -1541,7 +1579,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
     )
   }, [health, requestReplySupportedForSource, supportedTargetBackends])
   const beginEdit = (turn: QueuedTurn, references?: ChatReference[]) => {
-    if (actionInFlight.current || !actionScopeCurrent()) return
+    if (turn.claude_followup_pending || actionInFlight.current || !actionScopeCurrent()) return
     const text = turn.display_prompt || turn.prompt
     const nextReferences = references ?? parseStoredChatReferences(turn.chat_references, text, sessionId)
     const nextTeamReferences = validTeamReferences(text, turn.team_references ?? [])
@@ -1809,11 +1847,16 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       <MoreHorizontal size={18} color={disabled ? colors.subtle : colors.muted} />
     </View>
     if (disabled) return trigger
-    const actions: MenuAction[] = [
+    // Older Android Expo hosts crash when a menu item requests a custom tint.
+    const removeAction: MenuAction = {
+      id: 'remove', title: translate('Remove from queue', locale),
+      ...(Platform.OS === 'ios' ? { image: 'trash', attributes: { destructive: true } } : {}),
+    }
+    const actions: MenuAction[] = turn.claude_followup_pending ? [removeAction] : [
       { id: 'edit', title: translate('Edit queued message', locale), image: 'pencil' },
       { id: 'up', title: translate('Move up', locale), image: 'arrow.up', attributes: { disabled: index === 0 || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'up') } },
       { id: 'down', title: translate('Move down', locale), image: 'arrow.down', attributes: { disabled: index === turns.length - 1 || queuedMoveCrossesDeliveryBarrier(allTurns, turn.queued_id, 'down') } },
-      { id: 'remove', title: translate('Remove from queue', locale), image: 'trash', attributes: { destructive: true } },
+      removeAction,
     ]
     return <MenuView testID={`queued-more-${turn.queued_id}`} actions={actions} style={styles.queueMore} onPressAction={({ nativeEvent: { event } }) => {
       if (!actionScopeCurrent() || editingQueuedIdRef.current || actionInFlight.current) return
@@ -1822,7 +1865,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
       const visible = queue.filter(isVisibleQueuedTurn)
       const position = visible.findIndex(item => item.queued_id === turn.queued_id)
       const current = visible[position]
-      if (!current || !isUserQueuedTurn(current) || isQueuedTurnStarting(current)) return
+      if (!current || (current.claude_followup_pending && event !== 'remove') || !isUserQueuedTurn(current) || isQueuedTurnStarting(current)) return
       if (queue.some(item => state.pendingQueuedRunIds.has(item.queued_id) || state.skippingQueuedDeliveryIds?.has(`${sessionId}:${item.queued_id}`))) return
       if (event === 'edit') {
         beginEdit(current)
@@ -1846,7 +1889,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         onPress={() => setFolded(!folded)} style={({ pressed }) => [styles.queueDisclosure, { opacity: pressed ? 0.68 : 1 }]}>
         <ChevronDown size={15} color={colors.muted} style={{ transform: [{ rotate: folded ? '-90deg' : '0deg' }] }} />
         <View style={styles.queueSummary}>
-          <Text numberOfLines={1} style={[styles.queueLabel, { color: colors.muted }]}>{translate('Queued {count}', locale, { count: turns.length })}{folded && first.paused && !confirming(first) ? ` · ${translate(first.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed. Check the chat.' : first.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused', locale)}` : ''}</Text>
+          <Text numberOfLines={1} style={[styles.queueLabel, { color: colors.muted }]}>{folded && first.claude_followup_pending ? translate('Waiting for Claude', locale) : translate('Queued {count}', locale, { count: turns.length })}{folded && first.paused && !confirming(first) ? ` · ${translate(first.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed. Check the chat.' : first.pause_reason === 'stopped' ? 'Paused after Stop' : 'Paused', locale)}` : ''}</Text>
           {folded ? <Text testID="queued-folded-preview" numberOfLines={1}
             style={[styles.queueText, { color: isAsyncQueuedChatMessage(first) ? colors.crossChatText : colors.text }]}>
             {preview(first)}
@@ -1863,11 +1906,11 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         const sender = turn.source_title?.trim() || sourceTitles[turn.source_session_id ?? ''] || 'Unknown agent'
         const canSkip = Boolean(queuedDeliverySkipIdentity(turn, health))
         const starting = isQueuedTurnStarting(turn)
-        const inProgress = confirming(turn) || starting
+        const inProgress = confirming(turn) || starting || turn.claude_followup_pending
         // Retain the original caption line through receipt and promotion, but
         // let the primary button own progress for rows that never had a pause.
         const wasPaused = originalRow?.queued_id === turn.queued_id && originalRow.paused
-        let pausedLabel: string | null = null
+        let pausedLabel: string | null = turn.claude_followup_pending ? 'Waiting for Claude' : null
         if (inProgress && wasPaused) pausedLabel = starting ? 'Waiting to start…' : 'Waiting for provider confirmation…'
         if (!inProgress && turn.paused) {
           pausedLabel = turn.pause_reason === 'delivery_uncertain' ? 'Delivery unconfirmed. Check the chat.'
@@ -1884,7 +1927,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
         const queueRowStyle = agentMessage
           ? { backgroundColor: colors.crossChat, borderColor: colors.crossChatBorder, borderStartWidth: 3, borderStartColor: colors.crossChatLink }
           : { backgroundColor: colors.surface, borderColor: colors.border }
-        const promptDisabled = crossChatDelivery || starting || networkDisabled || queueBusy
+        const promptDisabled = crossChatDelivery || turn.claude_followup_pending === true || starting || networkDisabled || queueBusy
         return <View key={turn.queued_id} testID={`queued-row-${turn.queued_id}`} style={[styles.queueRow, queueRowStyle]}>
           <View style={editing !== turn.queued_id && !crossChatDelivery ? styles.queueLine : undefined}>
           {index === 0 && inlineDisclosure ? <Pressable testID="queued-shelf-toggle" accessibilityRole="button"
@@ -1934,9 +1977,9 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
               onSelect={target => chooseQueuedTarget(turn.queued_id, target)}
               onClose={() => setEditMention(null)} onDidDismiss={() => {}}
             /> : null}
-          </> : <Pressable accessibilityRole={crossChatDelivery ? undefined : 'button'}
-            accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : 'Edit queued message'}
-            accessibilityValue={deliveryWarning(turn) ? { text: accessiblePreview(turn) } : undefined}
+          </> : <Pressable accessibilityRole={crossChatDelivery || turn.claude_followup_pending ? undefined : 'button'}
+            accessibilityLabel={agentMessage ? `${sender}: ${turnText}` : crossChatDelivery ? 'Incoming cross-chat delivery' : turn.claude_followup_pending ? translate('Waiting for Claude', locale) : 'Edit queued message'}
+            accessibilityValue={turn.claude_followup_pending || deliveryWarning(turn) ? { text: accessiblePreview(turn) } : undefined}
             accessibilityState={{ disabled: promptDisabled }} disabled={promptDisabled} style={styles.queuePrompt}
             onPress={() => { if (remoteComposerScopeIsCurrent(profileId, profileGeneration, sessionId)) beginEdit(turn) }}>
             {agentMessage ? <Text style={{ ...typography.label, color: colors.crossChatLink, fontWeight: '700' }}>{sender}</Text> : null}
@@ -1952,7 +1995,7 @@ export function QueueShelf({ sessionId, profileId, profileGeneration, networkDis
           </Pressable>}
           {editing !== turn.queued_id && !crossChatDelivery ? <>{runButton(turn)}{moreActions(turn, index)}</> : null}
           </View>
-          {!crossChatDelivery && fallbackReferences.length ? <ChatReferenceShelf
+          {!crossChatDelivery && !turn.claude_followup_pending && fallbackReferences.length ? <ChatReferenceShelf
             references={fallbackReferences}
             referenceSupported={referenceSupported}
             onChangeAction={reference => chooseQueuedAction(turn, reference, rowReferences)}

@@ -113,19 +113,24 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     return 'agentsdock:workspace-' + kind + ':' + JSON.stringify([profileId, profile && profileNamespace(profile), id])
   }
 
-  function openMember(workspace: Workspace, sessionId: string) {
+  function openChat(sessionId: string, onOpen = onOpenChat, workspace?: Workspace) {
     const state = useAppStore.getState()
-    if (!isCurrent() || !workspaceChatIds(workspace).includes(sessionId) || !state.sessions.some(item => item.id === sessionId)) return
+    if (!isCurrent() || !state.sessions.some(item => item.id === sessionId)) return
+    if (workspace && !workspaceChatIds(workspace).includes(sessionId)) return
     // selectSession publishes the selected chat synchronously, before its
     // timeline hydration completes. Go through the same path as Chats.
     if (state.selectedSessionId !== sessionId) void state.selectSession(sessionId, generation)
     if (useAppStore.getState().selectedSessionId !== sessionId) return
-    setFocus({ scope, id: workspace.id })
+    if (workspace) setFocus({ scope, id: workspace.id })
     setPage(null)
-    onOpenChat()
+    onOpen()
   }
 
-  async function openWorkspace(workspace: Workspace) {
+  function openMember(workspace: Workspace, sessionId: string) {
+    openChat(sessionId, onOpenChat, workspace)
+  }
+
+  async function openWorkspace(workspace: Workspace, onOpen = onOpenChat) {
     if (!isCurrent()) return
     if (workspace.id === active?.id) {
       setPage(null)
@@ -141,21 +146,33 @@ export function useChatWorkspaceNavigation(onOpenChat: () => void) {
     const sessions = useAppStore.getState().sessions
     const visible = ids.filter(id => sessions.some(session => session.id === id))
     const sessionId = lastChat && visible.includes(lastChat) ? lastChat : visible[0]
-    if (sessionId) openMember(current, sessionId)
+    if (sessionId) openChat(sessionId, onOpen, current)
   }
 
-  function step(direction: number) {
-    if (!active || index < 0) return
-    const sessions = useAppStore.getState().sessions
-    for (let i = index + direction; i >= 0 && i < members.length; i += direction) {
+  function step(direction: number, onOpen = onOpenChat) {
+    const { sessions, selectedSessionId } = useAppStore.getState()
+    const start = selectedSessionId ? members.indexOf(selectedSessionId) : -1
+    if (!active || start < 0 || !direction) return
+    for (let i = start + direction; i >= 0 && i < members.length; i += direction) {
       if (sessions.some(session => session.id === members[i])) {
-        openMember(active, members[i])
+        openChat(members[i], onOpen, active)
         return
       }
     }
   }
 
-  return { catalog, active, activeName, members, tabs, index, page, setPage, openWorkspace, openMember, step }
+  function cycleWorkspace(direction: -1 | 1, onOpen = onOpenChat) {
+    const groups = latest.current
+    const start = groups.findIndex(item => item.id === activeId)
+    if (start < 0 || groups.length < 2 || !isCurrent()) return
+    const available = new Set(useAppStore.getState().sessions.map(session => session.id))
+    for (let offset = 1; offset < groups.length; offset++) {
+      const next = groups[(start + direction * offset + groups.length) % groups.length]
+      if (workspaceChatIds(next).some(id => available.has(id))) return openWorkspace(next, onOpen)
+    }
+  }
+
+  return { catalog, active, activeName, members, tabs, index, page, setPage, openWorkspace, openMember, openChat, step, cycleWorkspace }
 }
 
 export type ChatWorkspaceNavigation = ReturnType<typeof useChatWorkspaceNavigation>

@@ -83,7 +83,7 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
       {visibleSyncError || sessionDetail ? <Text style={[styles.subtitle, { color: visibleSyncError ? colors.orange : colors.muted }]} numberOfLines={1}>{visibleSyncError || sessionDetail}</Text> : null}
     </View>}
   </>
-  const actions = <>
+  const tools = <>
     <WorkspaceChatActionSlot slot="tools">
       {inRail ? <>
         <RailTool icon={RefreshCw} label="Refresh" accessibilityLabel="Refresh" testID="chat-refresh" onPress={() => void retryConnection()} />
@@ -96,6 +96,8 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
       </>}
     </WorkspaceChatActionSlot>
     {inlineInspectorAvailable && !workspace ? <IconButton icon={PanelRight} onPress={onToggleInspector} label="Toggle details" /> : null}
+  </>
+  const indicators = <>
     <CodexContextIndicator onInspect={onInspectCodexControls} />
     <ClaudeContextIndicator />
     <CodexStatusButton compact={dense} onInspect={onInspectCodexControls} />
@@ -105,6 +107,7 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
       {!dense && !inRail ? <Ellipsis size={14} color={colors.muted} /> : null}
     </Pressable></WorkspaceChatActionSlot>
   </>
+  const actions = <>{tools}{indicators}</>
   if (workspace) {
     const renderMenu: ProviderMenuTrigger = (openProvider, providerStatus) => {
       const items: WorkspaceMenuItem[] = []
@@ -142,11 +145,19 @@ export function ChatHeader({ sessionId, workspace, onOpenChatWorkspaces, compact
     </>
   }
   const surface = { backgroundColor: colors.background, borderColor: colors.border }
+  if (condensed && contentWidth != null && contentWidth < 440) {
+    return <View style={[styles.root, styles.stacked, surface]}>
+      <View style={styles.controlRow}>{navigation}{tools}</View>
+      <View testID="chat-status-row" style={styles.controlRow}>{indicators}</View>
+    </View>
+  }
   return <View style={[styles.root, condensed && styles.condensed, surface]}>{navigation}{actions}</View>
 }
 
 const styles = StyleSheet.create({
   condensed: { minHeight: 56, gap: 2 },
+  stacked: { flexDirection: 'column', alignItems: 'stretch', gap: 2 },
+  controlRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.xs },
   condensedTitle: { fontSize: 15 },
   titleButton: { minHeight: 44, justifyContent: 'center' },
   workspaceLink: { flexDirection: 'row', alignItems: 'center', gap: 3 },
@@ -156,7 +167,7 @@ const styles = StyleSheet.create({
   titleWrap: { flex: 1, minWidth: 0, paddingLeft: spacing.xs }, title: { ...typography.title, fontWeight: '600' }, subtitle: { ...typography.caption, marginTop: spacing.xs },
   online: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, flexShrink: 0 },
   onlineRail: { flexDirection: 'column', alignSelf: 'stretch', paddingHorizontal: 2, paddingVertical: 4, gap: 3 },
-  onlineCompact: { minWidth: 60, paddingHorizontal: spacing.sm },
+  onlineCompact: { minWidth: 78, paddingHorizontal: spacing.sm },
   statusLabel: { ...typography.caption, fontWeight: '600', flexShrink: 0 },
   dot: { width: 9, height: 9, borderRadius: radius.round, flexShrink: 0 },
   spinner: { width: 20, height: 20, flexShrink: 0 },

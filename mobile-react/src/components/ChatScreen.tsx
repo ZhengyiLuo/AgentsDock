@@ -33,7 +33,7 @@ import { COMPOSER_SHELL_PADDING, isCompactComposerToolbar } from '../lib/compose
 // or its own subscriptions should render the transcript during those frames.
 const ChatTimeline = memo(Timeline)
 
-export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspace, onOpenChatWorkspaces, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; timelineRef?: Ref<TimelineHandle>; workspaceSheetOpen?: boolean; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
+export function ChatScreen({ sessionId, composerRef, timelineRef, workspaceSheetOpen, workspace, onOpenChatWorkspaces, compact, contentWidth, viewportHeight, viewportTop = 0, bottomSafeArea, sidebarVisible, onToggleSidebar, inlineInspectorAvailable, onBack, onOptions, onSearch, onToggleInspector, onReview, onSetupServer, onOpenMcp }: { sessionId: string; composerRef?: Ref<{ focus: () => void }>; timelineRef?: Ref<TimelineHandle>; workspaceSheetOpen?: boolean; workspace?: WorkspaceHeaderActions; onOpenChatWorkspaces?: () => void; compact: boolean; contentWidth?: number; viewportHeight?: number; viewportTop?: number; bottomSafeArea?: number; sidebarVisible?: boolean; onToggleSidebar?: () => void; inlineInspectorAvailable: boolean; onBack: () => void; onOptions: () => void; onSearch: () => void; onToggleInspector: () => void; onReview: (runId: string) => void; onSetupServer: () => void; onOpenMcp: () => void }) {
   const colors = usePalette()
   const insets = useSafeAreaInsets()
   const { openWorkspace } = useFileViewer()
@@ -185,7 +185,7 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
           scrollEnabled={composerBodyHeight != null && composerBodyHeight < 124}
           keyboardShouldPersistTaps="handled" nestedScrollEnabled bounces={false}
         >
-          <Composer inlineSideChat={paneSize != null} onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
+          <Composer composerRef={composerRef} inlineSideChat={paneSize != null} onInspectGoal={inspectCodexControls} onSendStart={beginSend} sessionId={sessionId} keyboardVisible={composerKeyboardConstrained} availableWidth={bodySize?.width ?? mainWidth} availableHeight={composerBodyHeight} viewportHeight={viewportHeight} onSent={() => setScrollRequest(value => value + 1)} onOpenMcp={onOpenMcp} onSideChat={openFromComposer} />
         </ScrollView>
       </View>
     </View>
@@ -212,12 +212,15 @@ export function ChatScreen({ sessionId, timelineRef, workspaceSheetOpen, workspa
         </MeasuredChatKeyboardLayout>
       ) : (
         <>
+          {/* Keep the workspace flexible when a delivery error arrives as the
+              keyboard closes. Height mode can retain the old frame and push
+              Send below Android's navigation bar. Use the measured top of the
+              workspace including banners, even on the first keyboard frame. */}
           <KeyboardAvoidingView
             style={styles.body}
-            behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+            behavior={Platform.OS === 'ios' || Platform.OS === 'android' ? 'padding' : undefined}
             enabled={Platform.OS !== 'ios' || iosKeyboard.avoidanceEnabled}
-            automaticOffset={Platform.OS === 'android'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + viewportTop : 0}
+            keyboardVerticalOffset={insets.top + viewportTop}
           >
             {columns}
           </KeyboardAvoidingView>

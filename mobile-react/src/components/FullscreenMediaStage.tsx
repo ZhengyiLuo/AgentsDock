@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
   pill: { borderRadius: radius.round, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   navigation: { position: 'absolute', top: '50%', marginTop: -23, flexDirection: 'row', justifyContent: 'space-between' },
   captionPosition: { position: 'absolute', alignItems: 'flex-start' },
-  caption: { color: 'white', backgroundColor: 'rgba(16,16,20,0.80)', overflow: 'hidden', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, fontSize: 12, fontWeight: '600' },
+  caption: { color: 'white', backgroundColor: 'rgba(16,16,20,0.80)', overflow: 'hidden', borderRadius: radius.message, paddingHorizontal: 10, paddingVertical: 5, fontSize: 12, fontWeight: '600' },
   menuBounds: { position: 'absolute', alignItems: 'flex-start' },
   menu: { maxHeight: '100%', width: 286, maxWidth: '100%', borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sheet, overflow: 'hidden' },
   notice: { position: 'absolute' },

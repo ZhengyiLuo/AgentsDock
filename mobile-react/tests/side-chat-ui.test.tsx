@@ -58,6 +58,28 @@ beforeEach(() => {
 })
 afterEach(async () => { for (const tree of mounted.splice(0)) await act(async () => { tree.unmount() }) })
 
+test('hardware Enter sends the latest side draft once and ignores stale tabs and running replies', async () => {
+  const tree = await mount()
+  const submit = tree.root.findByType('ChatKeyboardShortcuts').props.onSubmit
+  await act(async () => {
+    node(tree, 'side-chat-question').props.onChangeText('One\nTwo')
+    void submit()
+    void submit()
+  })
+  assert.deepEqual(questions, ['One\nTwo'])
+  assert.equal(node(tree, 'side-chat-question').props.value, '')
+  await type(tree, 'Keep this question')
+  await update(tree, { snapshot: { ...snapshot, side_chat_id: 'other', exchanges: [running] } })
+  await type(tree, 'Next draft')
+  await act(async () => {
+    await submit()
+    await tree.root.findByType('ChatKeyboardShortcuts').props.onSubmit()
+  })
+  assert.deepEqual(questions, ['One\nTwo'])
+  assert.deepEqual(stops, [])
+  assert.equal(node(tree, 'side-chat-question').props.value, 'Next draft')
+})
+
 test('only the active tab offers Remove; cancelling keeps its draft and changing tabs dismisses confirmation', async () => {
   const second = { ...snapshot, side_chat_id: 'second' }
   const removed: unknown[] = []
@@ -146,7 +168,7 @@ test('running reply exposes request-specific Stop, blocks Clear/Send, and close 
   state.snapshot = { ...snapshot, exchanges: [running] }
   const tree = await mount()
   await type(tree, 'Ready for a follow-up')
-  assert.equal(node(tree, 'side-chat-send').props.disabled, true)
+  assert.equal(nodes(tree, 'side-chat-send').length, 0)
   assert.equal(node(tree, 'side-chat-clear').props.disabled, true)
   await press(tree, 'side-chat-stop')
   assert.deepEqual(stops, ['request-a'])
@@ -158,6 +180,42 @@ test('running reply exposes request-specific Stop, blocks Clear/Send, and close 
   assert.equal(closes, 1)
   assert.deepEqual(stops, ['request-a'])
 })
+
+for (const layout of ['pane', 'sheet'] as const) {
+  test(`${layout} swaps Send for Stop in place and keeps the next draft`, async () => {
+    state.snapshot = { ...snapshot, exchanges: [running] }
+    const tree = await mount()
+    const activePane = layout === 'pane' ? pane : undefined
+    await act(async () => tree.update(content(undefined, activePane)))
+    await type(tree, 'Next side question')
+    const toolbar = node(tree, `side-chat-${layout}-toolbar`)
+    const card = node(tree, `side-chat-${layout}-composer-card`)
+    assert.ok(card.findAll(child => child === toolbar).length)
+    assert.ok(card.findAll(child => child.props.testID === 'side-chat-question').length)
+    assert.doesNotMatch(JSON.stringify(tree.toJSON()), /The main chat keeps running|Replies are saved with this chat/)
+    const stop = node(tree, 'side-chat-stop')
+    assert.ok(toolbar.findAll(child => child === stop).length)
+    assert.equal(nodes(tree, 'side-chat-send').length, 0)
+    assert.equal(stop.props.accessibilityLabel, 'Stop side reply')
+    const stopStyle = StyleSheet.flatten(stop.props.style({ pressed: false }))
+    assert.ok(Number(stopStyle?.width ?? stopStyle?.minWidth) >= COMPOSER_TOOLBAR_TOUCH_SIZE)
+    assert.ok(Number(stopStyle?.height ?? stopStyle?.minHeight) >= COMPOSER_TOOLBAR_TOUCH_SIZE)
+    await press(tree, 'side-chat-stop')
+    assert.deepEqual(stops, [running.request_id])
+    assert.deepEqual(questions, [])
+    state.snapshot = { ...snapshot, exchanges: [{ ...running, status: 'cancelled' }] }
+    await act(async () => tree.update(content(undefined, activePane)))
+    assert.equal(nodes(tree, 'side-chat-stop').length, 0)
+    const send = node(tree, 'side-chat-send')
+    assert.ok(toolbar.findAll(child => child === send).length)
+    const sendStyle = StyleSheet.flatten(send.props.style({ pressed: false }))
+    assert.equal(sendStyle?.width ?? sendStyle?.minWidth, stopStyle?.width ?? stopStyle?.minWidth)
+    assert.equal(sendStyle?.height ?? sendStyle?.minHeight, stopStyle?.height ?? stopStyle?.minHeight)
+    assert.equal(node(tree, 'side-chat-question').props.value, 'Next side question')
+    await press(tree, 'side-chat-send')
+    assert.deepEqual(questions, ['Next side question'])
+  })
+}
 
 for (const action of ['button', 'native-request', 'accessibility-escape'] as const) {
   test(`${action} close blurs and dismisses before unmount, with no late dismissal or cancellation`, async context => {
@@ -221,7 +279,8 @@ test('offline/unsupported states disable requests and reconnection can restore c
   state.available = false; state.offline = true; state.snapshot = { ...snapshot, exchanges: [running] }
   const tree = await mount()
   assert.equal(nodes(tree, 'side-chat-offline').length, 1)
-  for (const id of ['side-chat-send', 'side-chat-clear', 'side-chat-refresh', 'side-chat-stop']) assert.equal(node(tree, id).props.disabled, true)
+  assert.equal(nodes(tree, 'side-chat-send').length, 0)
+  for (const id of ['side-chat-clear', 'side-chat-refresh', 'side-chat-stop']) assert.equal(node(tree, id).props.disabled, true)
   assert.equal(node(tree, 'side-chat-question').props.editable, false)
   await update(tree, { supported: false, offline: false })
   assert.equal(nodes(tree, 'side-chat-unsupported').length, 1)

@@ -842,6 +842,7 @@ export interface QueuedTurn {
   team_references?: TeamReference[] | null
   position?: number | null
   created_at?: string | null
+  claude_followup_pending?: boolean
   /** The server is deliberately holding this turn until an explicit Send now. */
   paused?: boolean | null
   pause_reason?: 'stopped' | 'delivery_uncertain' | null
@@ -854,9 +855,23 @@ export interface QueuedCrossChatDeliveryIdentity {
   secure_peer_envelope_id?: string | null
 }
 
+export type TurnDeliveryMode = 'steer' | 'followup'
+
+export interface SendTurnResult {
+  session: Session
+  event?: Event
+  queued?: boolean
+  queued_id?: string
+  position?: number
+  delivery_uncertain?: boolean
+  delivery_held?: boolean
+}
+
 export interface QueuedRunNowResponse {
   ok: boolean
   queued_id?: string | null
+  run_id?: string
+  native_followup?: boolean
   interrupted?: boolean
   deferred?: boolean
   send_when_idle?: boolean
@@ -1045,6 +1060,9 @@ export interface Event {
   item_id?: string | null
   native_steer?: boolean | null
   native_followup?: boolean | null
+  claude_followup_pending?: boolean
+  provider_turn_id?: string | null
+  provider_generated?: boolean | null
   provider_message_id?: string | null
   native_goal_steer?: boolean | null
   provider_user_authored?: boolean | null
@@ -1302,6 +1320,8 @@ export interface SideQuestionsCapability {
 }
 
 export interface HealthCapabilities {
+  claude_turn_followup_v1?: { available: boolean; version?: number }
+  codex_turn_steer_v1?: { available: boolean; version?: number }
   side_questions?: SideQuestionsCapability
   opencode_backend?: { available?: boolean; version?: number; permission_modes?: string[] }
   gemini_backend?: { available?: boolean; version?: number; client_capability?: string; permission_modes?: string[]; features?: Record<string, boolean> }

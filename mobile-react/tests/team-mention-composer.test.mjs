@@ -15,6 +15,7 @@ const store = create(() => ({}))
 const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyboardDismisses: 0, alerts: [], reads: [], sends: [], routeReads: [], revokes: [], skips: [], width: 390, scheme: 'dark', client: { isValidated: true, validationRevision: 1 } }
 globalThis.__teamComposerFixture = fixture
 const mocks = {
+  './file-viewer/FileViewerContext': `export const useFileViewer=()=>({openArtifacts:request=>globalThis.__teamComposerFixture.opened=request});`,
   'react-native': `import { createElement } from 'react'; const fixture=globalThis.__teamComposerFixture;
     export const View='View', Text='Text', ScrollView='ScrollView', ActivityIndicator='ActivityIndicator';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({pressed:false}) : props.children);
@@ -26,11 +27,12 @@ const mocks = {
     export const Alert={alert:(...args)=>fixture.alerts.push(args)}; export const ActionSheetIOS={showActionSheetWithOptions:(options,callback)=>fixture.actionSheet={options,callback}};`,
   'react-native-safe-area-context': `export const SafeAreaView='SafeAreaView'; export const useSafeAreaInsets=()=>({top:0,bottom:0,left:0,right:0});`,
   'expo-image': `export const Image='Image';`,
+  '../../modules/agentsdock-layout-geometry/src': `export const ChatKeyboardShortcuts='ChatKeyboardShortcuts';`,
   './ComposerImagePaste': `import {createElement} from 'react'; export const ComposerImagePaste=props=>createElement('ComposerImagePaste',props,props.children); export const readClipboardImages=()=>globalThis.__teamComposerFixture.readClipboard();`,
   'expo-document-picker': `export async function getDocumentAsync(){return {canceled:true}}`,
   'expo-image-picker': `export async function requestMediaLibraryPermissionsAsync(){return {granted:true}} export async function launchImageLibraryAsync(){return {canceled:true}}`,
   '@expo/ui/community/menu': `export const MenuView='MenuView';`,
-  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
+  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', ListOrdered='ListOrdered', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
   '../store/useAppStore': `export const useAppStore=globalThis.__teamComposerFixture.store; export const client=globalThis.__teamComposerFixture.client;`,
   './store/useAppearanceStore': `export const useAppearanceStore=selector=>selector({preference:'system'});`,
   '../lib/analytics': `export function trackEvent(){}`,
@@ -276,6 +278,86 @@ test('Quick messages still sends only its chosen phrase beside the independent S
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
 const click=async(renderer,id)=>act(async()=>byID(renderer,id)[0].props.onPress())
+
+test('on legacy servers hardware Enter admits the latest multiline draft once through Queue', async () => {
+  reset({ activeSessionIds: new Set(['chat']) })
+  const renderer = await render({ keyboardVisible: false })
+  try {
+    const submit = () => renderer.root.findByType('ChatKeyboardShortcuts').props.onSubmit()
+    await act(async () => submit())
+    assert.equal(fixture.sends.length, 0)
+    await type(renderer, 'First line\n')
+    assert.equal(fixture.sends.length, 0)
+    const draft = 'First line\nLast keystroke'
+    await act(async () => {
+      byID(renderer, 'chat-composer-input')[0].props.onChangeText(draft)
+      submit()
+      submit()
+    })
+    assert.equal(fixture.sends.length, 1)
+    const [steer, , sessionId, options] = fixture.sends[0]
+    assert.equal(steer, false)
+    assert.equal(sessionId, 'chat')
+    assert.equal(options.admittedDraft, draft)
+    assert.equal(options.consumeComposer, true)
+    await act(async () => store.setState({ uploadPending: { chat: [{ uri: 'pending.png' }] } }))
+    await act(async () => submit())
+    assert.equal(fixture.sends.length, 1)
+    assert.equal(store.getState().drafts.chat, draft)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+for (const [backend, capability, mode] of [
+  ['codex', 'codex_turn_steer_v1', 'steer'],
+  ['claude', 'claude_turn_followup_v1', 'followup'],
+]) {
+  test(`${backend} Send and Return use native follow-ups, with a separate explicit alternative`, async () => {
+    const file = { id: 'file-1', filename: 'notes.pdf', content_type: 'application/pdf' }
+    reset({ health: { capabilities: { [capability]: { available: true } } },
+      sessions: [{ id: 'chat', title: 'Current chat', backend }], activeSessionIds: new Set(['chat']),
+      uploads: { chat: [file] } })
+    const renderer = await render({ keyboardVisible: false })
+    try {
+      const alternateID = backend === 'codex' ? 'chat-queue' : 'chat-send-now'
+      assert.equal(byID(renderer, 'chat-send')[0].props.accessibilityLabel, backend === 'codex' ? 'Steer current turn' : 'Send message')
+      assert.equal(byID(renderer, alternateID)[0].props.accessibilityLabel, backend === 'codex' ? 'Queue message' : 'Send now')
+      assert.equal(byID(renderer, 'chat-composer-input')[0].props.placeholder, 'Send a follow-up…')
+      await click(renderer, 'chat-send')
+      await type(renderer, 'Use this report')
+      await act(async () => renderer.root.findByType('ChatKeyboardShortcuts').props.onSubmit())
+      await click(renderer, alternateID)
+      assert.equal(fixture.sends[2][3].queueOnly, backend === 'codex')
+      assert.deepEqual(fixture.sends.map(([promote, , id, options]) => [
+        promote, id, options.deliveryMode, options.admittedDraft, options.admittedFiles,
+      ]), [
+        [false, 'chat', mode, '', [file]],
+        [false, 'chat', mode, 'Use this report', [file]],
+        [backend === 'claude', 'chat', undefined, 'Use this report', [file]],
+      ])
+      await act(async () => store.setState({ activeSessionIds: new Set(['other']) }))
+      assert.equal(byID(renderer, alternateID).length, 0)
+      await click(renderer, 'chat-send')
+      assert.equal(fixture.sends.at(-1)[3].deliveryMode, undefined)
+    } finally { await act(async () => renderer.unmount()) }
+  })
+}
+
+test('previewing an uploaded PDF, text file or video leaves the unsent message in its original chat', async () => {
+  const files = ['report.pdf', 'run.txt', 'clip.mp4'].map(filename => ({ id: filename, filename, session_id: 'chat' }))
+  const uploads = [...files, { id: 'other', filename: 'other.pdf', session_id: 'other' }]
+  reset({ drafts: { chat: 'Review this' }, uploads: { chat: uploads } })
+  const renderer = await render()
+  try {
+    for (const file of files) {
+      await click(renderer, 'attachment-preview-' + file.id)
+      assert.deepEqual(fixture.opened, { sessionId: 'chat', files, initialId: file.id, ownerKey: 'draft:chat' })
+    }
+    assert.equal(byID(renderer, 'attachment-preview-other')[0].props.disabled, true)
+    assert.equal(store.getState().drafts.chat, 'Review this')
+    assert.deepEqual(store.getState().uploads.chat, uploads)
+    assert.deepEqual(fixture.sends, [])
+  } finally { await act(async () => renderer.unmount()) }
+})
 
 for (const newerDraft of [false, true]) {
   test(`async send admission clears only its consumed native input (newer draft: ${newerDraft})`, async () => {
@@ -1082,6 +1164,24 @@ test('captured server row cannot select after same-profile recipient reload and 
 
 const queueItem = (id, prompt, position = 0, patch = {}) => ({
   queued_id: id, session_id: 'chat', prompt, display_prompt: prompt, file_ids: [], position, ...patch,
+})
+
+test('a pending native Claude follow-up allows only explicit Send now and Remove', async () => {
+  resetRoutes({ sessions: [{ id: 'chat', title: 'Chat', backend: 'claude' }], activeSessionIds: new Set(['chat']),
+    snapshots: { chat: { queuedTurns: [
+      queueItem('first', 'Follow up', 0, { claude_followup_pending: true }),
+      queueItem('second', 'Later', 1),
+    ] } } })
+  const { renderer } = await renderQueue()
+  try {
+    for (const folded of [true, false]) {
+      if (!folded) await click(renderer, 'queued-shelf-toggle')
+      assert.match(texts(renderer), /Waiting for Claude/)
+      assert.equal(byID(renderer, 'queued-send-now-first')[0].props.disabled, false)
+      assert.deepEqual(byID(renderer, 'queued-more-first')[0].props.actions.map(action => action.id), ['remove'])
+    }
+    assert.equal(byID(renderer, 'queued-send-now-second')[0].props.disabled, true)
+  } finally { await act(async () => renderer.unmount()) }
 })
 
 function assertQueueAction(renderer, id, label, accessibilityLabel) {

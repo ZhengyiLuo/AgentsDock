@@ -1,5 +1,60 @@
 # Public development log
 
+## 2026-12-22 — Keep the chat title and connection controls readable
+
+- In a narrow chat without a tool rail, the connection and provider controls
+  now sit below the title, search and files. The sync button has more room
+  for large text. Tap it for details when connected or to retry a failed sync.
+- The workspace sheet handle and full-screen media controls now use the
+  same corner styles as other mobile controls.
+
+## 2026-12-21 — Send a follow-up from mobile while an agent works
+
+- On supported servers, Send and hardware Return steer a running Codex
+  turn. Choose **Queue** to start a separate turn after it finishes.
+  Claude can receive follow-ups while it works. A waiting message offers
+  **Send now** and **Remove from queue**. Older servers keep ordinary
+  follow-ups in the queue.
+- Confirmed follow-ups appear once in the conversation with their files.
+  Retrying an unchanged message after a lost reply reuses its request ID
+  on supported servers, even if the agent has since finished.
+- Tap a PDF, text file or video in the draft to open the existing viewer.
+  Closing it keeps the draft and attachments together. Android offers the
+  system file actions for PDFs.
+- Fixed two Android issues that could prevent a send. The queue menu
+  could crash on older builds, and the keyboard or navigation bar could
+  cover Send on first use or after a failed request.
+- Tested local production bundles in the iOS Duo simulator and an Android
+  16 emulator against isolated AgentsServer instances with simulated
+  providers. The checks covered active follow-ups, deliberate queueing,
+  attachment-only messages and retries. Physical devices and live provider
+  sessions remain unverified.
+
+## 2026-12-14 — Switch chats and send from a physical keyboard on iPhone Duo
+
+- **⌘P** opens a chat picker for the current server. Type to filter, use the
+  arrow keys to highlight a match, and press Return to open it or Esc to cancel.
+  Search works locally across chat titles, folders, paths and model details.
+- **⌥⌘←/→** moves between chats in the current workspace, stopping at either
+  end. **⌃⌘←/→** cycles through workspaces, skipping unavailable groups and
+  returning to the last chat used in each one.
+- In main and side chats, Enter sends and Shift+Enter inserts a line break.
+  The on-screen keyboard's Return key still inserts a line break. During an
+  active main reply, Enter queues the next message just like tapping Send.
+- In both side chat layouts, Stop replaces Send inside the message box.
+  Stopping a side reply preserves the draft and leaves the main chat running.
+  The separate Stop row and the two explanatory messages are gone.
+- Tested local build 0.1.5 (232) on the folded and unfolded iOS 27.2 Duo
+  simulator with isolated AgentsServer `fb073424` and simulated provider replies.
+  The picker opened after a cold start, reconnecting the keyboard and closing
+  a workspace sheet. Esc returned typing to the original main or side draft.
+  Switching chats sent no messages.
+  The queued message ran once, and Send returned to the same position after
+  stopping a side reply. Physical hardware and live providers remain untested.
+- TypeScript and the focused keyboard and side chat tests passed. Two existing
+  checks for large text and workspace corner radii still fail in the wider suite.
+  No server update is required.
+
 ## 2026-12-12 — Keep the iOS message box at the keyboard edge
 
 - The chat now measures how much of its pane the docked iOS keyboard covers.

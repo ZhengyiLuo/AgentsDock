@@ -51,19 +51,57 @@ type KeyboardCoverageProps = ViewProps & {
   onCoverageChange: (event: NativeSyntheticEvent<{ covered: boolean; inset?: number }>) => void
 }
 
-let coverageView: ComponentType<KeyboardCoverageProps> | null | undefined
-
-function keyboardCoverageView() {
-  if (Platform.OS !== 'ios') return null
-  if (coverageView === undefined) {
-    const name = 'AgentsDockLayoutGeometry'
-    const view = 'ChatKeyboardCoverageView'
-    const module = requireOptionalNativeModule<{ ViewPrototypes?: Record<string, object> }>(name)
-    coverageView = module?.ViewPrototypes?.[`${name}_${view}`]
-      ? requireNativeViewManager<KeyboardCoverageProps>(name, view)
-      : null
+function keyboardView<Props extends ViewProps>(view: string) {
+  let cached: ComponentType<Props> | null | undefined
+  return () => {
+    if (Platform.OS !== 'ios') return null
+    if (cached === undefined) {
+      const name = 'AgentsDockLayoutGeometry'
+      const module = requireOptionalNativeModule<{ ViewPrototypes?: Record<string, object> }>(name)
+      cached = module?.ViewPrototypes?.[`${name}_${view}`]
+        ? requireNativeViewManager<Props>(name, view)
+        : null
+    }
+    return cached
   }
-  return coverageView
+}
+
+const keyboardCoverageView = keyboardView<KeyboardCoverageProps>('ChatKeyboardCoverageView')
+const keyboardShortcutsView = keyboardView<ViewProps & { onHardwareSubmit: () => void }>('ChatKeyboardShortcutsView')
+
+export type ChatNavigationCommand = 'switchChat' | 'previousChat' | 'nextChat' | 'previousWorkspace' | 'nextWorkspace'
+type ChatSwitcherCommand = 'up' | 'down' | 'escape' | 'focus'
+const navigationKeysView = keyboardView<ViewProps & {
+  labels: Partial<Record<ChatNavigationCommand, string>>
+  onNavigationCommand: (event: NativeSyntheticEvent<{ command: ChatNavigationCommand }>) => void
+}>('ChatNavigationKeysView')
+const switcherKeysView = keyboardView<ViewProps & {
+  onSwitcherCommand: (event: NativeSyntheticEvent<{ command: ChatSwitcherCommand }>) => void
+}>('ChatSwitcherKeysView')
+
+export function ChatNavigationKeys({ labels, onCommand }: {
+  labels: Partial<Record<ChatNavigationCommand, string>>
+  onCommand: (command: ChatNavigationCommand) => void
+}) {
+  const NativeNavigation = navigationKeysView()
+  return NativeNavigation ? <NativeNavigation pointerEvents="none" accessible={false} style={StyleSheet.absoluteFill}
+    labels={labels} onNavigationCommand={event => onCommand(event.nativeEvent.command)} /> : null
+}
+
+export function ChatSwitcherKeys({ children, style, onCommand }: {
+  children: ReactNode
+  style?: ViewProps['style']
+  onCommand: (command: ChatSwitcherCommand) => void
+}) {
+  const NativeSwitcher = switcherKeysView()
+  return NativeSwitcher
+    ? <NativeSwitcher style={style} onSwitcherCommand={event => onCommand(event.nativeEvent.command)}>{children}</NativeSwitcher>
+    : <View style={style}>{children}</View>
+}
+
+export function ChatKeyboardShortcuts({ children, onSubmit }: { children: ReactNode; onSubmit: () => void }) {
+  const NativeShortcuts = keyboardShortcutsView()
+  return NativeShortcuts ? <NativeShortcuts onHardwareSubmit={onSubmit}>{children}</NativeShortcuts> : <>{children}</>
 }
 
 export function hasChatKeyboardCoverage(): boolean {

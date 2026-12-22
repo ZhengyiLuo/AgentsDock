@@ -171,4 +171,22 @@ assert(!queueSnapshotRequiresRefresh(event('queue_snapshot'), waiting), 'missing
 assert(updateQueuedTurns(waiting, event('queue_snapshot', { positions: [] })) === waiting, 'the reducer must not clear cached rows directly from a position-only snapshot')
 assert(updateQueuedTurns(waiting, event('queue_snapshot', { positions: positions.slice(1) })).length === waiting.length, 'a partial position list must preserve unlisted IDs until authoritative refresh')
 
+const steering = event('turn_steered', {
+  backend: 'codex', run_id: 'owner', native_steer: true, native_followup: true,
+  provider_user_authored: true, provider_message_id: 'first', queued_id: 'first', provider_turn_id: 'provider-turn',
+})
+assert(updateQueuedTurns(waiting, steering)[0] === waiting[1], 'a confirmed Codex input must drain its own row')
+for (const patch of [{ provider_turn_id: '' }, { provider_message_id: 'other' }, { provider_generated: true }, { purpose: 'internal' }]) {
+  assert(updateQueuedTurns(waiting, { ...steering, ...patch }) === waiting, 'unproven Codex inputs must leave queued messages alone')
+}
+const inTransit = updateQueuedTurns(waiting, event('turn_queue_delivery_fenced', {
+  backend: 'claude', queued_id: 'first', prompt: 'Read this', file_ids: ['report'], claude_followup_pending: true,
+}))
+assert(inTransit[0].claude_followup_pending && !inTransit[0].paused && !inTransit[0].pause_reason,
+  'a pending Claude follow-up is in flight, not an uncertain-delivery failure')
+assert(queuedMoveCrossesDeliveryBarrier(inTransit, 'second', 'up'), 'other messages cannot jump ahead of an in-flight Claude input')
+const afterStop = updateQueuedTurns(inTransit, event('turn_queue_paused', { queued_ids: ['first'] }))
+assert(!afterStop[0].claude_followup_pending && afterStop[0].pause_reason === 'stopped', 'Stop releases a pending follow-up into paused state')
+assert(updateQueuedTurns(inTransit, { ...claudeReceipt, queued_id: 'first' })[0] === waiting[1], 'provider confirmation retires only its pending follow-up')
+
 console.log('queue reconciliation regressions passed')

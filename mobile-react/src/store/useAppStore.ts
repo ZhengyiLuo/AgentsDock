@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { turnReceipt } from './turn-receipt'
 import { normalizeConnectionURLs } from '../lib/server-connection-link'
 import { AppState as NativeAppState } from 'react-native'
 import * as Notifications from 'expo-notifications'
@@ -10,6 +11,7 @@ import type {
   ChatDefaults,
   ChatReference,
   TeamReference,
+  TurnDeliveryMode,
   CreateJobInput,
   CreateSessionInput,
   Event,
@@ -41,7 +43,7 @@ import type {
   SidebarGroupingPreferences,
   WorkspacePreferences,
 } from '../types'
-import { AgentServerClient, AgentServerClientDisposedError, AgentServerClientUnvalidatedError, AgentServerRequestTimeoutError, AgentServerRequestInterruptedError, AgentServerTurnAcceptedError, ServerError, WebSocketConnectionError } from '../api/AgentServerClient'
+import { AgentServerClient, AgentServerClientDisposedError, AgentServerClientUnvalidatedError, AgentServerRequestTimeoutError, AgentServerRequestInterruptedError, AgentServerTurnAcceptedError, AgentServerTurnPendingError, ServerError, WebSocketConnectionError } from '../api/AgentServerClient'
 import { errorMessage, isUnread, mergeEvents, mergeFiles, normalizeServerURL } from '../lib/format'
 import { selectServerAddress } from '../lib/server-address-selection'
 import { chooseNewChatBackend, newChatRecoveryInput } from '../lib/new-chat-recovery'
@@ -529,11 +531,29 @@ interface PendingServerUpdateNotice {
 interface SendPromptOptions {
   promptOverride?: string
   consumeComposer?: boolean
+  deliveryMode?: TurnDeliveryMode
+  queueOnly?: boolean
   admissionToken?: string
   admittedDraft?: string
   admittedFiles?: AgentFile[]
   chatReferences?: ChatReference[]
   teamReferences?: TeamReference[]
+}
+
+function activeTurnDeliveryMode(state: AppState, session: Session, requested?: TurnDeliveryMode): TurnDeliveryMode | undefined {
+  if (!requested || !state.activeSessionIds.has(session.id) || state.stoppingSessionIds.has(session.id)) return undefined
+  const capabilities = state.health?.capabilities
+  if (requested === 'steer' && session.backend === 'codex' && capabilities?.codex_turn_steer_v1?.available === true) return requested
+  if (requested === 'followup' && session.backend === 'claude' && capabilities?.claude_turn_followup_v1?.available === true) return requested
+  return undefined
+}
+
+function queueEditLocked(turn: QueuedTurn): boolean {
+  return turn.claude_followup_pending === true || isQueuedTurnStarting(turn)
+}
+
+function queueRunBlocked(turn: QueuedTurn): boolean {
+  return turn.paused ? turn.pause_reason === 'delivery_uncertain' : turn.send_when_idle === true && !turn.claude_followup_pending
 }
 
 function timelinePageNextBefore(page: TimelinePage): number | null {
@@ -2374,6 +2394,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!prompt && !files.length) return false
     const session = get().sessions.find(value => value.id === sessionId)
     if (!session) return false
+    const action = options?.queueOnly ? 'queue' : steer && !options?.deliveryMode ? 'send-now' : 'send'
+    const requestedDelivery = action === 'send' ? activeTurnDeliveryMode(get(), session, options?.deliveryMode) : undefined
     const selectionError = providerSelectionError(get().health, get().runtime, session)
     if (selectionError) {
       set(state => sendErrorPatch(state, sessionId, selectionError))
@@ -2450,13 +2472,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     if ([...get().revokingAgentRouteIds].some(key => key.startsWith(`${sessionId}:`))) return false
+    const currentSession = get().sessions.find(value => value.id === sessionId)
+    if (!currentSession || currentSession.backend !== session.backend) return false
+    const deliveryMode = activeTurnDeliveryMode(get(), currentSession, requestedDelivery)
     const origin = turnOrigin(scope, sessionId, get())
     const inFlightKey = origin.key
     if (sendPromptInFlight.has(inFlightKey)) return false
     const admissionToken = options?.admissionToken ?? get().beginTurnAdmission(sessionId)
     if (!admissionToken || get().turnAdmissionTokens[sessionId] !== admissionToken) return false
-    const queuedBeforeSend = new Set((get().snapshots[sessionId]?.queuedTurns ?? []).map(turn => turn.queued_id))
-    const delivery = scope.client.retainTurnDelivery(sessionId, { previousQueuedIds: queuedBeforeSend })
+    const initialQueue = get().snapshots[sessionId]?.queuedTurns
+    const queueRevision = queueReconciliationState(scope, sessionId, get).revision
+    const queuedBeforeSend = new Set((initialQueue ?? []).map(turn => turn.queued_id))
+    const receipt = turnReceipt(origin.key, get().health, session.backend, action)
+    const delivery = scope.client.retainTurnDelivery(sessionId, { previousQueuedIds: queuedBeforeSend, reserveRequest: receipt?.reserve })
     sendPromptInFlight.set(inFlightKey, origin)
     // Sending returns the selected chat to its live edge. Invalidate even a
     // first older-page request that has not published a history window yet.
@@ -2523,12 +2551,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         clientCapabilities,
         chatReferences,
         teamReferences,
+        deliveryMode,
       )
       turnAccepted = true
-      const needsSteer = steer && (response.queued || response.queued_id || response.event?.type === 'turn_queued')
+      if (receipt) await receipt.complete().catch(() => undefined)
+      const notice = response.delivery_uncertain
+        ? t('{provider} did not confirm receipt. Check “{chat}” before sending this message again.', {
+            chat: session.title, provider: session.backend === 'claude' ? 'Claude' : 'Codex',
+          })
+        : response.delivery_held
+          ? t('AgentsDock held this follow-up after a delivery error. Check “{chat}” before retrying.', { chat: session.title })
+          : null
+      const needsSteer = action === 'send-now' && !notice && !response.event?.claude_followup_pending
+        && (response.queued || response.queued_id || response.event?.type === 'turn_queued')
       if (navigatingFrom(scope)) {
-        if (consumeComposer) updateOriginComposer(origin, state => ({
-          uploads: { ...state.uploads, [sessionId]: (state.uploads[sessionId] ?? []).filter(file => !files.includes(file)) },
+        if (consumeComposer || notice) updateOriginComposer(origin, state => ({
+          ...(consumeComposer ? { uploads: { ...state.uploads, [sessionId]: (state.uploads[sessionId] ?? []).filter(file => !files.includes(file)) } } : {}),
+          ...(notice ? { sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: notice } } : {}),
         }), set, get)
         if (needsSteer) await steerAcceptedTurn(response.queued_id || response.event?.queued_id)
         return true
@@ -2539,12 +2578,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         void get().refreshAgentRoutes(sessionId, expectedGeneration)
       }
       const currentSessionAfterSend = stateAfterSend.sessions.find(value => value.id === sessionId)
+      const snapshot = stateAfterSend.snapshots[sessionId]
       const locallyObservedSeq = Math.max(
-        stateAfterSend.snapshots[sessionId]?.latestSeq ?? 0,
+        snapshotLatestSeq(snapshot),
         currentSessionAfterSend?.latest_event_seq ?? 0,
+      )
+      const queueOvertaken = response.event?.type === 'turn_queued' && (
+        queueReconciliationState(scope, sessionId, get).revision !== queueRevision || snapshot?.queuedTurns !== initialQueue
       )
       const sentFiles = new Set(files)
       set(state => ({
+        ...(notice ? sendErrorPatch(state, sessionId, notice) : {}),
         uploads: consumeComposer
           ? {
               ...state.uploads,
@@ -2563,7 +2607,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           : state.pendingServerUpdate,
       }))
       if (consumeComposer) void saveCurrentWorkspace(get)
-      if (response.event && response.event.seq > locallyObservedSeq) applyLiveEvent(scope, response.event, set, get)
+      if (response.event && !notice && !queueOvertaken && response.event.seq > locallyObservedSeq) {
+        applyLiveEvent(scope, response.event, set, get)
+      }
       if (needsSteer) await steerAcceptedTurn(response.queued_id || response.event?.queued_id)
       if (connectionIsCurrent(scope) && get().selectedSessionId === sessionId) void get().syncSelectedSession('recovery')
       return true
@@ -2595,6 +2641,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         return false
       }
+      const sendFailure = error instanceof AgentServerTurnPendingError
+        ? t('The server is still accepting this message. Retry the same draft to check delivery.')
+        : errorMessage(error)
       if (consumeComposer && consumedDraft && (connectionIsCurrent(scope) || scope.retiredForNavigation)) {
         updateOriginComposer(origin, state => {
           const currentDraft = state.drafts[sessionId] ?? ''
@@ -2607,7 +2656,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             sessionId,
           )
           return {
-            ...(navigatingFrom(scope) ? { sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: errorMessage(error) } } : {}),
+            ...(navigatingFrom(scope) ? { sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: sendFailure } } : {}),
             drafts: { ...state.drafts, [sessionId]: restored.text },
             chatReferencesBySession: {
               ...state.chatReferencesBySession,
@@ -2620,12 +2669,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         }, set, get)
       } else if (navigatingFrom(scope)) {
-        updateOriginComposer(origin, state => ({ sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: errorMessage(error) } }), set, get)
+        updateOriginComposer(origin, state => ({ sendErrorsBySession: { ...state.sendErrorsBySession, [sessionId]: sendFailure } }), set, get)
       }
       if (isStaleConnectionError(error, scope)) return false
       const updatePending = serverUpdatePendingError(error)
       set(state => ({
-        ...sendErrorPatch(state, sessionId, errorMessage(error)),
+        ...sendErrorPatch(state, sessionId, sendFailure),
         pendingServerUpdate: updatePending
           ? serverUpdateNotice(scope, state.health)
           : pendingServerUpdateMatchesScope(state.pendingServerUpdate, scope)
@@ -3174,7 +3223,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async updateQueued(sessionId, queuedId, prompt, chatReferences, expectedGeneration, teamReferencesInput) {
     const queued = get().snapshots[sessionId]?.queuedTurns.find(turn => turn.queued_id === queuedId)
-    if (queued && isQueuedTurnStarting(queued)) return false
+    if (queued && queueEditLocked(queued)) return false
     if (queued && !isUserQueuedTurn(queued)) {
       set({ error: 'Incoming agent deliveries are immutable and cannot be edited.' })
       return false
@@ -3250,6 +3299,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         await requireTeamReferenceSupport(scope.client, state.health!, teamReferences,
           () => guard() && teamReferences.every(reference => teamReferenceContractSupported(get().health, reference)))
         if (!guard()) return false
+        const current = get().snapshots[sessionId]?.queuedTurns.find(turn => turn.queued_id === queuedId)
+        if (current ? queueEditLocked(current) : queued) return false
       } catch (error) {
         if (guard()) set({ error: errorMessage(error) })
         return false
@@ -3272,7 +3323,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async removeQueued(sessionId, queuedId, expectedGeneration) {
     const queued = get().snapshots[sessionId]?.queuedTurns.find(turn => turn.queued_id === queuedId)
-    if (queued && isQueuedTurnStarting(queued)) return false
+    if (queued && (isQueuedTurnStarting(queued) || get().pendingQueuedRunIds.has(queuedId))) return false
     if (queued && !isUserQueuedTurn(queued)) {
       set({ error: 'Incoming agent deliveries are immutable and cannot be removed.' })
       return false
@@ -3330,7 +3381,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async moveQueued(sessionId, queuedId, direction, expectedGeneration) {
     const turns = get().snapshots[sessionId]?.queuedTurns ?? []
     const index = turns.findIndex(turn => turn.queued_id === queuedId)
-    if (index >= 0 && isQueuedTurnStarting(turns[index])) return false
+    if (index >= 0 && queueEditLocked(turns[index])) return false
     if (index >= 0 && !isUserQueuedTurn(turns[index])) {
       set({ error: 'Incoming agent deliveries are immutable and cannot be moved.' })
       return false
@@ -3345,7 +3396,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async runQueuedNow(sessionId, queuedId, expectedGeneration) {
     const queuedTurns = get().snapshots[sessionId]?.queuedTurns ?? []
     const queued = queuedTurns.find(turn => turn.queued_id === queuedId)
-    if (queued && (queued.send_when_idle && !queued.paused || queued.paused && queued.pause_reason === 'delivery_uncertain')) return false
+    if (queued && queueRunBlocked(queued)) return false
     if (queued && !isUserQueuedTurn(queued)) {
       set(state => ({
         queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, {
@@ -3430,6 +3481,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (!current() && !navigatingFrom(scope)) return false
       const alreadyAdmitted = (superseded?: string[]) => queueShowsAdmission(get().snapshots[sessionId], queuedId, superseded)
+      if (current()) {
+        if (alreadyAdmitted()) return true
+        const latestQueue = get().snapshots[sessionId]?.queuedTurns ?? []
+        const latest = latestQueue.find(turn => turn.queued_id === queuedId)
+        if (latestQueue.some(isQueuedTurnStarting) || queuedTurnHasEarlierDeliveryBarrier(latestQueue, queuedId)
+          || (queued && !latest) || (latest && queueRunBlocked(latest))) return false
+      }
       let response: QueuedRunNowResponse
       try {
         response = await delivery.runQueuedNow(queuedId)
@@ -3517,6 +3575,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (alreadyAdmitted(response.superseded_queued_ids)) return accepted
 
       const remainingTurn = reconciledTurns.find(value => value.queued_id === queuedId)
+      if (accepted && response.native_followup && !remainingTurn?.paused) return true
       if (accepted && remainingTurn && isQueuedTurnStarting(remainingTurn)) return true
       if (remainingTurn?.paused && remainingTurn.pause_reason === 'delivery_uncertain') {
         set(state => ({ queuedRunStatus: queuedRunStatusMap(state.queuedRunStatus, sessionId, queuedRunUncertainStatus(queuedId)) }))

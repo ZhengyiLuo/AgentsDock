@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
+import { ChatKeyboardShortcuts } from '../../modules/agentsdock-layout-geometry/src'
 import { Check, ChevronDown, ChevronRight, Eraser, Plus, RefreshCw, Send, Square, Trash2 } from 'lucide-react-native'
 import { useSideChat } from '../hooks/useSideChat'
 import { t } from '../i18n'
@@ -81,7 +82,8 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   const question = draft.trim()
   const tooLong = Array.from(question).length > questionLimit
   const busy = state.mutating || submitting || (tabId !== null && state.removingId === tabId)
-  const canSend = state.supported && state.available && state.snapshot !== null && !state.loading && !busy && !running && Boolean(question) && !tooLong
+  const readyToSend = state.supported && state.available && state.snapshot !== null && !state.loading && !busy && !running
+  const canSend = readyToSend && Boolean(question) && !tooLong
   const canClear = state.available && !state.loading && !busy && !running && exchanges.length > 0
   useEffect(() => {
     mounted.current = true
@@ -97,15 +99,19 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
     onClose()
   }
   const send = async () => {
-    if (!canSend || !tabId || sending.current.has(tabId) || currentState.current.snapshot?.side_chat_id !== tabId) return
+    if (!readyToSend || !mounted.current || closing.current || !tabId || sending.current.has(tabId)
+      || currentState.current.snapshot?.side_chat_id !== tabId) return
+    const submittedDraft = drafts.get(tabId) ?? ''
+    const submittedQuestion = submittedDraft.trim()
+    if (!submittedQuestion || Array.from(submittedQuestion).length > questionLimit) return
     sending.current.add(tabId)
     setSubmittingIds(new Set(sending.current))
     try {
-      const accepted = await state.submit(question)
+      const accepted = await state.submit(submittedQuestion)
       if (accepted) {
         // The result belongs to the tab that submitted, even if another tab
         // is open or the sheet closed before the server acknowledged it.
-        if (drafts.get(tabId) === draft) drafts.delete(tabId)
+        if (drafts.get(tabId) === submittedDraft) drafts.delete(tabId)
         historyPositions.current.set(tabId, { atBottom: true, offset: 0 })
       }
     } finally {
@@ -138,14 +144,23 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   }
 
   const clearButton = <IconButton icon={Eraser} label="Clear side chat" testID="side-chat-clear" disabled={!canClear} onPress={confirmClear} />
-  const sendColor = pane && !canSend ? colors.muted : colors.onAccent
-  const sendIcon = submitting ? <ActivityIndicator size="small" color={sendColor} /> : <Send size={pane ? 17 : 16} color={sendColor} />
-  const sendButton = (
+  const sendColor = canSend ? colors.onAccent : colors.muted
+  const stopDisabled = !state.available || busy
+  const composerAction = running ? (
+    <Pressable key={running.request_id} testID="side-chat-stop" accessibilityRole="button" accessibilityLabel={t('Stop side reply')}
+      accessibilityState={{ disabled: stopDisabled }} disabled={stopDisabled} onPress={() => { void state.stop(running.request_id) }}
+      style={({ pressed }) => [styles.send, { opacity: stopDisabled ? 0.35 : pressed ? 0.65 : 1 }]}>
+      <View style={[styles.sendFace, { backgroundColor: colors.red }]}>
+        <Square size={14} color={colors.onAccent} fill={colors.onAccent} />
+      </View>
+    </Pressable>
+  ) : (
     <Pressable testID="side-chat-send" accessibilityRole="button" accessibilityLabel={t('Send side question')}
       accessibilityState={{ disabled: !canSend, busy: submitting }} disabled={!canSend} onPress={() => { void send() }}
-      style={({ pressed }) => [pane ? styles.paneSend : [styles.send, { backgroundColor: colors.blue }], { opacity: !pane && !canSend ? 0.35 : pressed ? 0.65 : 1 }]}>
-      {pane ? <View style={[styles.paneSendFace, { backgroundColor: canSend ? colors.blue : colors.raised }]}>{sendIcon}</View> : sendIcon}
-      {!pane && <Text style={[styles.actionText, { color: colors.onAccent }]} localize>Send</Text>}
+      style={({ pressed }) => [styles.send, { opacity: pressed ? 0.65 : 1 }]}>
+      <View style={[styles.sendFace, { backgroundColor: canSend ? colors.blue : colors.raised }]}>
+        {submitting ? <ActivityIndicator size="small" color={sendColor} /> : <Send size={17} color={sendColor} />}
+      </View>
     </Pressable>
   )
   const heading = <>
@@ -159,15 +174,17 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
       </View>
       {state.multiple && <SideChatTabs state={state} />}
     </>
-  const questionInput = <SideChatQuestionInput key={tabId ?? 'loading'} input={input} value={draft} onChangeText={setDraft}
-    autoFocus={inputFocused.current} onFocus={() => { inputFocused.current = true }} onBlur={() => { inputFocused.current = false }}
-    placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} editable={Boolean(tabId) && state.supported && state.available}
-    inputMaxHeight={pane?.inputMaxHeight} />
+  const questionInput = <ChatKeyboardShortcuts key={tabId ?? 'loading'} onSubmit={send}>
+    <SideChatQuestionInput input={input} value={draft} onChangeText={setDraft}
+      autoFocus={inputFocused.current} onFocus={() => { inputFocused.current = true }} onBlur={() => { inputFocused.current = false }}
+      placeholder={exchanges.length ? 'Ask a follow-up…' : 'Ask about this chat…'} editable={Boolean(tabId) && state.supported && state.available}
+      inputMaxHeight={pane?.inputMaxHeight} />
+  </ChatKeyboardShortcuts>
   const limitNotice = tooLong ? <Text testID="side-chat-limit" style={[styles.caption, { color: colors.red }]}>{t('Side questions are limited to {limit} characters.', { limit: questionLimit })}</Text> : null
   const body = <>
         <SideChatHistory key={tabId ?? 'loading'} tabId={tabId} positions={historyPositions.current}>
-          {(!pane || !exchanges.length) && <Text style={[styles.bodyText, { color: colors.muted }]} localize>Ask using this chat's native context without interrupting the main reply.</Text>}
-          {(!pane || !exchanges.length) && <Text style={[styles.caption, { color: colors.muted }]} localize>Side replies may use tools in the same workspace.</Text>}
+          {!exchanges.length && <Text style={[styles.bodyText, { color: colors.muted }]} localize>Ask using this chat's native context without interrupting the main reply.</Text>}
+          {!exchanges.length && <Text style={[styles.caption, { color: colors.muted }]} localize>Side replies may use tools in the same workspace.</Text>}
           {state.offline ? <Text testID="side-chat-offline" accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.orange }]} localize>Reconnect to this server to use side chat. Saved replies reload when connected.</Text>
             : !state.supported ? <Text testID="side-chat-unsupported" style={[styles.bodyText, { color: colors.orange }]} localize>Side chat requires a supported Codex or Claude chat and an updated AgentsServer.</Text> : null}
           {state.loading ? <View testID="side-chat-loading" style={styles.status}><ActivityIndicator color={colors.blue} /><Text style={[styles.bodyText, { color: colors.muted }]} localize>Loading side chat…</Text></View> : null}
@@ -191,31 +208,17 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
             <Text style={[styles.caption, { color: colors.muted }]} localize>Reload checks the server; it does not resend your question.</Text>
           </View> : null}
         </SideChatHistory>
-        <View style={pane ? [styles.paneComposer, { paddingBottom: COMPOSER_SHELL_PADDING + pane.bottomInset }] : [styles.composer, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-          {running ? <View style={styles.runningRow}>
-            {!pane && <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>The main chat keeps running. Closing this sheet does not stop the side reply.</Text>}
-            <Pressable testID="side-chat-stop" accessibilityRole="button" accessibilityLabel={t('Stop side reply')} accessibilityState={{ disabled: !state.available || busy }} disabled={!state.available || busy} onPress={() => { void state.stop(running.request_id) }} style={({ pressed }) => [styles.stop, { borderColor: colors.controlBorder, opacity: !state.available || busy ? 0.35 : pressed ? 0.65 : 1 }]}>
-              <Square size={14} color={colors.text} /><Text style={[styles.actionText, { color: colors.text }]} localize>Stop side reply</Text>
-            </Pressable>
-          </View> : null}
-          {pane ? <>
-            {limitNotice}
-            <View testID="side-chat-pane-composer-card" style={[chatComposerStyles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              {questionInput}
-              <View testID="side-chat-pane-toolbar" style={[chatComposerStyles.toolbar, pane.compactToolbar && chatComposerStyles.toolbarCompact, styles.paneActions]}>
-                {clearButton}
-                {sendButton}
-              </View>
-            </View>
-          </> : <>
+        <View style={[styles.composer, { paddingBottom: COMPOSER_SHELL_PADDING + (pane?.bottomInset ?? 0) }]}>
+          {limitNotice}
+          <View testID={pane ? 'side-chat-pane-composer-card' : 'side-chat-sheet-composer-card'}
+            style={[chatComposerStyles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             {questionInput}
-            {limitNotice}
-            <View style={styles.sendRow}>
-              <Text style={[styles.caption, styles.flexible, { color: colors.muted }]} localize>Replies are saved with this chat on the server.</Text>
+            <View testID={pane ? 'side-chat-pane-toolbar' : 'side-chat-sheet-toolbar'}
+              style={[chatComposerStyles.toolbar, (!pane || pane.compactToolbar) && chatComposerStyles.toolbarCompact, styles.actions]}>
               {clearButton}
-              {sendButton}
+              {composerAction}
             </View>
-          </>}
+          </View>
         </View>
     </>
   if (pane) return <View testID="side-chat-pane" onAccessibilityEscape={close}
@@ -235,19 +238,17 @@ export function SideChatSheetView({ state, title, fontScale, questionLimit, onCl
   </Modal>
 }
 
-function SideChatQuestionInput({ input, inputMaxHeight, value, ...props }: Pick<ComponentProps<typeof TextInput>,
+function SideChatQuestionInput({ input, inputMaxHeight = 144, value, ...props }: Pick<ComponentProps<typeof TextInput>,
   'autoFocus' | 'onFocus' | 'onBlur' | 'onChangeText' | 'placeholder' | 'editable'> & {
   input: Ref<TextInput>; inputMaxHeight?: number; value: string
 }) {
   const colors = usePalette()
   const [height, setHeight] = useState(COMPOSER_INPUT_MIN_HEIGHT)
-  const inline = inputMaxHeight !== undefined
   const intrinsicDraft = Platform.OS === 'ios' && value.length > 0
   return <TextInput ref={input} testID="side-chat-question" {...props} value={value}
     accessibilityLabel="Side chat question" multiline scrollEnabled textAlignVertical="top" placeholderTextColor={colors.muted}
-    onContentSizeChange={inline && Platform.OS !== 'ios' ? event => setHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height)) : undefined}
-    style={[inline ? [chatComposerStyles.input, { height: intrinsicDraft ? undefined : Math.min(composerInputHeight(value, height), inputMaxHeight), maxHeight: inputMaxHeight }]
-      : [styles.input, { backgroundColor: colors.background, borderColor: colors.border }], { color: colors.text }]} />
+    onContentSizeChange={Platform.OS !== 'ios' ? event => setHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height)) : undefined}
+    style={[chatComposerStyles.input, { color: colors.text, height: intrinsicDraft ? undefined : Math.min(composerInputHeight(value, height), inputMaxHeight), maxHeight: inputMaxHeight }]} />
 }
 
 function SideChatTabs({ state }: { state: SideChatState }) {
@@ -413,10 +414,10 @@ const styles = StyleSheet.create({
   sheet: { flex: 1 },
   pane: { minHeight: 0, flexShrink: 0, borderLeftWidth: StyleSheet.hairlineWidth },
   paneHeader: { minHeight: 68, paddingLeft: spacing.lg, paddingRight: spacing.xs, paddingTop: spacing.xs, paddingBottom: spacing.xs },
-  paneComposer: { padding: COMPOSER_SHELL_PADDING, gap: spacing.sm, flexShrink: 0 },
-  paneActions: { justifyContent: 'flex-end' },
-  paneSend: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' },
-  paneSendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
+  composer: { padding: COMPOSER_SHELL_PADDING, gap: spacing.sm, flexShrink: 0 },
+  actions: { justifyContent: 'flex-end' },
+  send: { width: COMPOSER_TOOLBAR_TOUCH_SIZE, height: COMPOSER_TOOLBAR_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' },
+  sendFace: { width: COMPOSER_SEND_FACE_SIZE, height: COMPOSER_SEND_FACE_SIZE, borderRadius: COMPOSER_SEND_FACE_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   tabsRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   tabs: { flex: 1, minWidth: 0 },
@@ -443,13 +444,6 @@ const styles = StyleSheet.create({
   status: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 32 },
   notice: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs },
   retry: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: spacing.sm },
-  composer: { flexShrink: 0, padding: spacing.md, gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
-  runningRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
-  flexible: { flex: 1, minWidth: 120 },
-  input: { ...typography.body, minHeight: 48, maxHeight: 144, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  sendRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  send: { minHeight: 44, minWidth: 88, paddingHorizontal: spacing.lg, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
-  stop: { minHeight: 44, paddingHorizontal: spacing.md, borderWidth: 1, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   activityToggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   activity: { paddingLeft: spacing.md, paddingVertical: spacing.xs, borderLeftWidth: 2, gap: spacing.xs },
 })

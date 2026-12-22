@@ -17,13 +17,47 @@ await build({
   plugins: [{ name: 'native-geometry-host', setup(context) {
     const mocks = {
       'react-native': `export const Platform={get OS(){return globalThis.layoutGeometryHost.os}}; export const View='View'; export const StyleSheet={create:styles=>styles,absoluteFill:{position:'absolute',left:0,top:0,right:0,bottom:0}};`,
-      'expo-modules-core': `export const requireOptionalNativeModule=()=>globalThis.layoutGeometryHost.available?{measuredChatKeyboardInset:globalThis.layoutGeometryHost.measured,ViewPrototypes:{AgentsDockLayoutGeometry_ChatKeyboardCoverageView:{}}}:null; export const requireNativeViewManager=()=>{globalThis.layoutGeometryHost.resolutions++; return 'NativeGeometry'};`,
+      'expo-modules-core': `export const requireOptionalNativeModule=()=>globalThis.layoutGeometryHost.available?{measuredChatKeyboardInset:globalThis.layoutGeometryHost.measured,ViewPrototypes:{AgentsDockLayoutGeometry_ChatKeyboardCoverageView:{},...globalThis.layoutGeometryHost.views}}:null; export const requireNativeViewManager=()=>{globalThis.layoutGeometryHost.resolutions++; return 'NativeGeometry'};`,
     }
     context.onResolve({ filter: /.*/ }, args => mocks[args.path] ? { path: args.path, namespace: 'geometry-mock' } : undefined)
     context.onLoad({ filter: /.*/, namespace: 'geometry-mock' }, args => ({ contents: mocks[args.path], loader: 'js' }))
   } }],
 })
 after(async () => { await unlink(outfile); delete globalThis.layoutGeometryHost })
+
+test('chat switching keys, picker arrows and hardware submit are separate and support older installations', async () => {
+  const views = { AgentsDockLayoutGeometry_ChatNavigationKeysView: {}, AgentsDockLayoutGeometry_ChatSwitcherKeysView: {}, AgentsDockLayoutGeometry_ChatKeyboardShortcutsView: {} }
+  for (const [os, availableViews] of [['android', views], ['ios', {}], ['ios', views]]) {
+    globalThis.layoutGeometryHost = { os, available: true, resolutions: 0, views: availableViews }
+    const { ChatNavigationKeys, ChatSwitcherKeys, ChatKeyboardShortcuts } = await import(`${pathToFileURL(outfile).href}?${os}-${Object.keys(availableViews).length}`)
+    const received = []
+    const onCommand = command => received.push(command)
+    let tree
+    await act(async () => {
+      tree = TestRenderer.create(React.createElement(React.Fragment, null,
+        React.createElement(ChatNavigationKeys, { labels: { switchChat: 'Switch chat' }, onCommand }),
+        React.createElement(ChatSwitcherKeys, { onCommand }, React.createElement('SearchField')),
+        React.createElement(ChatKeyboardShortcuts, { onSubmit: () => onCommand('submit') }, React.createElement('Composer'))))
+    })
+    try {
+      assert.ok(tree.root.findByType('SearchField'))
+      assert.ok(tree.root.findByType('Composer'))
+      const hosts = tree.root.findAllByType('NativeGeometry')
+      if (os !== 'ios' || availableViews !== views) {
+        assert.equal(hosts.length, 0)
+        assert.equal(globalThis.layoutGeometryHost.resolutions, 0)
+      } else {
+        assert.equal(hosts.length, 3)
+        assert.equal(hosts[0].props.pointerEvents, 'none')
+        hosts[0].props.onNavigationCommand({ nativeEvent: { command: 'switchChat' } })
+        hosts[1].props.onSwitcherCommand({ nativeEvent: { command: 'down' } })
+        assert.deepEqual(received, ['switchChat', 'down'])
+        hosts[2].props.onHardwareSubmit()
+        assert.deepEqual(received, ['switchChat', 'down', 'submit'])
+      }
+    } finally { await act(async () => tree.unmount()) }
+  }
+})
 
 test('native geometry observer stays mounted and forwards current geometry without intercepting controls', async () => {
   globalThis.layoutGeometryHost = { os: 'ios', available: true, resolutions: 0 }

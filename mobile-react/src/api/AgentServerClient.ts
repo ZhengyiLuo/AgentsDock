@@ -27,6 +27,8 @@ import type {
   ProviderPendingInteraction,
   ChatReference,
   TeamReference,
+  SendTurnResult,
+  TurnDeliveryMode,
   CreateJobInput,
   CreateSessionInput,
   Event,
@@ -151,6 +153,13 @@ export class AgentServerTurnAcceptedError extends Error {
   }
 }
 
+export class AgentServerTurnPendingError extends Error {
+  constructor() {
+    super('The server is still accepting this message. Retry the same draft to check delivery.')
+    this.name = 'AgentServerTurnPendingError'
+  }
+}
+
 export class WebSocketConnectionError extends Error {
   constructor(
     public code: number,
@@ -188,14 +197,15 @@ interface ClientScope {
   readonly signal: AbortSignal
 }
 
-type TurnResponse = { session: Session; event?: Event; queued?: boolean; queued_id?: string; position?: number }
-type TurnArguments = [
+type TurnPayload = [
   prompt: string, fileIds: string[], model?: string | null, effort?: string | null,
   clientCapabilities?: readonly string[], chatReferences?: readonly ChatReference[], teamReferences?: readonly TeamReference[],
 ]
+type TurnArguments = [...TurnPayload, deliveryMode?: TurnDeliveryMode]
+type ReserveTurnRequest = (payload: TurnPayload, mode?: TurnDeliveryMode) => Promise<{ id: string; deliveryMode?: TurnDeliveryMode }>
 
 export interface RetainedTurnDelivery {
-  sendTurn(...args: TurnArguments): Promise<TurnResponse>
+  sendTurn(...args: TurnArguments): Promise<SendTurnResult>
   runQueuedNow(queuedId: string): Promise<QueuedRunNowResponse>
   queue(): Promise<QueuedTurn[]>
   release(): void
@@ -298,7 +308,7 @@ export class AgentServerClient {
 
   retainTurnDelivery(
     sessionId: string,
-    options: { queuedId?: string; previousQueuedIds?: ReadonlySet<string> } = {},
+    options: { queuedId?: string; previousQueuedIds?: ReadonlySet<string>; reserveRequest?: ReserveTurnRequest } = {},
   ): RetainedTurnDelivery {
     this.assertValidated()
     const key = Symbol()
@@ -312,12 +322,16 @@ export class AgentServerClient {
     let steered = false
 
     return {
-      sendTurn: async (prompt, files, model, effort, capabilities, chats, teams) => {
+      sendTurn: async (prompt, files, model, effort, capabilities, chats, teams, requestedMode) => {
         this.assertValidated()
         this.turnScope(sessionId, key)
         if (selectedId !== undefined || submittedPrompt !== undefined) throw new Error('This delivery cannot submit another turn.')
         submittedPrompt = prompt.trim()
-        const result = await this.sendTurn(sessionId, prompt, files, model, effort, capabilities, chats, teams, key)
+        const payload: TurnPayload = [prompt, files, model, effort, capabilities, chats, teams]
+        const receipt = options.reserveRequest ? await options.reserveRequest(payload, requestedMode) : undefined
+        const deliveryMode = receipt ? receipt.deliveryMode : requestedMode
+        const result = await this.sendTurn(sessionId, ...payload, deliveryMode, receipt?.id, key)
+        if (deliveryMode || result.delivery_held || result.delivery_uncertain || result.event?.claude_followup_pending) return result
         allowedId = result.queued_id || result.event?.queued_id || undefined
         needsQueueLookup = !allowedId && Boolean(result.queued || result.event?.type === 'turn_queued')
         return result
@@ -329,7 +343,7 @@ export class AgentServerClient {
         const rows = await this.queue(sessionId, key)
         // Legacy receipts can omit the queue ID. Only a unique, newly queued
         // user prompt in this session can authorize the follow-up mutation.
-        const matches = rows.filter(row => isUserQueuedTurn(row) && !previousIds.has(row.queued_id)
+        const matches = rows.filter(row => isUserQueuedTurn(row) && !row.claude_followup_pending && !previousIds.has(row.queued_id)
           && (!row.session_id || row.session_id === sessionId)
           && (row.display_prompt || row.prompt)?.trim() === submittedPrompt)
         if (matches.length === 1) allowedId = matches[0].queued_id
@@ -690,8 +704,10 @@ export class AgentServerClient {
     clientCapabilities: readonly string[] = [],
     chatReferences: readonly ChatReference[] = [],
     teamReferences: readonly TeamReference[] = [],
+    deliveryMode?: TurnDeliveryMode,
+    clientRequestId?: string,
     delivery?: symbol,
-  ): Promise<TurnResponse> {
+  ): Promise<SendTurnResult> {
     const body: Record<string, unknown> = {
       prompt,
       file_ids: fileIds,
@@ -703,20 +719,30 @@ export class AgentServerClient {
     if (clientCapabilities.length) body.client_capabilities = [...clientCapabilities]
     if (chatReferences.length) body.chat_references = chatReferences.map(reference => ({ ...reference }))
     if (teamReferences.length) body.team_references = teamReferences.map(reference => ({ ...reference }))
+    if (deliveryMode) body.delivery_mode = deliveryMode
+    if (clientRequestId) body.client_request_id = clientRequestId
     let accepted = false
     try {
-      const response = await this.request<TurnResponse>(
+      const response = await this.request<SendTurnResult | { acceptance: 'pending'; request_id: string; retry_same_request: boolean }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/turns`,
         { method: 'POST', body: JSON.stringify(body) },
         30_000, false, 'standard', () => { accepted = true }, undefined,
         delivery === undefined ? undefined : this.turnScope(sessionId, delivery),
       )
-      if (!response?.session || response.session.id !== sessionId) throw new Error('Invalid turn response')
+      if (response && 'acceptance' in response) {
+        if (clientRequestId && response.acceptance === 'pending' && response.request_id === clientRequestId && response.retry_same_request === true) {
+          throw new AgentServerTurnPendingError()
+        }
+        throw new Error('Invalid turn response')
+      }
+      if (response?.session?.id !== sessionId || (response.event && response.event.session_id !== sessionId)) {
+        throw new Error('Invalid turn response')
+      }
       return response
     } catch (error) {
       // A received HTTP success is not an unsent draft, even if body reading,
       // decoding or scope validation subsequently fails. Never replay it.
-      if (accepted) throw new AgentServerTurnAcceptedError(error)
+      if (accepted && !(error instanceof AgentServerTurnPendingError)) throw new AgentServerTurnAcceptedError(error)
       throw error
     }
   }

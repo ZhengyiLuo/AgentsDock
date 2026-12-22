@@ -12,6 +12,10 @@ const originalSync = useAppStore.getState().syncSelectedSession
 const admittedFile = { id: 'sent-file', filename: 'sent.txt' }
 const nextFile = { id: 'next-file', filename: 'next.txt' }
 const requests: Array<{ path: string; method: string }> = []
+const bodies: Array<Record<string, unknown>> = []
+const nativeHealth: Health = { ...health, capabilities: {
+  codex_turn_steer_v1: { available: true }, claude_turn_followup_v1: { available: true },
+} }
 let syncs = 0
 let respond: () => Promise<Response>
 function json(body: unknown, status = 200): Response {
@@ -25,13 +29,14 @@ function deferred<T>() {
 function reset() {
   client.markValidated()
   requests.length = 0
+  bodies.length = 0
   syncs = 0
   useAppStore.setState({ initialized: true, serverConfigured: true, activeProfileId: 'uninitialized', profileGeneration: 0,
     connected: true, connecting: false, switchingProfileId: null, workspaceAdopting: false, selectedSessionId: session.id,
     sessions: [session], health, runtime: null, drafts: { [session.id]: 'Submitted message' },
     uploads: { [session.id]: [admittedFile] }, uploadPending: {}, uploadFailed: {},
     chatReferencesBySession: {}, teamReferencesBySession: {}, snapshots: {}, historyWindow: null,
-    sendingSessionIds: new Set(), sendErrorsBySession: {}, turnAdmissionTokens: {}, error: null,
+    activeSessionIds: new Set(), stoppingSessionIds: new Set(), sendingSessionIds: new Set(), sendErrorsBySession: {}, turnAdmissionTokens: {}, error: null,
     syncSelectedSession: async () => { syncs += 1 },
   })
 }
@@ -43,7 +48,166 @@ try {
     requests.push(request)
     assert.equal(request.method, 'POST')
     assert.equal(request.path, `/api/sessions/${session.id}/turns`)
+    bodies.push(JSON.parse(String(init?.body)))
     return respond()
+  }
+
+  for (const [backend, deliveryMode] of [['codex', 'steer'], ['claude', 'followup']] as const) {
+    await test(`${backend} sends a single attachment-only ${deliveryMode} to its original active chat even after selection changes`, async () => {
+      reset()
+      const target = { ...session, backend }
+      useAppStore.setState({
+        health: nativeHealth, sessions: [target], activeSessionIds: new Set([session.id]), drafts: { [session.id]: '' },
+      })
+      const admissionToken = useAppStore.getState().beginTurnAdmission(session.id)!
+      useAppStore.setState({ selectedSessionId: 'other', error: 'Other status' })
+      const finish = deferred<void>()
+      respond = async () => { await finish.promise; return json({ session: target, queued: true, queued_id: 'queued' }) }
+      const deliver = () => useAppStore.getState().sendPrompt(true, 0, session.id, { admissionToken, deliveryMode })
+      const sending = deliver()
+      assert.equal(await deliver(), false)
+      finish.resolve()
+      assert.equal(await sending, true)
+      const { client_request_id, ...body } = bodies[0]
+      assert.equal(typeof client_request_id, 'string')
+      assert.match(String(client_request_id), /^[A-Za-z0-9_-]{8,128}$/)
+      assert.deepEqual(body, { prompt: '', file_ids: [admittedFile.id], model: '', effort: '', delivery_mode: deliveryMode })
+      assert.equal(requests.length, 1)
+      assert.equal(useAppStore.getState().error, 'Other status')
+      assert.deepEqual(useAppStore.getState().uploads[session.id], [])
+      assert.equal(syncs, 0)
+    })
+
+    await test(`${backend} uses one ordinary POST for unsupported or inactive ${deliveryMode}, with no Run now`, async () => {
+      for (const reason of ['missing', 'disabled', 'wrong-backend', 'idle', 'stopping']) {
+        reset()
+        const target: Session = { ...session, backend: reason === 'wrong-backend' ? (backend === 'codex' ? 'claude' : 'codex') : backend }
+        useAppStore.setState({
+          sessions: [target],
+          health: reason === 'missing' ? health : reason === 'disabled' ? { ...health, capabilities: {
+            codex_turn_steer_v1: { available: false }, claude_turn_followup_v1: { available: false },
+          } } : nativeHealth,
+          activeSessionIds: new Set([reason === 'idle' ? 'other' : session.id]),
+          stoppingSessionIds: new Set(reason === 'stopping' ? [session.id] : []),
+        })
+        respond = async () => json({ session: target, queued: true, queued_id: 'queued' })
+        assert.equal(await useAppStore.getState().sendPrompt(true, 0, session.id, { deliveryMode }), true, reason)
+        assert.equal(requests.length, 1, reason)
+        assert.equal(Object.hasOwn(bodies[0], 'delivery_mode'), false, reason)
+        assert.equal(Object.hasOwn(bodies[0], 'client_request_id'), reason !== 'missing' && reason !== 'disabled', reason)
+        assert.equal(useAppStore.getState().error, null, reason)
+      }
+    })
+  }
+
+  for (const [backend, nativeMode] of [['codex', 'steer'], ['claude', 'followup']] as const) {
+    for (const initiallyRunning of [false, true]) {
+      await test(`${backend} retries exactly the same request when the chat becomes ${initiallyRunning ? 'idle' : 'active'}`, async () => {
+        reset()
+        const target: Session = { ...session, backend }
+        useAppStore.setState({ health: nativeHealth, sessions: [target] })
+        const deliver = (running: boolean) => {
+          useAppStore.setState({ activeSessionIds: new Set(running ? [session.id] : []) })
+          return useAppStore.getState().sendPrompt(false, 0, session.id, { deliveryMode: running ? nativeMode : undefined })
+        }
+        respond = async () => { throw new TypeError('Reply lost') }
+        assert.equal(await deliver(initiallyRunning), false)
+        assert.equal(bodies[0].delivery_mode, initiallyRunning ? nativeMode : undefined)
+        assert.equal(typeof bodies[0].client_request_id, 'string')
+        respond = async () => json({ session: target, queued: true, queued_id: 'already-accepted' })
+        assert.equal(await deliver(!initiallyRunning), true)
+        assert.deepEqual(bodies[1], bodies[0])
+        assert.equal(requests.length, 2)
+        assert.equal(useAppStore.getState().drafts[session.id], '')
+      })
+    }
+  }
+
+  await test('ordinary Send, explicit Queue and Send now keep separate pending admissions even with identical drafts', async () => {
+    reset()
+    useAppStore.setState({ health: { ...nativeHealth, server_identity: 'action-test' }, activeSessionIds: new Set([session.id]) })
+    const state = useAppStore.getState()
+    const ordinary = () => state.sendPrompt(false, 0, session.id, { deliveryMode: 'steer' })
+    const queue = () => state.sendPrompt(false, 0, session.id, { queueOnly: true })
+    const sendNow = () => state.sendPrompt(true, 0, session.id)
+    respond = async () => json({ acceptance: 'pending', retry_same_request: true, request_id: bodies.at(-1)?.client_request_id }, 202)
+    for (const deliver of [ordinary, queue, sendNow, ordinary, queue, sendNow]) assert.equal(await deliver(), false)
+    assert.equal(requests.length, 6)
+    assert.deepEqual(bodies.slice(3), bodies.slice(0, 3))
+    assert.deepEqual(bodies.slice(0, 3).map(body => body.delivery_mode), ['steer', undefined, undefined])
+    assert.equal(new Set(bodies.map(body => body.client_request_id)).size, 3)
+    assert.equal(useAppStore.getState().drafts[session.id], 'Submitted message')
+    respond = async () => json({ session, queued: true, queued_id: 'new' })
+    assert.equal(await state.sendPrompt(true, 0, session.id, { queueOnly: true, deliveryMode: 'steer' }), true)
+    assert.deepEqual(bodies[6], bodies[1])
+    assert.equal(requests.length, 7)
+  })
+
+  for (const deliveryMode of [undefined, 'steer'] as const) {
+    await test(`${deliveryMode ?? 'ordinary send'} retries pending and lost HTTP replies only on request, reusing the same durable ID`, async () => {
+      reset()
+      useAppStore.setState({ health: nativeHealth, activeSessionIds: new Set([session.id]) })
+      const deliver = () => useAppStore.getState().sendPrompt(Boolean(deliveryMode), 0, session.id, { deliveryMode })
+      respond = async () => json({ acceptance: 'pending', retry_same_request: true, request_id: bodies.at(-1)?.client_request_id }, 202)
+      assert.equal(await deliver(), false)
+      assert.equal(requests.length, 1)
+      assert.match(useAppStore.getState().error ?? '', /still accepting/)
+      assert.equal(useAppStore.getState().drafts[session.id], 'Submitted message')
+      assert.deepEqual(useAppStore.getState().uploads[session.id], [admittedFile])
+      assert.equal(typeof bodies[0].client_request_id, 'string')
+      assert.match(String(bodies[0].client_request_id), /^[A-Za-z0-9_-]{8,128}$/)
+      assert.equal(bodies[0].delivery_mode, deliveryMode)
+      respond = async () => { throw new TypeError('Synthetic transport failure') }
+      assert.equal(await deliver(), false)
+      assert.equal(requests.length, 2)
+      assert.deepEqual(bodies[1], bodies[0])
+      respond = async () => json({ session, queued: true, queued_id: 'same-turn' })
+      assert.equal(await deliver(), true)
+      assert.equal(requests.length, 3)
+      assert.deepEqual(bodies[2], bodies[0])
+      assert.equal(useAppStore.getState().drafts[session.id], '')
+      const acceptedId = bodies[0].client_request_id
+      reset()
+      useAppStore.setState({ health: nativeHealth, activeSessionIds: new Set([session.id]) })
+      assert.equal(await deliver(), true)
+      assert.notEqual(bodies[0].client_request_id, acceptedId)
+      assert.equal(requests.length, 1)
+    })
+  }
+
+  await test('edited messages and different servers never reuse a pending request ID', async () => {
+    reset()
+    useAppStore.setState({ health: nativeHealth })
+    respond = async () => { throw new TypeError('Synthetic transport failure') }
+    assert.equal(await send(), false)
+    useAppStore.setState({ drafts: { [session.id]: 'Revised' } })
+    assert.equal(await send(), false)
+    useAppStore.setState({ health: { ...nativeHealth, server_identity: 'different' } })
+    assert.equal(await send(), false)
+    assert.equal(requests.length, 3)
+    assert.equal(new Set(bodies.map(body => body.client_request_id)).size, 3)
+  })
+
+  for (const result of ['delivery_held', 'delivery_uncertain'] as const) {
+    await test(`${result} settles the admission without replaying it or consuming the next draft`, async () => {
+      reset()
+      const target: Session = { ...session, backend: 'claude' }
+      useAppStore.setState({ sessions: [target], health: nativeHealth, activeSessionIds: new Set([session.id]) })
+      const finish = deferred<void>()
+      respond = async () => { await finish.promise; return json({ session: target, [result]: true, queued: true, queued_id: 'held' }) }
+      const sending = useAppStore.getState().sendPrompt(true, 0, session.id, { deliveryMode: 'followup' })
+      useAppStore.setState({ drafts: { [session.id]: 'Next message' }, uploads: { [session.id]: [admittedFile, nextFile] } })
+      finish.resolve()
+      assert.equal(await sending, true)
+      const state = useAppStore.getState()
+      assert.equal(state.drafts[session.id], 'Next message')
+      assert.deepEqual(state.uploads[session.id], [nextFile])
+      assert.match(state.sendErrorsBySession[session.id] ?? '', result === 'delivery_held' ? /held this follow-up/ : /Claude did not confirm receipt/)
+      assert.equal(state.error, state.sendErrorsBySession[session.id])
+      assert.equal(state.turnAdmissionTokens[session.id], undefined)
+      assert.equal(requests.length, 1)
+      assert.equal(syncs, 1)
+    })
   }
 
   for (const failure of ['revoked-reading-response', 'invalid-response', 'invalid-envelope'] as const) {

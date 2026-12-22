@@ -2,7 +2,7 @@
   "expo": {
     "name": "AgentsDock",
     "slug": "agentsdock-react",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "scheme": "com.zhengyiluo.ZenithDock",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.zhengyiluo.ZenithDock",
-      "buildNumber": "231",
+      "buildNumber": "232",
       "privacyManifests": {
         "NSPrivacyTracking": false,
         "NSPrivacyCollectedDataTypes": []

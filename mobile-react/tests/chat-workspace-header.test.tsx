@@ -194,6 +194,22 @@ try {
 
   Platform.OS = 'ios'
   await act(async () => useAppStore.setState({ sessions: chats }))
+  setHeaderRail(false)
+  await act(async () => view.update(render(375, false)))
+  assert.ok(node('chat-status-row').findAllByProps({ testID: 'chat-details' }).length)
+  assert.equal(node('chat-status-row').findAllByProps({ testID: 'chat-search' }).length, 0)
+  assert.ok(renderedStyle('chat-details').minWidth >= 78)
+  assert.ok(renderedStyle('chat-details').minHeight >= 44)
+  const previousSync = useAppStore.getState().syncStatus
+  await act(async () => useAppStore.setState({ connected: true, syncStatus: 'live' }))
+  await act(async () => node('chat-details').props.onPress())
+  assert.equal(calls.pop(), 'details')
+  await act(async () => useAppStore.setState({ syncStatus: 'error' }))
+  await act(async () => node('chat-details').props.onPress())
+  assert.equal(calls.pop(), 'sync')
+  await act(async () => useAppStore.setState({ syncStatus: previousSync }))
+  await act(async () => view.update(render(480, false)))
+  assert.throws(() => node('chat-status-row'))
   for (const rail of [true, false]) {
     setHeaderRail(rail)
     await act(async () => view.update(render(rail ? 800 : 375, true)))

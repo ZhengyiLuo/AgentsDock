@@ -57,8 +57,9 @@ test('Android release identity, LAN access, keyboard resize, icon, and notificat
 
 test('Android chat body consumes edge-to-edge IME insets instead of sitting under the keyboard', () => {
   assert.equal(config.android.softwareKeyboardLayoutMode, 'resize')
-  assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \? 'padding' : Platform\.OS === 'android' \? 'height' : undefined\}/)
-  assert.match(chatScreen, /automaticOffset=\{Platform\.OS === 'android'\}/)
+  assert.match(chatScreen, /behavior=\{Platform\.OS === 'ios' \|\| Platform\.OS === 'android' \? 'padding' : undefined\}/)
+  assert.doesNotMatch(chatScreen, /automaticOffset=/)
+  assert.match(chatScreen, /keyboardVerticalOffset=\{insets\.top \+ viewportTop\}/)
   assert.match(chatScreen, /const safeBottom = bottomSafeArea \?\? insets\.bottom/)
   assert.match(chatScreen, /const dockBottom = Platform\.OS === 'ios'[\s\S]*?: keyboardVisible \? 0 : safeBottom/)
   assert.match(chatScreen, /paddingBottom: dockBottom/)

@@ -509,6 +509,42 @@ assert(
   'real server errors must remain visible after status suppression',
 )
 
+for (const backend of ['codex', 'claude'] as const) {
+  const run = { backend, run_id: 'owner' }
+  const report: AgentFile = { id: 'report', session_id: 'chat-1', filename: 'report.pdf' }
+  const accepted = event(3, 'turn_steered', {
+    ...run, native_steer: true, native_followup: true, provider_user_authored: true, queued_id: 'follow',
+    provider_turn_id: 'turn', provider_message_id: backend === 'codex' ? 'follow' : 'native-message',
+    prompt: 'Provider-only metadata', display_prompt: 'Read the report', file_ids: [report.id],
+  })
+  const history = [
+    event(1, 'turn_started', { ...run, prompt: 'Start work' }),
+    event(2, 'reasoning_summary', { ...run, text: 'Before the follow-up' }),
+    accepted, { ...accepted, id: 'replayed' },
+    event(4, 'reasoning_summary', { ...run, text: 'After the follow-up' }),
+    event(5, 'file_uploaded', { file: report }),
+  ]
+  const live = projectTimeline(history, [])
+  const reopened = projectTimeline([...history, event(6, 'turn_finished', { ...run, result_text: 'Done' })], [report])
+  for (const projection of [live, reopened]) {
+    const users = projection.filter(row => row.kind === 'message' && row.role === 'user')
+    const second = users[1]
+    assert(users.length === 2 && second.kind === 'message' && second.seq === 3
+      && messageText(second.events[0]) === 'Read the report' && second.files.length === 1 && second.files[0].id === report.id,
+    'each native input must render once in order with its own files and display prompt')
+    assert(!projection.some(row => row.kind === 'media' || row.kind === 'system'), 'the attachment and receipt must not become extra cards')
+    const traces = projection.filter(row => row.kind === 'trace')
+    assert(traces.length === 2 && !traces[0].active && traces[1].active === (projection === live),
+      'reasoning before and after an input belongs on opposite sides of its bubble')
+  }
+  const filesOnly = projectTimeline([{ ...accepted, display_prompt: '' }], [report])
+  assert(filesOnly.length === 1 && filesOnly[0].kind === 'message' && filesOnly[0].files[0] === report,
+    'an attachment-only native input must be visible even at the start of a partial page')
+  assert(!projectTimeline([{ ...accepted, provider_generated: true }], [report]).length, 'provider output cannot forge a user input')
+  const foreign = projectTimeline([accepted], [{ ...report, session_id: 'another-chat' }])
+  assert(foreign[0].kind === 'message' && !foreign[0].files.length, 'never attach an unrelated chat’s file to a follow-up')
+}
+
 const manualDefer = event(1, 'turn_deferred', { queued_id: 'pending', message: 'The provider is still starting.' })
 const otherDefer = event(2, 'turn_deferred', { queued_id: 'other', message: 'This delivery needs attention.' })
 const updatedDefer = event(3, 'turn_deferred', { queued_id: 'pending', message: 'Retry after the current action.' })

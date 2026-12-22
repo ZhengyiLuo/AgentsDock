@@ -16,6 +16,180 @@ public final class AgentsDockLayoutGeometryModule: Module {
         if active { view.reconcileActiveWindow() }
       }
     }
+
+    View(ChatKeyboardShortcutsView.self) {
+      Events("onHardwareSubmit")
+    }
+
+    View(ChatNavigationKeysView.self) {
+      Events("onNavigationCommand")
+      Prop("labels") { (view: ChatNavigationKeysView, labels: [String: String]) in
+        view.labels = labels
+      }
+    }
+
+    View(ChatSwitcherKeysView.self) {
+      Events("onSwitcherCommand")
+    }
+  }
+}
+
+@MainActor
+private func editingView(in view: UIView) -> UIView? {
+  if view.isFirstResponder && view is UIKeyInput { return view }
+  for child in view.subviews {
+    if let found = editingView(in: child) { return found }
+  }
+  return nil
+}
+
+final class ChatKeyboardShortcutsView: ExpoView {
+  private let onHardwareSubmit = EventDispatcher()
+  private lazy var submitCommand: UIKeyCommand = {
+    let command = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(submitMessage(_:)))
+    command.wantsPriorityOverSystemBehavior = true
+    return command
+  }()
+
+  override var keyCommands: [UIKeyCommand]? { [submitCommand] }
+
+  private var canSubmit: Bool {
+    guard window?.windowScene?.activationState == .foregroundActive,
+          let input = editingView(in: self) as? UITextView else { return false }
+    return input.isEditable && input.markedTextRange == nil
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(submitMessage(_:)) { return canSubmit }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  @objc private func submitMessage(_ command: UIKeyCommand) {
+    guard command.modifierFlags.isEmpty, canSubmit else { return }
+    onHardwareSubmit()
+  }
+}
+
+private let chatNavigationCommand = Notification.Name("AgentsDockChatNavigationCommand")
+
+private extension UIViewController {
+  @objc func agentsDockNavigateChat(_ command: UIKeyCommand) {
+    guard presentedViewController == nil, let window = viewIfLoaded?.window,
+          window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
+          let action = command.propertyList as? String else { return }
+    if let input = editingView(in: window) as? UITextInput, input.markedTextRange != nil { return }
+    NotificationCenter.default.post(name: chatNavigationCommand, object: self, userInfo: ["command": action])
+  }
+}
+
+final class ChatNavigationKeysView: ExpoView {
+  private let onNavigationCommand = EventDispatcher()
+  private weak var host: UIViewController?
+  private var commands: [UIKeyCommand] = []
+  var labels: [String: String] = [:] {
+    didSet { if labels != oldValue { installCommands() } }
+  }
+
+  override var canBecomeFirstResponder: Bool { true }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    let center = NotificationCenter.default
+    center.removeObserver(self)
+    installCommands()
+    guard let window, let scene = window.windowScene else { return }
+    center.addObserver(self, selector: #selector(scheduleIdleFocus), name: UIWindow.didBecomeKeyNotification, object: window)
+    center.addObserver(self, selector: #selector(scheduleIdleFocus), name: UIScene.didActivateNotification, object: scene)
+    for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification,
+                 UIResponder.keyboardDidHideNotification] {
+      center.addObserver(self, selector: #selector(scheduleIdleFocus), name: name, object: nil)
+    }
+    scheduleIdleFocus()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+      self?.scheduleIdleFocus()
+    }
+  }
+
+  @objc private func scheduleIdleFocus() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let host = self.host else { return }
+      if let transition = host.presentedViewController?.transitionCoordinator ?? host.transitionCoordinator,
+         transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+           DispatchQueue.main.async { self?.focusIfIdle() }
+         }) { return }
+      self.focusIfIdle()
+    }
+  }
+
+  private func focusIfIdle() {
+    guard !isFirstResponder, let window, window.isKeyWindow,
+          window.windowScene?.activationState == .foregroundActive,
+          let host, host.presentedViewController == nil, editingView(in: window) == nil else { return }
+    becomeFirstResponder()
+  }
+
+  private func installCommands() {
+    NotificationCenter.default.removeObserver(self, name: chatNavigationCommand, object: host)
+    for command in commands { host?.removeKeyCommand(command) }
+    commands.removeAll()
+    host = window?.rootViewController
+    guard let host, !labels.isEmpty else { return }
+    NotificationCenter.default.addObserver(self, selector: #selector(navigate(_:)), name: chatNavigationCommand, object: host)
+    let bindings: [(String, String, UIKeyModifierFlags)] = [
+      ("switchChat", "p", .command),
+      ("previousChat", UIKeyCommand.inputLeftArrow, [.alternate, .command]),
+      ("nextChat", UIKeyCommand.inputRightArrow, [.alternate, .command]),
+      ("previousWorkspace", UIKeyCommand.inputLeftArrow, [.control, .command]),
+      ("nextWorkspace", UIKeyCommand.inputRightArrow, [.control, .command]),
+    ]
+    for (name, input, modifiers) in bindings {
+      guard let label = labels[name] else { continue }
+      let command = UIKeyCommand(title: label, action: #selector(UIViewController.agentsDockNavigateChat(_:)),
+                                 input: input, modifierFlags: modifiers, propertyList: name)
+      command.wantsPriorityOverSystemBehavior = true
+      commands.append(command)
+      host.addKeyCommand(command)
+    }
+  }
+
+  @objc private func navigate(_ note: Notification) {
+    guard let name = note.userInfo?["command"] as? String, labels[name] != nil else { return }
+    onNavigationCommand(["command": name])
+  }
+}
+
+final class ChatSwitcherKeysView: ExpoView {
+  private let onSwitcherCommand = EventDispatcher()
+  private lazy var bindings: [UIKeyCommand] = [
+    shortcut(UIKeyCommand.inputUpArrow, "up"),
+    shortcut(UIKeyCommand.inputDownArrow, "down"),
+    shortcut(UIKeyCommand.inputEscape, "escape"),
+    shortcut("p", "focus", .command),
+  ]
+
+  private func shortcut(_ input: String, _ name: String, _ modifiers: UIKeyModifierFlags = []) -> UIKeyCommand {
+    let command = UIKeyCommand(title: "", action: #selector(moveSelection(_:)),
+                               input: input, modifierFlags: modifiers, propertyList: name)
+    command.wantsPriorityOverSystemBehavior = true
+    return command
+  }
+
+  override var keyCommands: [UIKeyCommand]? { bindings }
+
+  private var canNavigate: Bool {
+    guard window?.windowScene?.activationState == .foregroundActive,
+          let input = editingView(in: self) as? UITextInput else { return false }
+    return input.markedTextRange == nil
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(moveSelection(_:)) { return canNavigate }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  @objc private func moveSelection(_ command: UIKeyCommand) {
+    guard canNavigate, let name = command.propertyList as? String else { return }
+    onSwitcherCommand(["command": name])
   }
 }
 
@@ -84,16 +258,6 @@ final class ChatKeyboardCoverageView: ExpoView {
     }
     if sceneIsActive { editor = editingView(in: window) }
     setNeedsLayout()
-  }
-
-  // Called only when attaching to an already-editing window or starting a new
-  // keyboard transition. Animation ticks just validate the weak responder.
-  private func editingView(in view: UIView) -> UIView? {
-    if view.isFirstResponder && view is UIKeyInput { return view }
-    for child in view.subviews {
-      if let found = editingView(in: child) { return found }
-    }
-    return nil
   }
 
   @objc private func sceneWillDeactivate() {

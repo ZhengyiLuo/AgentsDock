@@ -262,7 +262,7 @@ function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: 
 
 const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
-  handle: { width: 36, height: 5, borderRadius: 4, backgroundColor: '#88888866', marginTop: 8, alignSelf: 'center' },
+  handle: { width: 36, height: 5, borderRadius: radius.round, backgroundColor: '#88888866', marginTop: 8, alignSelf: 'center' },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth },
   heading: { ...typography.title, fontWeight: '700', flex: 1 },
   content: { paddingHorizontal: spacing.md, paddingBottom: spacing.xl },

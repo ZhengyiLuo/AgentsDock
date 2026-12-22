@@ -58,7 +58,7 @@ function reset(draft = 'Ask @@DPark for help.', references = [reference(draft)])
     health, runtime: null, sessions: [session], drafts: { [SESSION]: draft },
     chatReferencesBySession: {}, teamReferencesBySession: { [SESSION]: references },
     uploads: {}, uploadPending: {}, uploadFailed: {}, snapshots: {}, historyWindow: null,
-    sendingSessionIds: new Set(), turnAdmissionTokens: {}, error: null,
+    activeSessionIds: new Set(), sendingSessionIds: new Set(), turnAdmissionTokens: {}, error: null,
     syncSelectedSession: async () => {},
   })
 }
@@ -219,15 +219,43 @@ try {
     assert.deepEqual(useAppStore.getState().snapshots[SESSION].queuedTurns[0].file_ids, ['queued-file'])
   })
 
+  const prompt = 'Ask @Local and @@DPark for help.'
+  const local: ChatReference = { session_id: 'chat-local', display_title_snapshot: 'Local', action: 'route', grant_intent: true, source_text_start: 4, source_text_end: 10 }
+  const mixedHealth: Health = { ...health, capabilities: { ...health.capabilities, cross_chat_handoffs_v1: {
+    available: true, version: 7, actions: ['route'], supported_target_backends: ['codex', 'claude'],
+    features: { durable_route_grants: true, agent_cross_chat_routes: true, agent_ambient_local_handoffs: false },
+    agent_routes: { policy: 'default_deny', client_capability: 'agent_cross_chat_routes_v2' },
+  } } }
+  const configureMixed = () => useAppStore.setState({ health: mixedHealth, sessions: [session, { id: 'chat-local', title: 'Local', backend: 'claude' }], chatReferencesBySession: { [SESSION]: [local] } })
+
+  await test('a rejected steer keeps both references and attachments, and retries only on explicit resubmission', async () => {
+    reset(prompt)
+    configureMixed()
+    const file = { id: 'attached-file', filename: 'notes.txt' }
+    useAppStore.setState({
+      health: { ...mixedHealth, capabilities: { ...mixedHealth.capabilities, codex_turn_steer_v1: { available: true } } },
+      activeSessionIds: new Set([SESSION]), uploads: { [SESSION]: [file] },
+    })
+    const steer = () => useAppStore.getState().sendPrompt(true, 0, SESSION, { deliveryMode: 'steer' })
+    respond = async () => response({ detail: 'Temporary send failure' }, 503)
+    assert.equal(await steer(), false)
+    assert.equal(requests.length, 1)
+    assert.deepEqual(requests[0].body.file_ids, [file.id])
+    assert.deepEqual(requests[0].body.chat_references, [local])
+    assert.deepEqual(requests[0].body.team_references, [reference(prompt)])
+    assert.equal(requests[0].body.delivery_mode, 'steer')
+    assert.equal(useAppStore.getState().drafts[SESSION], prompt)
+    assert.deepEqual(useAppStore.getState().uploads[SESSION], [file])
+    assert.deepEqual(useAppStore.getState().chatReferencesBySession[SESSION], [local])
+    assert.deepEqual(useAppStore.getState().teamReferencesBySession[SESSION], [reference(prompt)])
+    respond = async () => response({ session, queued: true, queued_id: 'manual' })
+    assert.equal(await steer(), true)
+    assert.deepEqual(requests.filter(request => request.method === 'POST').map(request => request.body), [requests[0].body, requests[0].body])
+    assert.deepEqual(useAppStore.getState().uploads[SESSION], [])
+    assert.equal(useAppStore.getState().drafts[SESSION], '')
+  })
+
   await test('local @Chat grants and cross-server @@ recipients coexist through send and queue edits', async () => {
-    const prompt = 'Ask @Local and @@DPark for help.'
-    const local: ChatReference = { session_id: 'chat-local', display_title_snapshot: 'Local', action: 'route', grant_intent: true, source_text_start: 4, source_text_end: 10 }
-    const mixedHealth: Health = { ...health, capabilities: { ...health.capabilities, cross_chat_handoffs_v1: {
-      available: true, version: 7, actions: ['route'], supported_target_backends: ['codex', 'claude'],
-      features: { durable_route_grants: true, agent_cross_chat_routes: true, agent_ambient_local_handoffs: false },
-      agent_routes: { policy: 'default_deny', client_capability: 'agent_cross_chat_routes_v2' },
-    } } }
-    const configureMixed = () => useAppStore.setState({ health: mixedHealth, sessions: [session, { id: 'chat-local', title: 'Local', backend: 'claude' }], chatReferencesBySession: { [SESSION]: [local] } })
     reset(prompt)
     configureMixed()
     assert.equal(await send(), true)

@@ -6,6 +6,7 @@ import { Modal } from './component-mocks/react-native'
 import { createWorkspaceDropdown, WorkspaceDropdownContext } from '../src/components/ChatWorkspaceMenu'
 import { ChatWorkspaceSheet } from '../src/components/ChatWorkspaceSheet'
 import { useChatWorkspaceNavigation } from '../src/components/ChatWorkspaceNavigation'
+import { ChatNavigationShortcuts } from '../src/components/ChatNavigationShortcuts'
 import { type WorkspaceSnapshot } from '../src/lib/chat-workspaces'
 import { resetComponentStore, setTestClient, useAppStore } from './component-mocks/app-store'
 import type { Session } from '../src/types'
@@ -40,10 +41,14 @@ setTestClient({
 
 let nav!: ReturnType<typeof useChatWorkspaceNavigation>
 let chatOpens = 0
+let shortcutOpens = 0
 const dropdown = createWorkspaceDropdown()
 function Host() {
   nav = useChatWorkspaceNavigation(() => { chatOpens++ })
-  return <WorkspaceDropdownContext.Provider value={dropdown}>{nav.page && <ChatWorkspaceSheet navigation={nav} page={nav.page} />}</WorkspaceDropdownContext.Provider>
+  return <WorkspaceDropdownContext.Provider value={dropdown}>
+    {nav.page ? <ChatWorkspaceSheet navigation={nav} page={nav.page} />
+      : <ChatNavigationShortcuts navigation={nav} onOpen={() => { shortcutOpens++ }} />}
+  </WorkspaceDropdownContext.Provider>
 }
 let tree!: ReturnType<typeof create>
 await act(async () => { tree = create(<Host />) })
@@ -328,5 +333,55 @@ try {
   await act(async () => useAppStore.setState({ selectedSessionId: 'F' }))
   assert.equal(nav.page, null, 'an externally selected chat dismisses management for the prior chat')
   unpublish()
+
+  const keyboardSaves = saves
+  await act(async () => useAppStore.setState({ sessions }))
+  const keyboardGroups = [
+    { ...ship, panes: { primary: 'A', secondary: 'unavailable', tertiary: 'C' } },
+    empty, missing, { ...research, panes: { primary: 'D', secondary: 'E' } },
+  ]
+  await move(keyboardGroups)
+  const keys = () => tree.root.find(node => node.type === 'ChatNavigationKeys')
+  const invoke = (name: string) => act(async () => keys().props.onCommand(name))
+  const selected = () => useAppStore.getState().selectedSessionId
+  assert.deepEqual(Object.keys(keys().props.labels), ['switchChat'])
+  await invoke('switchChat')
+  await act(async () => tree.root.find(node => node.type === 'ChatSwitcherKeys').props.onCommand('escape'))
+  assert.throws(() => host('chat-switcher-input'))
+  assert.equal(shortcutOpens, 0)
+  assert.equal(selected(), 'F')
+  await invoke('switchChat')
+  await press('chat-switcher-row-A')
+  assert.equal(selected(), 'A')
+  assert.equal(nav.active?.id, ship.id)
+  assert.ok(keys().props.labels.nextChat && keys().props.labels.nextWorkspace)
+  await invoke('nextChat')
+  assert.equal(selected(), 'C', 'skip missing chats')
+  await invoke('nextChat')
+  assert.equal(selected(), 'C', 'do not wrap chat positions')
+  assert.equal(shortcutOpens, 2)
+  await invoke('previousChat')
+  assert.equal(selected(), 'A')
+  await invoke('previousWorkspace')
+  assert.equal(nav.active?.id, research.id, 'wrap in catalog order')
+  await invoke(selected() === 'D' ? 'nextChat' : 'previousChat')
+  const rememberedChat = selected()
+  await invoke('nextWorkspace')
+  assert.equal(selected(), 'A', 'restore the last chat in the destination workspace')
+  await invoke('nextWorkspace')
+  assert.equal(selected(), rememberedChat, 'skip empty and unavailable workspaces')
+  let resolveLastChat!: (id: string) => void
+  lastChatRead = new Promise(resolve => { resolveLastChat = resolve })
+  await invoke('previousWorkspace')
+  await invoke('switchChat')
+  await act(async () => resolveLastChat('C'))
+  assert.equal(selected(), rememberedChat, 'a delayed workspace read must not override opening the picker')
+  await press('chat-switcher-close')
+  lastChatRead = undefined
+  const previousCommand = keys().props.onCommand
+  await act(async () => useAppStore.setState({ profileGeneration: 3 }))
+  await act(async () => previousCommand('switchChat'))
+  assert.throws(() => host('chat-switcher-input'), 'ignore a shortcut from an old connection')
+  assert.equal(saves, keyboardSaves, 'shortcuts never edit shared workspace membership')
 } finally { await act(async () => tree.unmount()) }
 console.log('Workspace creation, duplicate/capacity limits, member navigation and local focus passed.')

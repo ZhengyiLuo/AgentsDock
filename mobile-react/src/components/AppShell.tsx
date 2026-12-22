@@ -24,6 +24,7 @@ import { selectServerAddress } from '../lib/server-address-selection'
 import { useAppStore } from '../store/useAppStore'
 import { radius, usePalette } from '../theme'
 import { ChatScreen } from './ChatScreen'
+import { ChatNavigationShortcuts } from './ChatNavigationShortcuts'
 import { useChatWorkspaceNavigation, type WorkspacePage } from './ChatWorkspaceNavigation'
 import type { TimelineHandle } from './Timeline'
 import { createWorkspaceDropdown, WorkspaceDropdownContext } from './ChatWorkspaceMenu'
@@ -241,6 +242,15 @@ function AppShellContent() {
     requestAnimationFrame(dismissAppKeyboard)
   }, [])
   const chatWorkspaces = useChatWorkspaceNavigation(openMobileChat)
+  const keyboardComposer = useRef<{ focus: () => void }>(null)
+  function focusKeyboardComposer() {
+    const target = useAppStore.getState().selectedSessionId
+    requestAnimationFrame(() => {
+      const state = useAppStore.getState()
+      if (target && state.selectedSessionId === target && state.profileGeneration === profileGeneration
+        && !state.switchingProfileId && !state.workspaceAdopting) keyboardComposer.current?.focus()
+    })
+  }
   const timeline = useRef<TimelineHandle>(null)
   function openWorkspacePage(page: WorkspacePage) {
     timeline.current?.preserveForWorkspaceSheet()
@@ -503,7 +513,7 @@ function AppShellContent() {
       onWidthChange={setPreferredSidebarWidth} /> : null}
   </>
   const chat = selected
-    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} timelineRef={timeline} workspaceSheetOpen={Boolean(chatWorkspaces.page)}
+    ? <ChatScreen key={`${connectionKey}:${selected.id}`} sessionId={selected.id} composerRef={keyboardComposer} timelineRef={timeline} workspaceSheetOpen={Boolean(chatWorkspaces.page)}
         workspace={chatWorkspaces.active ? {
           id: chatWorkspaces.active.id, name: chatWorkspaces.activeName,
           tabs: chatWorkspaces.tabs,
@@ -527,6 +537,10 @@ function AppShellContent() {
       inspector={showInspector && selected && !isWelcomeSession(selected.id) ? <Inspector key={`inspector:${connectionKey}:${selected.id}`} sessionId={selected.id} onDigest={() => openInspectorAction('digest')} onJob={jobId => openInspectorAction('job', jobId)} onTerminal={() => openInspectorAction('terminal')} onProcesses={() => openInspectorAction('processes')} onTmux={() => openInspectorAction('tmux')} /> : null}
     />
 
+    {Platform.OS === 'ios' && activeProfileId && !showServerSetup && !switchingProfileId && !viewerActive
+      && !chatWorkspaces.page && !reviewRun && !terminal && !servers && !settings && !options && !search
+      && <ChatNavigationShortcuts key={`keys:${connectionKey}:${selectedId ?? ''}`} navigation={chatWorkspaces}
+        onOpen={() => { setMobileChatOpen(true); focusKeyboardComposer() }} />}
     {chatWorkspaces.page ? <ChatWorkspaceSheet key={connectionKey} navigation={chatWorkspaces} page={chatWorkspaces.page} /> : null}
     <ServerSetupDialog
       visible={showServerSetup}

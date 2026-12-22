@@ -17,7 +17,8 @@ export function isCrossChatDeliveryQueuedTurn(turn: QueuedTurn): boolean {
 }
 
 export function isDeliveryBarrierQueuedTurn(turn: QueuedTurn): boolean {
-  return turn.purpose === 'cross_chat_handoff_delivery'
+  return turn.claude_followup_pending === true
+    || turn.purpose === 'cross_chat_handoff_delivery'
     || turn.purpose === 'secure_peer_handoff_delivery'
 }
 
@@ -108,6 +109,7 @@ export function queuedMoveCrossesDeliveryBarrier(
 export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTurn[] {
   if ((event.type === 'turn_queued' || event.type === 'turn_queue_delivery_fenced') && event.queued_id) {
     const fenced = event.type === 'turn_queue_delivery_fenced'
+    const waitingForClaude = fenced && event.claude_followup_pending === true
     const sendWhenIdle = fenced
       ? current.find(turn => turn.queued_id === event.queued_id)?.send_when_idle
       : event.send_when_idle
@@ -138,8 +140,9 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
       chat_references: event.chat_references,
       team_references: event.team_references,
       created_at: event.ts,
-      paused: fenced ? true : event.paused,
-      pause_reason: fenced ? 'delivery_uncertain' : event.pause_reason,
+      ...(waitingForClaude && { claude_followup_pending: true }),
+      paused: fenced ? !waitingForClaude : event.paused,
+      pause_reason: fenced ? (waitingForClaude ? null : 'delivery_uncertain') : event.pause_reason,
     }
     return [...current.filter(value => value.queued_id !== turn.queued_id), turn].sort(queueSort)
   }
@@ -174,9 +177,11 @@ export function updateQueuedTurns(current: QueuedTurn[], event: Event): QueuedTu
     const next = current.map(value => {
       if (!ids.has(value.queued_id)) return value
       const pauseReason: QueuedTurn['pause_reason'] = value.pause_reason === 'delivery_uncertain' ? 'delivery_uncertain' : 'stopped'
-      if (value.paused === true && value.promoted !== true && !value.send_when_idle && value.pause_reason === pauseReason) return value
+      if (value.paused === true && value.promoted !== true && !value.send_when_idle && !value.claude_followup_pending && value.pause_reason === pauseReason) return value
       changed = true
-      return { ...value, paused: true, promoted: false, pause_reason: pauseReason, ...(value.send_when_idle && { send_when_idle: false }) }
+      return { ...value, paused: true, promoted: false, pause_reason: pauseReason,
+        ...(value.claude_followup_pending && { claude_followup_pending: false }),
+        ...(value.send_when_idle && { send_when_idle: false }) }
     })
     return changed ? next : current
   }

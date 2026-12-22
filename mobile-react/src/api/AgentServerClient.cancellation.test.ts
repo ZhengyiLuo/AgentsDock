@@ -165,12 +165,34 @@ await test('a failed mutation is never automatically replayed', () => withClient
 }))
 
 await test('received turn success survives an unreadable body, without retrying the POST', () => withClient(async client => {
-  for (const body of ['not JSON', 'null', '{}', '{"session":{"id":"wrong-chat"}}']) {
+  for (const body of ['not JSON', 'null', '{}', '{"session":{"id":"wrong-chat"}}', '{"session":{"id":"chat"},"event":{"session_id":"other"}}']) {
     let calls = 0
     globalThis.fetch = async () => { calls++; return new Response(body, { status: 200 }) }
     await assert.rejects(client.sendTurn('chat', 'Hello', []), { name: 'AgentServerTurnAcceptedError' })
     assert.equal(calls, 1)
   }
+}))
+
+await test('native turn modes are single-use admissions and a queue ID never authorizes automatic Run now', () => withClient(async client => {
+  const requests: unknown[] = []
+  globalThis.fetch = async (input, init) => {
+    assert.equal(new URL(String(input)).pathname, '/api/sessions/chat/turns')
+    assert.equal(init?.method, 'POST')
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({ session: { id: 'chat' }, queued: true, queued_id: 'new' })
+  }
+  for (const mode of ['steer', 'followup'] as const) {
+    const delivery = client.retainTurnDelivery('chat')
+    await delivery.sendTurn('', ['one'], 'model', 'high', ['interactive'], [], [], mode)
+    assert.deepEqual(requests.at(-1), {
+      delivery_mode: mode, prompt: '', file_ids: ['one'], model: 'model', effort: 'high', client_capabilities: ['interactive'],
+    })
+    await assert.rejects(delivery.sendTurn('duplicate', []), /cannot submit/)
+    await assert.rejects(delivery.queue(), /no pending queue lookup/)
+    await assert.rejects(delivery.runQueuedNow('new'), /outside the submitted turn/)
+    delivery.release()
+  }
+  assert.equal(requests.length, 2)
 }))
 
 await test('received success with a stalled body stays accepted when the transport deadline expires', () => withClient(async client => {
@@ -259,6 +281,7 @@ await test('a legacy receipt can steer only a unique newly queued matching user 
     const existing = { prompt: 'Echo', queued_id: 'old' }
     return Response.json({ session: { id: 'chat' }, queued_turns: [
       existing, { ...existing, queued_id: 'foreign', session_id: 'other' },
+      { ...existing, queued_id: 'pending', claude_followup_pending: true },
       { ...existing, queued_id: 'agent', purpose: 'cross_chat_handoff_delivery' },
       { ...existing, queued_id: 'different', prompt: 'Different' }, { ...existing, queued_id: 'mine' },
       ...(ambiguous ? [{ ...existing, queued_id: 'also-matching' }] : []),
@@ -271,7 +294,7 @@ await test('a legacy receipt can steer only a unique newly queued matching user 
     if (duplicate) client.disposeForNavigation()
     await delivery.queue()
     await assert.rejects(delivery.queue(), /no pending queue lookup/)
-    for (const id of ['old', 'agent', 'different', 'foreign']) {
+    for (const id of ['old', 'agent', 'different', 'foreign', 'pending']) {
       await assert.rejects(delivery.runQueuedNow(id), /outside the submitted turn/)
     }
     if (duplicate) await assert.rejects(delivery.runQueuedNow('mine'), /outside the submitted turn/)
