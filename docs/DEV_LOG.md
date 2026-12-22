@@ -1,12 +1,25 @@
 # Public development log
 
-## 2026-12-22 — Keep the chat title and connection controls readable
+## 2026-12-22 — iOS keyboard shortcuts and follow-ups in TestFlight
 
+- TestFlight 0.1.5 (232) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/22d652fb4964e5fd2df2dbcb4bb5b3758253a9d5)
+- On a physical keyboard, Return or keypad Enter sends in main and side
+  chats. Shift+Return inserts a line break. Use ⌘P to switch chats, ⌥⌘←/→
+  to move between chats in a workspace and ⌃⌘←/→ to switch workspaces.
+- On supported servers, Return steers a running Codex turn. Use Queue
+  for a separate turn. Claude follow-ups support Send now and removal.
+  Stop in the side chat box cancels only the side reply.
 - In a narrow chat without a tool rail, the connection and provider controls
   now sit below the title, search and files. The sync button has more room
   for large text. Tap it for details when connected or to retry a failed sync.
 - The workspace sheet handle and full-screen media controls now use the
   same corner styles as other mobile controls.
+- All 708 mobile tests in the Node suite passed, including the large-text
+  and corner-style checks. On the iOS 27.2 Duo simulator, the release bundle
+  passed folded and unfolded keyboard tests, draft retention, side chat Stop
+  and connection recovery. Follow-ups used an isolated AgentsServer with
+  simulated providers. Physical devices and live providers remain untested.
 
 ## 2026-12-21 — Send a follow-up from mobile while an agent works
 
