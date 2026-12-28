@@ -35,5 +35,6 @@ export function useChatWorkspaces() {
     renameWorkspace: controller.renameWorkspace,
     addChat: controller.addChat,
     removeChat: controller.removeChat,
+    moveChatBefore: controller.moveChatBefore,
   }
 }

@@ -79,6 +79,8 @@ import { isBackendLocked, runtimeSelectionError } from '../lib/runtime-catalog'
 import { chatBackendChoice, chatBackendSelection, isCustomProvider, providerSelectionError, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
 import { clearCodeReviewFallbacks } from '../lib/code-review'
 import { SessionMutationReconciler, type SessionReadToken } from '../lib/session-mutation-reconciler'
+import { moveStatusChat, type SidebarStatus } from '../lib/sidebar-sections'
+import { sessionSection } from '../lib/session-order'
 import { APP_FONT_SCALE_DEFAULT, clampAppFontScale } from '../lib/typography'
 import { isWelcomeSession, withoutWelcomeRecord } from '../lib/welcome-session'
 import { isNativeSteerSupersession, projectPresentableHistory } from '../lib/timeline'
@@ -248,6 +250,8 @@ interface ConnectionScope {
   namespace: string
   namespaceAdopting: boolean
   jobsMutationRevision: number
+  sessionListRevision: number
+  reorderInFlight?: Promise<void>
   readonly client: AgentServerClient
 }
 
@@ -259,6 +263,7 @@ let activeConnection: ConnectionScope = {
   namespace: 'profile:uninitialized',
   namespaceAdopting: false,
   jobsMutationRevision: 0,
+  sessionListRevision: 0,
   client: new AgentServerClient(DEFAULT_SERVER_URL, '', { requireValidation: true }),
 }
 
@@ -475,6 +480,7 @@ function installConnection(
     namespace,
     namespaceAdopting: false,
     jobsMutationRevision: 0,
+    sessionListRevision: 0,
     client: new AgentServerClient(serverURL, token, {
       requireValidation: true,
       onAuthorizationFailure: error => {
@@ -615,6 +621,10 @@ interface AppState extends SidebarGroupingPreferences {
   runtime: RuntimeCatalog | null
   sessions: Session[]
   selectedSessionId: string | null
+  mobileChatOpen: boolean
+  pendingRestoreId: string | null
+  statusChatOrder?: WorkspacePreferences['statusChatOrder']
+  setMobileChatOpen(open: boolean): void
   snapshots: Record<string, Snapshot>
   historyWindow: HistoryWindow | null
   loadingSessionId: string | null
@@ -696,7 +706,7 @@ interface AppState extends SidebarGroupingPreferences {
   setChatDefaults(patch: Partial<ChatDefaults>): void
   forkSession(sessionId: string, expectedGeneration?: number): Promise<void>
   deleteSession(sessionId: string, expectedGeneration?: number): Promise<void>
-  reorderSession(sessionId: string, targetId: string, placement: 'before' | 'after', expectedGeneration?: number): Promise<void>
+  reorderSession(sessionId: string, targetId: string, placement: 'before' | 'after', expectedGeneration?: number, status?: SidebarStatus): Promise<void>
   markRead(sessionId: string, expectedGeneration?: number): Promise<void>
   markUnread(sessionId: string, expectedGeneration?: number): Promise<void>
   acknowledgeEmergency(sessionId: string, alertId: string, expectedGeneration?: number): Promise<boolean>
@@ -751,6 +761,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   runtime: null,
   sessions: [],
   selectedSessionId: null,
+  mobileChatOpen: false,
+  pendingRestoreId: null,
   snapshots: {},
   historyWindow: null,
   loadingSessionId: null,
@@ -815,9 +827,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           cachedUnreadCount: unreadCount(sessions),
         } : {}))
         const scope = installConnection(activeProfile.id, activeProfile.serverURL, token, namespace, set)
-        const selected = workspace.selectedSessionId && sessions.some(value => value.id === workspace.selectedSessionId)
-          ? workspace.selectedSessionId
-          : sessions.find(value => !value.archived)?.id ?? null
+        const selection = restoreChatSelection(workspace, sessions)
+        const selected = selection.selectedSessionId
         set({
           initialized: true,
           profiles,
@@ -831,13 +842,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           drafts: workspace.drafts,
           chatReferencesBySession: workspace.chatReferencesBySession ?? {},
           teamReferencesBySession: workspace.teamReferencesBySession ?? {},
-          selectedSessionId: selected,
+          ...selection,
           syncSessionId: selected,
           syncStatus: selected ? 'cached' : 'idle',
           folderOrder: workspace.folderOrder,
           collapsedFolders: workspace.collapsedFolders,
           groupUnreadChats: workspace.groupUnreadChats,
           groupRunningChats: workspace.groupRunningChats,
+          statusChatOrder: workspace.statusChatOrder,
           chatDefaults: workspace.chatDefaults ?? DEFAULT_CHAT_DEFAULTS,
           fontScale: settings.fontScale,
         })
@@ -1110,6 +1122,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }))
     requestNotificationPermissionOnce()
     const sessionRead = sessionMutations.captureRead()
+    const listRevision = scope.sessionListRevision
     const sessionsRequest = Promise.allSettled([scope.client.sessions()] as const)
     // A known selection can recover as soon as identity is verified. Retire
     // its old request/stream through the normal selection path, not the list.
@@ -1136,15 +1149,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       forceValidationOffline(scope, errorMessage(sessionsResult.reason), set)
       return
     }
-    const incomingSessions = sessionsResult.status === 'fulfilled' ? sessionsResult.value : get().sessions
+    const incomingSessions = sessionsResult.status === 'fulfilled' && listRevision === scope.sessionListRevision
+      ? sessionsResult.value : null
     const selectedBeforeList = get().selectedSessionId
-    let selected = selectedBeforeList
-    if (sessionsResult.status === 'fulfilled' && (!selected || !incomingSessions.some(value => value.id === selected))) {
-      selected = incomingSessions.find(value => !value.archived)?.id ?? null
-    }
-    let sessions = incomingSessions
+    const selection = incomingSessions ? selectionFromServerList(get(), incomingSessions) : null
+    let sessions = get().sessions
     set(state => {
-      sessions = sessionsResult.status === 'fulfilled'
+      sessions = incomingSessions
         ? mergeSessionState(incomingSessions, state.sessions, sessionRead)
         : state.sessions
       return {
@@ -1160,14 +1171,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           serverVersion: healthVersion(health),
         }),
         activeSessionIds: reconcileHealthActiveSessions(health, state.activeSessionIds, activeRevisionAtRequest, activeSessionRevision),
-        selectedSessionId: selected,
+        ...selection,
         error: sessionsResult.status === 'rejected' ? errorMessage(sessionsResult.reason) : null,
       }
     })
     void updateBadge(get())
     const saves: Promise<void>[] = [saveCurrentWorkspace(get)]
-    if (sessionsResult.status === 'fulfilled') saves.push(saveCachedSessions(scope.namespace, sessions))
+    if (incomingSessions) saves.push(saveCachedSessions(scope.namespace, sessions))
     void Promise.all(saves).catch(error => { if (connectionIsCurrent(scope)) set({ error: errorMessage(error) }) })
+    const selected = get().selectedSessionId
       if (selected) {
         try {
           if (selected !== selectedBeforeList) await get().selectSession(selected)
@@ -1377,6 +1389,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       healthFailureCount = 0
       let sessions: Session[]
       const sessionRead = sessionMutations.captureRead()
+      const listRevision = scope.sessionListRevision
       try {
         sessions = await scope.client.sessions()
       } catch (error) {
@@ -1403,6 +1416,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         return
       }
       if (NativeAppState.currentState !== 'active' || !validatedRevisionIsCurrent(scope, acceptedValidationRevision)) return
+      if (listRevision !== scope.sessionListRevision) return
+      // The first validated list can arrive on a later refresh after an
+      // offline start. A row tap in the meantime clears pendingRestoreId.
+      const restored = get().pendingRestoreId ? selectionFromServerList(get(), sessions) : null
       let mergedSessions = sessions
       let sessionsChanged = false
       let previousSessions: Session[] = []
@@ -1414,6 +1431,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return {
           connected: true,
           sessions: merged,
+          ...restored,
           health,
           error: state.error === state.profiles.find(profile => profile.id === scope.profileId)?.lastConnectionError ? null : state.error,
           profiles: updateProfileRuntime(state.profiles, scope.profileId, { connectionState: 'online', cachedUnreadCount: unreadCount(merged), lastConnectionError: null, lastConnectionCheckedAt: Date.now(), serverVersion: healthVersion(health) }),
@@ -1426,6 +1444,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         notifySessionChanges(scope, previousSessions, mergedSessions, get().selectedSessionId)
       }
       const selectedId = get().selectedSessionId
+      if (restored) {
+        if (selectedId) await get().selectSession(selectedId, scope.generation)
+        else void saveCurrentWorkspace(get).catch(() => undefined)
+        return
+      }
       if (selectedId && NativeAppState.currentState === 'active') {
         const remote = sessions.find(value => value.id === selectedId)
         const localSeq = Math.max(
@@ -1444,6 +1467,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     } finally {
       if (refreshSessionsInFlight?.promise === operation) refreshSessionsInFlight = null
     }
+  },
+
+  setMobileChatOpen(open) {
+    const state = get()
+    if (!state.selectedSessionId || state.mobileChatOpen === open || state.switchingProfileId) return
+    set({ mobileChatOpen: open })
+    // Back keeps the selection for New Chat defaults. Opening that same row
+    // can skip selectSession entirely, so persist the destination here too.
+    void saveCurrentWorkspace(get).catch(() => undefined)
   },
 
   async selectSession(sessionId, expectedGeneration) {
@@ -1470,6 +1502,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const existing = get().snapshots[sessionId]
     set({
       selectedSessionId: sessionId,
+      pendingRestoreId: null,
       historyWindow: null,
       error: null,
       liveConnected: false,
@@ -2962,6 +2995,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           cwd: input.cwd.trim(),
         },
       }))
+      cacheChangedSessionList(scope, get().sessions)
       scheduleCurrentWorkspaceSave(get)
       // Selection publishes synchronously before its first cache/network await,
       // so the phone can open the newly-created chat immediately. Keep the
@@ -3076,6 +3110,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions.splice(Math.max(0, originalIndex + 1), 0, response.session)
         return { sessions }
       })
+      cacheChangedSessionList(scope, get().sessions)
       await get().selectSession(response.session.id, scope.generation)
     } catch (error) { if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) }) }
     finally { forkSessionInFlight.delete(inFlightKey) }
@@ -3122,9 +3157,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           uploadPending,
           uploadFailed,
           selectedSessionId: next,
+          mobileChatOpen: Boolean(next) && state.mobileChatOpen,
           historyWindow: state.historyWindow?.sessionId === sessionId ? null : state.historyWindow,
         }
       })
+      cacheChangedSessionList(scope, sessions)
       scheduleCurrentWorkspaceSave(get)
       if (next) await get().selectSession(next)
       else if (deletedSelectedSession) {
@@ -3132,11 +3169,40 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (error) { if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) }) }
   },
-  async reorderSession(sessionId, targetId, placement, expectedGeneration) {
+  async reorderSession(sessionId, targetId, placement, expectedGeneration, status) {
+    if (status) {
+      const state = get()
+      if (!state.activeProfileId || state.profileGeneration !== expectedGeneration || state.switchingProfileId || state.workspaceAdopting) return
+      const order = moveStatusChat(state.sessions, state.activeSessionIds, state, status, sessionId, targetId, placement)
+      if (!order) return
+      set({ statusChatOrder: { ...state.statusChatOrder, [status]: order } })
+      await saveCurrentWorkspace(get).catch(error => {
+        if (get().profileGeneration === expectedGeneration) set({ error: errorMessage(error) })
+      })
+      return
+    }
     const scope = validatedConnectionOrReport(get, set, expectedGeneration)
     if (!scope) return
-    try { const sessions = await scope.client.reorderSession(sessionId, targetId, placement); if (connectionIsCurrent(scope)) set({ sessions }) }
-    catch (error) { if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) }) }
+    const previous = scope.reorderInFlight
+    const move = (async () => {
+      if (previous) await previous
+      if (!connectionIsCurrent(scope)) return
+      const source = get().sessions.find(chat => chat.id === sessionId)
+      const target = get().sessions.find(chat => chat.id === targetId)
+      if (!source || !target || sessionSection(source) !== sessionSection(target)) return
+      const ordered = await scope.client.reorderSession(sessionId, targetId, placement)
+      if (!connectionIsCurrent(scope)) return
+      // Only consume ordering from this response. A send or title change
+      // may have completed while the order request was in flight.
+      const ranks = new Map(ordered.map(chat => [chat.id, chat.sort_order]))
+      set(state => ({ sessions: state.sessions.map(chat => {
+        const rank = ranks.get(chat.id)
+        return rank != null && rank !== chat.sort_order ? { ...chat, sort_order: rank } : chat
+      }) }))
+      cacheChangedSessionList(scope, get().sessions)
+    })().catch(error => { if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) }) })
+    scope.reorderInFlight = move
+    try { await move } finally { if (scope.reorderInFlight === move) scope.reorderInFlight = undefined }
   },
   async markRead(sessionId, expectedGeneration) {
     const session = get().sessions.find(value => value.id === sessionId)
@@ -4021,9 +4087,8 @@ async function prepareServerProfileActivation(
       loadPins(namespace),
       loadWorkspacePreferences(namespace),
     ]) : ['', [], [], normalizeWorkspacePreferences({})]
-    const selected = workspace.selectedSessionId && sessions.some(value => value.id === workspace.selectedSessionId)
-      ? workspace.selectedSessionId
-      : sessions.find(value => !value.archived)?.id ?? null
+    const selection = restoreChatSelection(workspace, sessions)
+    const selected = selection.selectedSessionId
     const snapshot = selected ? await loadSnapshot(namespace, selected) : null
     await saveProfileSettings({
       schemaVersion: 2,
@@ -4075,7 +4140,7 @@ async function prepareServerProfileActivation(
       health: null,
       runtime: null,
       sessions,
-      selectedSessionId: selected,
+      ...selection,
       snapshots: selected && snapshot ? { [selected]: snapshot } : {},
       historyWindow: null,
       loadingSessionId: null,
@@ -4101,6 +4166,7 @@ async function prepareServerProfileActivation(
       collapsedFolders: workspace.collapsedFolders,
       groupUnreadChats: workspace.groupUnreadChats,
       groupRunningChats: workspace.groupRunningChats,
+      statusChatOrder: workspace.statusChatOrder,
       chatDefaults: workspace.chatDefaults ?? DEFAULT_CHAT_DEFAULTS,
       searchResults: [],
       searchBusy: false,
@@ -4285,9 +4351,8 @@ async function acceptHealthIdentity(
         loadWorkspacePreferences(targetNamespace),
       ])
       if (!connectionIsCurrent(scope)) return
-      const selected = workspace.selectedSessionId && sessions.some(value => value.id === workspace.selectedSessionId)
-        ? workspace.selectedSessionId
-        : sessions.find(value => !value.archived)?.id ?? null
+      const selection = restoreChatSelection(workspace, sessions)
+      const selected = selection.selectedSessionId
       const snapshot = selected ? await loadSnapshot(targetNamespace, selected) : null
       if (!connectionIsCurrent(scope)) return
       set(state => ({
@@ -4310,8 +4375,9 @@ async function acceptHealthIdentity(
         collapsedFolders: workspace.collapsedFolders,
         groupUnreadChats: workspace.groupUnreadChats,
         groupRunningChats: workspace.groupRunningChats,
+        statusChatOrder: workspace.statusChatOrder,
         chatDefaults: workspace.chatDefaults ?? DEFAULT_CHAT_DEFAULTS,
-        selectedSessionId: selected,
+        ...selection,
         snapshots: selected && snapshot ? { [selected]: snapshot } : {},
         historyWindow: null,
         loadingOlder: {},
@@ -4560,13 +4626,46 @@ function scheduleCurrentWorkspaceSave(get: () => AppState): void {
   pendingWorkspaceSave = { scope, value, timer }
 }
 
-function currentWorkspacePreferences(state: AppState): WorkspacePreferences {
+function cacheChangedSessionList(scope: ConnectionScope, sessions: Session[]) {
+  // A list requested before a create, fork, delete or move must not undo it.
+  scope.sessionListRevision++
+  void saveCachedSessions(scope.namespace, sessions).catch(() => undefined)
+}
+
+function selectionFromServerList(state: AppState, sessions: Session[]) {
+  const target = state.pendingRestoreId ?? state.selectedSessionId
+  const found = target && sessions.some(session => session.id === target)
   return {
-    selectedSessionId: isWelcomeSession(state.selectedSessionId) ? null : state.selectedSessionId,
+    selectedSessionId: found ? target : sessions.find(session => !session.archived)?.id ?? null,
+    mobileChatOpen: Boolean(found && (state.pendingRestoreId || state.mobileChatOpen)),
+    pendingRestoreId: null,
+  }
+}
+
+function restoreChatSelection(workspace: WorkspacePreferences, sessions: Session[]) {
+  const saved = workspace.selectedSessionId
+  const listed = saved && sessions.some(session => session.id === saved)
+  // Builds through 232 stored only the selection. Give an existing saved
+  // chat precedence on upgrade, never an automatically chosen first row.
+  const open = Boolean(saved && !isWelcomeSession(saved) && workspace.chatOpen !== false)
+  const pendingRestoreId = open && !listed ? saved : null
+  return {
+    selectedSessionId: listed ? saved : pendingRestoreId ? null : sessions.find(session => !session.archived)?.id ?? null,
+    mobileChatOpen: open && !pendingRestoreId,
+    pendingRestoreId,
+  }
+}
+
+function currentWorkspacePreferences(state: AppState): WorkspacePreferences {
+  const selected = state.pendingRestoreId ?? state.selectedSessionId
+  return {
+    selectedSessionId: isWelcomeSession(selected) ? null : selected,
+    chatOpen: Boolean(state.pendingRestoreId) || state.mobileChatOpen,
     folderOrder: state.folderOrder,
     collapsedFolders: state.collapsedFolders,
     groupUnreadChats: state.groupUnreadChats,
     groupRunningChats: state.groupRunningChats,
+    statusChatOrder: state.statusChatOrder,
     drafts: withoutWelcomeRecord(state.drafts),
     chatReferencesBySession: withoutWelcomeRecord(state.chatReferencesBySession),
     teamReferencesBySession: withoutWelcomeRecord(state.teamReferencesBySession),

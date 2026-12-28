@@ -98,6 +98,7 @@ export class ChatWorkspaceController {
   addChat = (workspaceId: string, sessionId: string) => this.apply({ kind: 'add', workspaceId, sessionId })
   renameWorkspace = (workspaceId: string, title: string) => this.apply({ kind: 'rename', workspaceId, title })
   removeChat = (workspaceId: string, sessionId: string) => this.apply({ kind: 'remove', workspaceId, sessionId })
+  moveChatBefore = (workspaceId: string, sessionId: string, beforeId: string) => this.apply({ kind: 'moveBefore', workspaceId, sessionId, beforeId })
 
   private async apply(edit: WorkspaceEdit): Promise<SharedWorkspace> {
     const epoch = this.epoch

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
-import { Check, ChevronLeft, ChevronRight, Layers, MessageSquare, Plus, RefreshCw, Search, type LucideIcon } from 'lucide-react-native'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Layers, MessageSquare, Plus, RefreshCw, Search, type LucideIcon } from 'lucide-react-native'
 import { availableWorkspaceSlot, workspaceChatIds, type SharedWorkspace } from '../lib/chat-workspaces'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { isWelcomeSession } from '../lib/welcome-session'
@@ -214,19 +214,30 @@ export function ChatWorkspaceSheet({ navigation, page }: { navigation: ChatWorks
               action disabled={!writable || !nameChanged} onPress={saveName} />
           </> : workspace ? <>
             <Text style={[styles.count, { color: colors.muted }]}>{t('{count} of 4 chats', { count: memberIds.length })}</Text>
-            {memberIds.map(id => {
+            {memberIds.map((id, index) => {
               const session = sessionsById.get(id)
+              const title = session?.title || t('Unavailable chat')
+              const previous = memberIds[index - 1]
+              const next = memberIds[index + 1]
               const current = navigation.active?.id === workspace.id && navigation.members[navigation.index] === id
               const status = session ? [active.has(id) ? t('Running') : '', isUnread(session) ? t('Unread') : ''].filter(Boolean).join(' · ') : ''
-              return <WorkspaceRow key={id} testID={'workspace-member-' + id} title={session?.title || t('Unavailable chat')} subtitle={status || session?.backend}
-                icon={MessageSquare} trailing={current ? Check : undefined} selected={current} disabled={!session} onPress={() => navigation.openMember(workspace, id)}
-                accessory={<Pressable testID={'workspace-remove-' + id} accessibilityRole="button"
-                  accessibilityLabel={t('Remove {chat} from workspace', { chat: session?.title || t('Unavailable chat') })}
-                  accessibilityHint={t('Keeps the conversation in Chats')} accessibilityState={{ disabled: !writable }} disabled={!writable}
-                  onPress={() => void submit(() => catalog.removeChat(workspace.id, id))}
-                  style={({ pressed }) => [styles.textButton, { opacity: !writable ? 0.48 : pressed ? 0.65 : 1 }]}>
-                  <Text style={[styles.rowTitle, { color: colors.red }]}>{t('Remove')}</Text>
-                </Pressable>} />
+              return <WorkspaceRow key={id} testID={'workspace-member-' + id} title={title} subtitle={status || session?.backend}
+                icon={current ? Check : MessageSquare} selected={current} disabled={!session} onPress={() => navigation.openMember(workspace, id)}
+                accessory={<View style={styles.memberActions}>
+                  {memberIds.length > 1 ? <>
+                    <IconButton testID={'workspace-move-up-' + id} icon={ChevronUp} label={t('Move up') + ', ' + title}
+                      disabled={!writable || !previous} onPress={() => void submit(() => catalog.moveChatBefore(workspace.id, id, previous))} />
+                    <IconButton testID={'workspace-move-down-' + id} icon={ChevronDown} label={t('Move down') + ', ' + title}
+                      disabled={!writable || !next} onPress={() => void submit(() => catalog.moveChatBefore(workspace.id, next, id))} />
+                  </> : null}
+                  <Pressable testID={'workspace-remove-' + id} accessibilityRole="button"
+                    accessibilityLabel={t('Remove {chat} from workspace', { chat: title })}
+                    accessibilityHint={t('Keeps the conversation in Chats')} accessibilityState={{ disabled: !writable }} disabled={!writable}
+                    onPress={() => void submit(() => catalog.removeChat(workspace.id, id))}
+                    style={({ pressed }) => [styles.textButton, { opacity: !writable ? 0.48 : pressed ? 0.65 : 1 }]}>
+                    <Text style={[styles.rowTitle, { color: colors.red }]}>{t('Remove')}</Text>
+                  </Pressable>
+                </View>} />
             })}
             <WorkspaceRow testID="workspace-add-chat" title={t('Add chat')} icon={Plus} action
               disabled={!writable || !availableWorkspaceSlot(workspace)} onPress={() => navigate({ kind: 'add', id: workspace.id, fromChat })} />
@@ -250,7 +261,7 @@ function WorkspaceRow({ testID, title, subtitle, onPress, icon: Icon, trailing: 
   const button = <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={subtitle ? title + ', ' + subtitle : title}
     accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
     style={({ pressed }) => [styles.row, accessory && styles.memberButton, { borderColor: colors.border, opacity: disabled ? 0.48 : pressed ? 0.65 : 1 }]}>
-    <Icon size={19} color={action ? colors.blue : colors.muted} />
+    <Icon size={19} color={action || (selected && accessory) ? colors.blue : colors.muted} />
     <View style={styles.fill}>
       <Text numberOfLines={2} style={[styles.rowTitle, { color: action ? colors.blue : colors.text }]}>{title}</Text>
       {subtitle ? <Text numberOfLines={1} style={[styles.rowSubtitle, { color: colors.muted }]}>{subtitle}</Text> : null}
@@ -267,8 +278,9 @@ const styles = StyleSheet.create({
   heading: { ...typography.title, fontWeight: '700', flex: 1 },
   content: { paddingHorizontal: spacing.md, paddingBottom: spacing.xl },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, gap: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth },
-  memberRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
-  memberButton: { flex: 1, borderBottomWidth: 0 },
+  memberRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
+  memberButton: { flexGrow: 1, flexShrink: 1, flexBasis: 168, borderBottomWidth: 0 },
+  memberActions: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
   textButton: { minWidth: 44, minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: 'center', alignItems: 'center' },
   rowTitle: { ...typography.label, fontWeight: '600' },
   rowSubtitle: { ...typography.caption, marginTop: 2 },

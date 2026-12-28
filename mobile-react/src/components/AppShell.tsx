@@ -97,7 +97,8 @@ function AppShellContent() {
   const updateServerProfile = useAppStore(state => state.updateServerProfile)
   const removeServerProfile = useAppStore(state => state.removeServerProfile)
   const switchServerProfile = useAppStore(state => state.switchServerProfile)
-  const [mobileChatOpen, setMobileChatOpen] = useState(false)
+  const mobileChatOpen = useAppStore(state => state.mobileChatOpen)
+  const setMobileChatOpen = useAppStore(state => state.setMobileChatOpen)
   const [sidebarVisible, setSidebarVisible] = useState(true)
   const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number | null>(null)
   const paneLayout = useWorkspacePaneLayout()
@@ -139,7 +140,7 @@ function AppShellContent() {
   const regionFrames = workspaceRegionFrames(workspaceWidth, workspaceHeight, nativeGeometry, wantsSidebar)
   const chatLayout = chatWorkspaceLayout(workspaceWidth, workspaceHeight)
   const compact = regionFrames?.compact ?? chatLayout.compact
-  const compactChatOpen = modalScopeCurrent && mobileChatOpen && Boolean(selected)
+  const compactChatOpen = mobileChatOpen && Boolean(selected)
   const railSurface = viewerActive || servers !== null ? 'covered' : compact && !compactChatOpen ? 'list' : 'chat'
   useLayoutEffect(() => {
     setWorkspaceRailSurface(railSurface)
@@ -240,7 +241,7 @@ function AppShellContent() {
   const openMobileChat = useCallback(() => {
     setMobileChatOpen(true)
     requestAnimationFrame(dismissAppKeyboard)
-  }, [])
+  }, [setMobileChatOpen])
   const chatWorkspaces = useChatWorkspaceNavigation(openMobileChat)
   const keyboardComposer = useRef<{ focus: () => void }>(null)
   function focusKeyboardComposer() {
@@ -260,7 +261,7 @@ function AppShellContent() {
   const closeMobileChat = useCallback(() => {
     setMobileChatOpen(false)
     requestAnimationFrame(dismissAppKeyboard)
-  }, [])
+  }, [setMobileChatOpen])
   const openServers = useCallback((mode: 'manage' | 'add') => {
     setServerReachability({})
     setServers(mode)
@@ -308,7 +309,7 @@ function AppShellContent() {
     } finally {
       quickChatInFlight.current = false
     }
-  }, [compact, profileGeneration])
+  }, [compact, profileGeneration, setMobileChatOpen])
   const openOptions = useCallback(() => {
     setPresentationBlocked(true)
     setOptions(true)
@@ -386,15 +387,14 @@ function AppShellContent() {
   }, [switchServerProfile])
 
   useEffect(() => { void initialize() }, [initialize])
-  useEffect(() => { if (!selectedId) setMobileChatOpen(false) }, [selectedId])
   useEffect(() => {
-    if (!compact || !mobileChatOpen) return
+    if (!compact || !compactChatOpen) return
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       closeMobileChat()
       return true
     })
     return () => subscription.remove()
-  }, [closeMobileChat, compact, mobileChatOpen])
+  }, [closeMobileChat, compact, compactChatOpen])
   useEffect(() => {
     let disposed = false
     const openDeepLink = ({ url }: { url: string }) => {
@@ -425,7 +425,6 @@ function AppShellContent() {
     if (!profileGeneration) return
     clearInspectorFallback()
     dismissAppKeyboard()
-    setMobileChatOpen(false)
     setSidebarVisible(true)
     setSettings(false)
     settingsNextServerGeneration.current = null
@@ -445,12 +444,12 @@ function AppShellContent() {
     setModalGeneration(profileGeneration)
   }, [clearInspectorFallback, closeViewer, profileGeneration, setPresentationBlocked])
   useEffect(() => {
-    // Run after the profile reset above: a chat visible in a split window stays
+    // A chat visible in a split window stays
     // the destination when folding/resizing returns to stacked navigation.
     // Only a deliberate compact Back unmounts it, preserving the existing
     // lifecycle that stops provider runtime sampling while browsing Home.
     if (!compact && selectedId) setMobileChatOpen(true)
-  }, [compact, profileGeneration, selectedId])
+  }, [compact, profileGeneration, selectedId, setMobileChatOpen])
   useEffect(() => clearInspectorFallback, [clearInspectorFallback])
   useEffect(() => {
     setMcpSessionId(current => current === selectedId ? current : null)

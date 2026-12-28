@@ -208,6 +208,16 @@ If the chat list only contains summary metadata, creation first reads a small
 detail page to resolve the permissions. A failed read leaves creation retryable.
 Without a valid selected chat, the saved new-chat preferences remain the fallback.
 Switching servers restores that server's own selection and preferences.
+Relaunching opens the last visible chat on the compact screen. Going Back
+to the list keeps the list open and retains the selection for New Chat.
+On the first launch after upgrading from build 232, a saved selection opens
+because earlier versions did not record whether the list was visible.
+
+Long-press a chat on iOS or use More on Android to move it up or down.
+Folder order for chats syncs with the server. Moves in Unread and Running
+are saved per server on this device and leave the underlying folders alone.
+Use the arrows in **Manage chats** to change the shared workspace tab order.
+
 For a new blank chat, keep the previous agent and mode when available; otherwise
 randomly choose from available native/API choices across all supported agents,
 with fresh model and permission defaults. Only an empty candidate set blocks

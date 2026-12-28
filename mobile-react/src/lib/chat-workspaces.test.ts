@@ -51,6 +51,43 @@ async function connect(server: Server) {
   return controller
 }
 
+test('moving a tab swaps occupied panes only and a lost receipt cannot reverse it', async () => {
+  const server = new Server()
+  const controller = await connect(server)
+  server.loseReceipt = true
+  await assert.rejects(controller.moveChatBefore('shared', 'c', 'a'), /Timed out/)
+  const moved = await controller.moveChatBefore('shared', 'c', 'a')
+  assert.deepEqual(moved, { ...remote, panes: { ...remote.panes, primary: 'c', tertiary: 'a' } })
+  assert.equal(server.writes, 1)
+  assert.deepEqual(workspaceChatIds(remote), ['a', 'c', 'retained'])
+  assert.deepEqual(await controller.moveChatBefore('shared', 'a', 'c'), remote)
+  controller.stop()
+})
+
+test('moving a tab retries a remote rename but rejects stale neighbors or missing chats', async () => {
+  const server = new Server()
+  const controller = await connect(server)
+  const renamed = { ...remote, title: 'Renamed' }
+  const other = { ...remote, id: 'other' }
+  server.beforeWrite = () => {
+    server.beforeWrite = undefined
+    server.current = snap(2, { workspaces: [other, renamed] })
+  }
+  const moved = await controller.moveChatBefore('shared', 'retained', 'c')
+  assert.deepEqual(moved, { ...renamed, panes: { ...remote.panes, tertiary: 'retained', quaternary: 'c' } })
+  assert.deepEqual(server.current.document.workspaces, [other, moved])
+  const inserted = { ...moved, panes: { ...moved.panes, secondary: 'new' } }
+  server.beforeWrite = () => {
+    server.beforeWrite = undefined
+    server.current = snap(4, { workspaces: [other, inserted] })
+  }
+  await assert.rejects(controller.moveChatBefore('shared', 'retained', 'a'), /workspace changed/)
+  await assert.rejects(controller.moveChatBefore('shared', 'new', 'gone'), /workspace changed/)
+  assert.equal(server.writes, 1)
+  assert.deepEqual(controller.getState().workspaces, [other, inserted])
+  controller.stop()
+})
+
 test('renaming after a peer edit preserves pane assignments and order, and clearing restores the automatic name', async () => {
   const server = new Server()
   const controller = await connect(server)

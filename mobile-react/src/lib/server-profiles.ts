@@ -233,6 +233,9 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
   const selectedSessionId = typeof parsed.selectedSessionId === 'string' && parsed.selectedSessionId.trim()
     ? parsed.selectedSessionId
     : null
+  const order = isRecord(parsed.statusChatOrder) ? parsed.statusChatOrder : {}
+  const unread = cleanStringList(order.unread)
+  const running = cleanStringList(order.running)
   const rawDrafts = isRecord(parsed.drafts) ? parsed.drafts : {}
   const drafts: Record<string, string> = {}
   for (const [sessionId, draft] of Object.entries(rawDrafts)) {
@@ -254,6 +257,8 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
   }
   return {
     selectedSessionId,
+    ...(selectedSessionId && typeof parsed.chatOpen === 'boolean' ? { chatOpen: parsed.chatOpen } : {}),
+    ...(unread.length || running.length ? { statusChatOrder: { unread, running } } : {}),
     folderOrder: cleanStringList(parsed.folderOrder),
     collapsedFolders: cleanStringList(parsed.collapsedFolders),
     ...(typeof parsed.groupUnreadChats === 'boolean' ? { groupUnreadChats: parsed.groupUnreadChats } : {}),

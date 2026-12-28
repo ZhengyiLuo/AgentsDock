@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Session } from '../types'
-import { sidebarSessionSections } from './sidebar-sections'
+import { moveStatusChat, sidebarSessionSections } from './sidebar-sections'
 import { WELCOME_SESSION_ID } from './welcome-session'
 
 const session = (id: string, patch: Partial<Session> = {}): Session => ({ id, title: id, backend: 'codex', folder: 'Work', ...patch })
+
+test('moves inside temporary groups keep pinned chats and other folders intact', () => {
+  for (const status of ['running', 'unread'] as const) {
+    const sessions = [
+      session('a', { manual_unread: true, pinned: true }),
+      session('b', { manual_unread: true, folder: 'General' }),
+      session('c', { manual_unread: true }),
+    ]
+    const active = new Set(status === 'running' ? ['a', 'b', 'c'] : [])
+    const original = structuredClone(sessions)
+    const order = moveStatusChat(sessions, active, {}, status, 'c', 'a', 'before')
+    assert.deepEqual(order, ['c', 'a', 'b'])
+    const options = { statusChatOrder: { [status]: order } }
+    const sections = sidebarSessionSections(sessions, active, [], true, options)
+    assert.deepEqual(sections[0].sessions.map(chat => chat.id), order)
+    assert.deepEqual(moveStatusChat(sessions, active, options, status, 'c', 'b', 'after'), ['a', 'b', 'c'])
+    assert.equal(moveStatusChat(sessions.slice(1), active, options, status, 'a', 'b', 'after'), null)
+    assert.deepEqual(sessions, original)
+  }
+})
 const summarize = (sessions: Session[], active = new Set<string>(), folders: string[] = [], includeEmpty = true) =>
   sidebarSessionSections(sessions, active, folders, includeEmpty).map(section => [section.status ?? 'folder', section.title, section.sessions.map(value => value.id)])
 

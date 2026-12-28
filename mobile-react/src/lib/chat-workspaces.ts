@@ -45,6 +45,7 @@ export function availableWorkspaceSlot(workspace: SharedWorkspace): boolean {
 export type WorkspaceEdit =
   | { kind: 'create'; workspaceId: string; title: string; sessionId?: string }
   | { kind: 'rename'; workspaceId: string; title: string }
+  | { kind: 'moveBefore'; workspaceId: string; sessionId: string; beforeId: string }
   | { kind: 'add' | 'remove'; workspaceId: string; sessionId: string }
 
 export function editWorkspaceDocument(document: WorkspaceDocument, edit: WorkspaceEdit): WorkspaceDocument {
@@ -65,10 +66,22 @@ export function editWorkspaceDocument(document: WorkspaceDocument, edit: Workspa
     if (title === existing.title) return document
     return { ...document, workspaces: document.workspaces.map(item => item === existing ? { ...item, title } : item) }
   }
-  const assigned = workspaceChatIds(existing).includes(edit.sessionId)
+  const ids = workspaceChatIds(existing)
+  const assigned = ids.includes(edit.sessionId)
   const panes = { ...existing.panes }
   let paneCount = existing.paneCount
-  if (edit.kind === 'remove') {
+  if (edit.kind === 'moveBefore') {
+    // Replay the requested order, never a blind swap. A peer may already
+    // have made this move, or changed which chats are adjacent.
+    const from = ids.indexOf(edit.sessionId)
+    const to = ids.indexOf(edit.beforeId)
+    if (from < 0 || to < 0 || Math.abs(from - to) !== 1) throw new Error('The workspace changed on another device. Try again.')
+    if (from < to) return document
+    const source = workspacePanes.find(pane => panes[pane] === edit.sessionId)!
+    const target = workspacePanes.find(pane => panes[pane] === edit.beforeId)!
+    panes[source] = edit.beforeId
+    panes[target] = edit.sessionId
+  } else if (edit.kind === 'remove') {
     if (!assigned) return document
     for (const pane of workspacePanes) {
       if (panes[pane] === edit.sessionId) panes[pane] = null

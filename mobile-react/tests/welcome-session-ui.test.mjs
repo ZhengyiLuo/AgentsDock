@@ -38,7 +38,7 @@ test('the welcome surface has no server-backed dead controls or requests', () =>
 })
 
 test('the synthetic chat cannot leak into persisted server-workspace state', () => {
-  assert.match(store, /selectedSessionId: isWelcomeSession\(state\.selectedSessionId\) \? null : state\.selectedSessionId/)
+  assert.match(store, /const selected = state\.pendingRestoreId \?\? state\.selectedSessionId[\s\S]*?selectedSessionId: isWelcomeSession\(selected\) \? null : selected/)
   assert.match(store, /drafts: withoutWelcomeRecord\(state\.drafts\)/)
   assert.match(store, /chatReferencesBySession: withoutWelcomeRecord\(state\.chatReferencesBySession\)/)
 })

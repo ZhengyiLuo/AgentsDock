@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, create } from 'react-test-renderer'
 import { Info } from 'lucide-react-native'
-import { Modal } from './component-mocks/react-native'
+import { Modal, StyleSheet } from './component-mocks/react-native'
 import { createWorkspaceDropdown, WorkspaceDropdownContext } from '../src/components/ChatWorkspaceMenu'
 import { ChatWorkspaceSheet } from '../src/components/ChatWorkspaceSheet'
 import { useChatWorkspaceNavigation } from '../src/components/ChatWorkspaceNavigation'
@@ -79,6 +79,39 @@ try {
   await press('workspace-member-B')
   assert.equal(nav.page, null)
   assert.equal(nav.index, 1)
+  await act(async () => nav.setPage({ kind: 'members', id: group.id, fromChat: 'B' }))
+  assert.equal(host('workspace-move-up-A').props.disabled, true)
+  assert.equal(host('workspace-move-down-D').props.disabled, true)
+  for (const direction of ['up', 'down']) {
+    const button = host('workspace-move-' + direction + '-B')
+    assert.equal(button.props.accessibilityLabel, 'Move ' + direction + ', Chat B')
+    const style = StyleSheet.flatten(button.props.style({ pressed: false }))
+    assert.ok(style.width >= 44 && style.height >= 44)
+  }
+  let finishMove!: () => void
+  saveGate = new Promise(resolve => { finishMove = resolve })
+  const beforeMove = saves
+  await act(async () => {
+    const move = host('workspace-move-up-B').props.onPress
+    move()
+    move()
+  })
+  assert.equal(saves, beforeMove + 1)
+  assert.equal(host('workspace-move-down-C').props.disabled, true)
+  assert.equal(host('workspace-remove-A').props.disabled, true)
+  await act(async () => finishMove())
+  saveGate = null
+  assert.equal(nav.page?.kind, 'members')
+  assert.deepEqual(nav.members, ['B', 'A', 'C', 'D'])
+  assert.equal(nav.index, 0)
+  assert.equal(host('workspace-move-up-B').props.disabled, true)
+  await press('workspace-move-down-B')
+  assert.equal(nav.page?.kind, 'members')
+  assert.deepEqual(nav.members, ['A', 'B', 'C', 'D'])
+  assert.equal(nav.index, 1)
+  assert.equal(useAppStore.getState().selectedSessionId, 'B')
+  assert.equal(chatOpens, 1, 'moving the selected chat must never navigate or reset its timeline')
+  await press('workspace-sheet-close')
   const synced = JSON.stringify(snapshot)
   await act(async () => nav.step(1))
   assert.equal(useAppStore.getState().selectedSessionId, 'C')
@@ -312,6 +345,8 @@ try {
   assert.equal(host('workspace-remove-missing').props.disabled, false)
   await press('workspace-remove-missing')
   assert.throws(() => host('workspace-member-missing'))
+  assert.throws(() => host('workspace-move-up-B'), 'single member has no move controls')
+  assert.ok(host('workspace-remove-B'))
   await press('workspace-sheet-back')
   assert.equal(nav.page?.kind, 'switcher')
   await press('workspace-manage-chats')

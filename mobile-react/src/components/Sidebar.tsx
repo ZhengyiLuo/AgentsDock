@@ -9,8 +9,7 @@ import { useAppStore } from '../store/useAppStore'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import type { Session, TimelineSearchResult } from '../types'
 import { formatChatDate, isUnread, runtimeSummary } from '../lib/format'
-import { compareSessions, sessionSection } from '../lib/session-order'
-import { sidebarSessionSections, sidebarSessionStatus, type SidebarStatus } from '../lib/sidebar-sections'
+import { sidebarSessionSections, type SidebarStatus } from '../lib/sidebar-sections'
 import { sessionNeedsProviderInteraction, sessionPendingInteractionCount } from '../lib/claude-controls'
 import { sessionAttentionLevel, type NotificationLevel } from '../lib/notification-levels'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -83,7 +82,8 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   const collapsedFolders = useAppStore(state => state.collapsedFolders)
   const groupUnreadChats = useAppStore(state => state.groupUnreadChats !== false)
   const groupRunningChats = useAppStore(state => state.groupRunningChats !== false)
-  const grouping = useMemo(() => ({ groupUnreadChats, groupRunningChats }), [groupUnreadChats, groupRunningChats])
+  const statusChatOrder = useAppStore(state => state.statusChatOrder)
+  const grouping = useMemo(() => ({ groupUnreadChats, groupRunningChats, statusChatOrder }), [groupUnreadChats, groupRunningChats, statusChatOrder])
   const profileGeneration = useAppStore(state => state.profileGeneration)
   const workspaceAdopting = useAppStore(state => state.workspaceAdopting)
   const searchResults = useAppStore(state => state.searchResults)
@@ -286,22 +286,6 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
       if (profileScopeIsCurrent(profileScope)) setOpeningSearchResultId(null)
     })
   }, [closeSearch, dismissSearchKeyboard, onOpenChat, profileScope, seekTimelineResult, select])
-  const reorderNeighbors = useMemo(() => {
-    const groups = new Map<string, Session[]>()
-    for (const session of sessions) {
-      if (sidebarSessionStatus(session, active, grouping)) continue
-      const section = sessionSection(session)
-      groups.set(section, [...(groups.get(section) ?? []), session])
-    }
-    const result = new Map<string, { previousId: string | null; nextId: string | null }>()
-    for (const values of groups.values()) {
-      values.sort(compareSessions).forEach((session, index) => result.set(session.id, {
-        previousId: values[index - 1]?.id ?? null,
-        nextId: values[index + 1]?.id ?? null,
-      }))
-    }
-    return result
-  }, [active, grouping, sessions])
   const folders = useMemo(() => {
     const values = new Set(['General', ...folderOrder])
     for (const session of sessions) {
@@ -456,7 +440,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
             onPress={() => { if (profileScopeCanNavigate(profileScope)) onEmptyWorkspaces() }} style={styles.emptyWorkspaces}>
             <Layers size={16} color={colors.muted} /><Text style={{ color: colors.text }} localize>Browse all workspaces</Text>
           </Pressable> : null}
-        renderItem={({ item }) => item.kind === 'header' ? <FolderHeader
+        renderItem={({ item, index }) => item.kind === 'header' ? <FolderHeader
           item={item}
           profileScope={profileScope}
           collapsed={!query.trim() && (item.status ? collapsedStatuses.has(item.status) : collapsed.has(item.folder))}
@@ -482,7 +466,12 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
           }}
           onMove={direction => moveFolder(item.folder, direction)}
         /> : (() => {
-          const { previousId, nextId } = reorderNeighbors.get(item.session.id) ?? { previousId: null, nextId: null }
+          // The list already includes section headers and search filtering.
+          // Move relative to the row the user can actually see.
+          const previous = rows[index - 1]
+          const next = rows[index + 1]
+          const previousId = previous?.kind === 'session' ? previous.session.id : null
+          const nextId = next?.kind === 'session' ? next.session.id : null
           return <SessionRow
             session={item.session}
             profileScope={profileScope}
@@ -490,10 +479,10 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
             searchSnippet={item.searchResult?.snippet}
             opening={openingSearchResultId === item.searchResult?.event_id}
             folders={folders}
-            canMoveUp={!item.status && Boolean(previousId)}
-            canMoveDown={!item.status && Boolean(nextId)}
-            onMoveUp={() => { if (previousId && sessionScopeIsCurrent(profileScope, item.session.id)) void reorder(item.session.id, previousId, 'before', profileScope.profileGeneration) }}
-            onMoveDown={() => { if (nextId && sessionScopeIsCurrent(profileScope, item.session.id)) void reorder(item.session.id, nextId, 'after', profileScope.profileGeneration) }}
+            canMoveUp={Boolean(previousId)}
+            canMoveDown={Boolean(nextId)}
+            onMoveUp={() => { if (previousId && sessionScopeIsCurrent(profileScope, item.session.id)) void reorder(item.session.id, previousId, 'before', profileScope.profileGeneration, item.status) }}
+            onMoveDown={() => { if (nextId && sessionScopeIsCurrent(profileScope, item.session.id)) void reorder(item.session.id, nextId, 'after', profileScope.profileGeneration, item.status) }}
             onDismissKeyboard={dismissSearchKeyboard}
             onPress={() => {
               openSessionRow(item.session, item.searchResult)

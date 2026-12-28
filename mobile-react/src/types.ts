@@ -357,6 +357,8 @@ export interface SidebarGroupingPreferences {
 
 export interface WorkspacePreferences extends SidebarGroupingPreferences {
   selectedSessionId: string | null
+  chatOpen?: boolean
+  statusChatOrder?: Partial<Record<'unread' | 'running', string[]>>
   folderOrder: string[]
   collapsedFolders: string[]
   drafts: Record<string, string>

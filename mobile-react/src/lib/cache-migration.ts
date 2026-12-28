@@ -145,6 +145,8 @@ export function mergeWorkspacePreferences(
   }
   return normalizeWorkspacePreferences({
     selectedSessionId: target.selectedSessionId ?? source.selectedSessionId,
+    chatOpen: target.selectedSessionId ? target.chatOpen : source.chatOpen,
+    statusChatOrder: target.statusChatOrder ?? source.statusChatOrder,
     folderOrder: uniqueStrings([...target.folderOrder, ...source.folderOrder]),
     collapsedFolders: uniqueStrings([...target.collapsedFolders, ...source.collapsedFolders]),
     drafts: { ...source.drafts, ...target.drafts },

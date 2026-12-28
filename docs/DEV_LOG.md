@@ -1,5 +1,16 @@
 # Public development log
 
+## 2026-12-28 — Return to the last chat and rearrange chats on mobile
+
+- Reopening the app returns to the last visible conversation, including
+  workspace chats on the folded display. Using Back keeps the list open.
+  A delayed refresh can no longer replace a new chat with the first row.
+- In the chat list, Move Up and Move Down use the visible neighbors. Moving
+  chats in Unread or Running saves the order locally for that server and
+  leaves pins and folders intact.
+- In **Manage chats**, the arrows change the shared workspace tab order
+  without switching away from the active conversation.
+
 ## 2026-12-22 — iOS keyboard shortcuts and follow-ups in TestFlight
 
 - TestFlight 0.1.5 (232) is available to the Zenith Tester internal group.
