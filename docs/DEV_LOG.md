@@ -2,6 +2,8 @@
 
 ## 2026-12-28 — Return to the last chat and rearrange chats on mobile
 
+- TestFlight 0.1.5 (233) is available to the Zenith Tester internal group.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/fcbeaf64c59479983e80f9a9503f1cf8d94d69fb)
 - Reopening the app returns to the last visible conversation, including
   workspace chats on the folded display. Using Back keeps the list open.
   A delayed refresh can no longer replace a new chat with the first row.
@@ -10,6 +12,12 @@
   leaves pins and folders intact.
 - In **Manage chats**, the arrows change the shared workspace tab order
   without switching away from the active conversation.
+- Reproduced the folded-screen failure on 232. On the Duo simulator, the
+  233 release bundle restored the right chat in all seven launch and resume
+  checks. It also preserved an intentional Back and opened a cached chat
+  before the server responded. An isolated AgentsServer with simulated
+  providers verified chat and workspace moves across restarts. Both active
+  turns continued through reordering. Physical hardware remains untested.
 
 ## 2026-12-22 — iOS keyboard shortcuts and follow-ups in TestFlight
 
