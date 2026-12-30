@@ -288,6 +288,8 @@ jobs:
           node scripts/run-history-tests.mjs src/lib/server-profiles.test.ts --native-mocks
           node scripts/run-history-tests.mjs src/storage/cache.test.ts --native-mocks
           node scripts/run-history-tests.mjs src/store/useAppStore.integration.test.ts --native-mocks
+          node scripts/run-history-tests.mjs src/lib/notification-levels.test.ts
+          node scripts/run-history-tests.mjs src/store/useAppStore.notification-previews.test.ts --native-mocks
           node scripts/run-history-tests.mjs src/store/useAppStore.latest-first.test.ts --native-mocks
           node scripts/run-history-tests.mjs src/store/useAppStore.sync-stress.test.ts --native-mocks
           node scripts/run-history-tests.mjs src/store/useAppStore.lifecycle-hardening.test.ts --native-mocks
