@@ -343,9 +343,24 @@ try {
     client.updateSession = async () => selected
     assert.equal(await useAppStore.getState().updateSession(selected.id, { codex_provider: 'custom', model: null }, 0), false)
     assert.equal(useAppStore.getState().sessions[0].codex_provider, undefined, 'ignored API selection rolls back instead of appearing successful')
-    useAppStore.setState({ sessions: [{ ...selected, codex_provider: 'custom', codex_thread_id: 'started-thread' }] })
-    assert.equal(await useAppStore.getState().updateSession(selected.id, { codex_provider: 'default' }, 0), false)
-    assert.equal(updates.length, 1, 'a started chat cannot switch credentials even if the backend stays the same')
+    const started: Session = { ...selected, codex_provider: 'custom', codex_thread_id: 'started-thread' }
+    const nativeAvailable = { backends: { ...apiCatalog.backends, codex: {
+      ...apiCatalog.backends.codex, native_credentials_present: true, available: true,
+      models: [{ value: 'native-model', label: 'Native' }],
+    } } }
+    useAppStore.setState({ sessions: [started], runtime: nativeAvailable, activeSessionIds: new Set([started.id]) })
+    client.updateSession = async (_id, patch) => {
+      updates.push(patch)
+      return { ...started, codex_provider_control: { pending: true, requested_provider: 'default', requested_model: patch.model, requested_effort: patch.effort } }
+    }
+    assert.equal(await useAppStore.getState().updateSession(started.id, { codex_provider: 'default', model: null, effort: null }, 0), true)
+    assert.equal(updates.length, 2, 'existing Codex threads can request a different Codex endpoint')
+    assert.equal(useAppStore.getState().sessions[0].codex_thread_id, 'started-thread')
+    assert.equal(await useAppStore.getState().updateSession(started.id, { model: 'native-model', effort: null }, 0), true)
+    assert.deepEqual(updates[2], { model: 'native-model', effort: null }, 'a model change on the pending native endpoint does not send provider fields')
+    assert.equal(useAppStore.getState().sessions[0].codex_provider_control?.requested_model, 'native-model')
+    assert.equal(await useAppStore.getState().updateSession(started.id, { backend: 'claude' }, 0), false)
+    assert.equal(updates.length, 3)
   } finally { client.updateSession = originalUpdate }
 
   for (const [label, openSession, selectedSessionId] of [

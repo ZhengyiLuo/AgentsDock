@@ -77,8 +77,8 @@ import {
   isCompactComposerToolbar,
   isDenseComposerToolbar,
 } from '../lib/composer-toolbar-layout'
-import { isBackendLocked } from '../lib/runtime-catalog'
-import { chatBackendChoice, chatBackendLabel, chatBackendSelection, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
+import { runtimeEffortAfterModelChange, runtimeInventoryNotice } from '../lib/runtime-catalog'
+import { chatBackendChoice, chatBackendLabel, chatBackendSelection, providerRuntimeCatalog, requestedSessionRuntime, sameModelBinding, sessionAgentChoices, sessionModelChoices, type ChatBackendChoice } from '../lib/provider-selection'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import { chatComposerStyles } from './chat-composer-styles'
 import type { AgentCrossChatRoute, AgentFile, Backend, ChatReference, ChatReferenceAction, FailedUpload, QueuedRunStatus, QueuedTurn, Session, TeamReference, UploadRef } from '../types'
@@ -136,11 +136,14 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   const references = useAppStore(state => state.chatReferencesBySession[sessionId]) ?? EMPTY_CHAT_REFERENCES
   const teamReferences = useAppStore(state => state.teamReferencesBySession[sessionId]) ?? EMPTY_TEAM_REFERENCES
   const sourceSession = useAppStore(useShallow(state => {
-    const session = state.sessions.find(value => value.id === sessionId)
+    const current = state.sessions.find(value => value.id === sessionId)
+    const session = current && requestedSessionRuntime(current)
     return session ? {
       backend: session.backend,
       codex_provider: session.codex_provider,
       provider_connection: session.provider_connection,
+      codex_provider_catalog: session.codex_provider_catalog,
+      provider_connection_catalog: session.provider_connection_catalog,
       model: session.model,
       effort: session.effort,
       backend_locked: session.backend_locked,
@@ -148,6 +151,8 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
       claude_session_id: session.claude_session_id,
       codex_thread_id: session.codex_thread_id,
       cursor_session_id: session.cursor_session_id,
+      opencode_session_id: session.opencode_session_id,
+      gemini_session_id: session.gemini_session_id,
     } : null
   }))
   const backend = sourceSession?.backend
@@ -174,6 +179,8 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   const reloadProvider = useAppStore(state => state.reloadProvider)
   const updateSession = useAppStore(state => state.updateSession)
   const runtime = useAppStore(state => state.runtime)
+  const runtimeCatalogLoading = useAppStore(state => state.runtimeCatalogLoading)
+  const runtimeCatalogError = useAppStore(state => state.runtimeCatalogError)
   const { refresh: refreshCodexRuntime, supported: codexSupported, runtime: codexRuntime, session: codexSession } = useCodexRuntime()
   const { refresh: refreshClaudeRuntime } = useClaudeRuntime()
   const attachFiles = useAppStore(state => state.attachFiles)
@@ -257,10 +264,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   const attachmentDisabled = networkDisabled || pickingAttachment || admissionPreflight
   const quickMessageDisabled = networkDisabled || sending || admitting
   const providerReloadDisabled = networkDisabled || active || sending || admitting || stopping || providerReloading || (backend !== 'codex' && backend !== 'claude')
-  // A brand-new chat has no provider session yet, so its coding agent can still
-  // change. Once the agent starts (backend_locked or a provider session id) or a
-  // turn is in flight, the backend is fixed and only reload remains.
-  const backendSwitchable = Boolean(backend) && !networkDisabled && !active && !admitting && !sending && !stopping && !providerReloading && !(sourceSession && isBackendLocked(sourceSession))
+  const agentBusy = active || sending || admitting || stopping
   // An active Codex draft renders every toolbar action at once. Keep the
   // entire phone-width row icon-only so the trailing Send target cannot clip.
   // Window width is not the usable composer width when the sidebar or
@@ -840,17 +844,41 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
       if (composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) setProviderReloading(false)
     }
   }
+  // iOS delivers selections after dismissal. Recheck the actual chat and its
+  // current connection so a stale row cannot apply to another endpoint.
+  const currentPickerSession = () => {
+    if (providerReloading || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return null
+    const session = useAppStore.getState().sessions.find(value => value.id === sessionId)
+    const selected = session && requestedSessionRuntime(session)
+    if (!selected || !sourceSession || !sameModelBinding(sourceSession, selected)) return null
+    return selected
+  }
   const switchChatBackend = async (next: ChatBackendChoice) => {
-    if (!backendSwitchable || next === providerChoice || !selectableChatBackendChoices(health, runtime).includes(next) || !remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-    // Clear model and effort: they are catalogued per backend, so the new agent
-    // falls back to its server default rather than inheriting an invalid pick.
+    const session = currentPickerSession()
+    if (!session || next === providerChoice) return
+    const state = useAppStore.getState()
+    const busy = state.activeSessionIds.has(sessionId) || state.sendingSessionIds.has(sessionId) || Boolean(state.turnAdmissionTokens[sessionId]) || state.stoppingSessionIds.has(sessionId)
+    if (!sessionAgentChoices(state.health, state.runtime, session, busy).includes(next)) return
     const changed = await updateSession(sessionId, { ...chatBackendSelection(next), model: null, effort: null }, profileGeneration)
     if (!changed && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
       Alert.alert('Could not change chat agent', useAppStore.getState().error || 'The server did not change this chat agent.')
     }
   }
-  const backendChoices = backendSwitchable ? selectableChatBackendChoices(health, runtime) : []
-  const runtimeInteractive = backendChoices.length > 0 || !providerReloadDisabled
+  const switchChatModel = async (next: string) => {
+    const session = currentPickerSession()
+    if (!session || next === (session.model ?? '')) return
+    const { health, runtime } = useAppStore.getState()
+    if (!sessionModelChoices(health, runtime, session).some(choice => choice.value === next)) return
+    const catalog = providerRuntimeCatalog(runtime, session)
+    const changed = await updateSession(sessionId, { model: next || null, effort: runtimeEffortAfterModelChange(catalog, session.backend, next, session.effort) }, profileGeneration)
+    if (!changed && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
+      Alert.alert(translate('Could not change model', locale), useAppStore.getState().error || undefined)
+    }
+  }
+  const backendChoices = useMemo(() => sourceSession ? sessionAgentChoices(health, runtime, sourceSession, agentBusy) : [], [health, runtime, sourceSession, agentBusy])
+  const modelChoices = useMemo(() => sourceSession ? sessionModelChoices(health, runtime, sourceSession) : [], [health, runtime, sourceSession])
+  const modelNotice = useMemo(() => sourceSession ? runtimeInventoryNotice(providerRuntimeCatalog(runtime, sourceSession), sourceSession.backend) : null, [runtime, sourceSession])
+  const runtimeInteractive = Boolean(backend) && !networkDisabled && !providerReloading
   const runtimeTrigger = welcome ? <View
     testID="chat-runtime-menu"
     accessible
@@ -877,6 +905,17 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     label={`Chat agent options for ${providerName}`}
     value={providerChoice}
     choices={backendChoices}
+    models={{
+      value: model ?? '',
+      choices: modelChoices,
+      notice: modelNotice,
+      error: runtimeCatalogError,
+      loading: runtimeCatalogLoading,
+      onChange: next => void switchChatModel(next),
+      onRefresh: force => {
+        if (currentPickerSession()) void useAppStore.getState().refreshSessionModels(sessionId, profileGeneration, force)
+      },
+    }}
     onChange={next => void switchChatBackend(next)}
     onReload={providerReloadDisabled ? undefined : () => void reloadChatAgent()}
     style={[styles.runtimeMenu, compactToolbar && styles.runtimeMenuCompact, denseToolbar && styles.runtimeMenuDense]}

@@ -20,7 +20,7 @@ const mocks = {
     export const View='View', Text='Text', ScrollView='ScrollView', ActivityIndicator='ActivityIndicator';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({pressed:false}) : props.children);
     export const Modal = ({visible=true,...props}) => visible ? createElement('Modal',props) : null;
-    export const FlatList = ({data=[],renderItem,ListEmptyComponent,ListFooterComponent,...props}) => createElement('FlatList',props,data.length ? data.map((item,index) => createElement('ListItem',{key:item.id||index},renderItem({item,index}))) : typeof ListEmptyComponent === 'function' ? createElement(ListEmptyComponent) : ListEmptyComponent, ListFooterComponent);
+    export const FlatList = ({data=[],renderItem,ListEmptyComponent,ListHeaderComponent,ListFooterComponent,...props}) => createElement('FlatList',props,ListHeaderComponent,data.length ? data.map((item,index) => createElement('ListItem',{key:item.id||index},renderItem({item,index}))) : typeof ListEmptyComponent === 'function' ? createElement(ListEmptyComponent) : ListEmptyComponent, ListFooterComponent);
     export const StyleSheet={create:value=>value,hairlineWidth:0.5,absoluteFill:{},flatten:value=>Object.assign({},...[value].flat(Infinity).filter(Boolean))};
     export const Platform={OS:'ios',select:choices=>choices.ios??choices.default};
     export const useColorScheme=()=>fixture.scheme; export const useWindowDimensions=()=>({width:fixture.width,height:844,scale:3,fontScale:1});
@@ -85,6 +85,7 @@ function reset(patch = {}) {
     drafts:{chat:''},uploads:{},uploadPending:{},uploadFailed:{},queuedRunStatus:{},chatReferencesBySession:{},teamReferencesBySession:{},
     activeSessionIds:new Set(),sendingSessionIds:new Set(),stoppingSessionIds:new Set(),turnAdmissionTokens:{},
     agentRoutesBySession:{},agentRouteErrorsBySession:{},agentRouteLoadingSessionIds:new Set(),revokingAgentRouteIds:new Set(),skippingQueuedDeliveryIds:new Set(),pendingQueuedRunIds:new Set(),
+    runtimeCatalogLoading:false,runtimeCatalogError:null,refreshSessionModels:async()=>true,
     refreshAgentRoutes:async(...args)=>{fixture.routeReads.push(args);return store.getState().agentRoutesBySession[args[0]]??null},
     revokeAgentRoute:async(...args)=>{fixture.revokes.push(args);return true},
     skipQueuedDelivery:async(...args)=>{fixture.skips.push(args);return true},
@@ -143,6 +144,83 @@ test('agent selection rejects an old server scope and started chats expose no sw
     assert.equal(byID(renderer, 'agent-choice-claude').length, 0)
     assert.equal(byID(renderer, 'agent-choice-codex').length, 0)
     assert.equal(byID(renderer, 'agent-reload').length, 1)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('folded active Codex thread lists scoped models, adjusts effort and keeps model and endpoint changes separate', async () => {
+  const updates = []
+  const codexHealth = { ...health(), capabilities: { ...health().capabilities, codex_provider_v1: { available: true, per_chat: true, per_chat_models: true } } }
+  reset({
+    health: codexHealth,
+    activeSessionIds: new Set(['chat']),
+    sessions: [{ id: 'chat', backend: 'codex', codex_thread_id: 'thread', model: 'old', effort: 'high' }],
+    runtime: { backends: { codex: {
+      native_credentials_present: true, available: true,
+      models: [{ value: 'new', label: 'New', efforts: [{ value: 'low', label: 'Low' }] }, { value: 'denied', label: 'Denied', locked: true }],
+      custom_provider: { configured: true, available: true, models: [{ value: 'foreign-model', label: 'Foreign model' }] },
+    } } },
+    updateSession: async (...args) => { updates.push(args); return true },
+  })
+  fixture.width = 466
+  const renderer = await render()
+  const press = id => act(async () => byID(renderer, id)[0].props.onPress())
+  try {
+    await press('chat-runtime-menu')
+    assert.ok(texts(renderer).includes('Current model: old'))
+    assert.equal(byID(renderer, 'agent-model-choice-denied').length, 0)
+    assert.equal(byID(renderer, 'agent-model-choice-foreign-model').length, 0)
+    assert.equal(byID(renderer, 'agent-choice-claude').length, 0)
+    assert.equal(byID(renderer, 'agent-reload').length, 0)
+    const dismissed = renderer.root.findByType('Modal').props.onDismiss
+    await press('agent-model-choice-new')
+    assert.deepEqual(updates, [])
+    await act(async () => dismissed())
+    assert.deepEqual(updates, [['chat', { model: 'new', effort: 'low' }, 1]])
+    await press('chat-runtime-menu')
+    const dismissedEndpoint = renderer.root.findByType('Modal').props.onDismiss
+    await press('agent-choice-codex-custom')
+    await act(async () => dismissedEndpoint())
+    assert.deepEqual(updates.at(-1), ['chat', { backend: 'codex', codex_provider: 'custom', provider_connection: 'default', model: null, effort: null }, 1])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('missing bound models retry in place and stale modal callbacks cannot patch a different chat', async () => {
+  const loads = [], updates = []
+  const session = {
+    id: 'chat', backend: 'codex', codex_thread_id: 'thread', model: 'native-model',
+    codex_provider_control: { pending: true, requested_provider: 'custom', requested_model: 'saved-model',
+      requested_catalog: { configured: true, available: true, default_model: 'saved-model' } },
+  }
+  reset({
+    sessions: [session],
+    runtime: { backends: { codex: { models: [{ value: 'native-model', label: 'Native' }], custom_provider: {
+      configured: true, available: true, models: [{ value: 'other-endpoint', label: 'Other endpoint' }],
+    } } } },
+    refreshSessionModels: async (...args) => { loads.push(args); return false },
+    updateSession: async (...args) => { updates.push(args); return true },
+  })
+  const renderer = await render()
+  const press = id => act(async () => byID(renderer, id)[0].props.onPress())
+  try {
+    await press('chat-runtime-menu')
+    assert.deepEqual(loads, [['chat', 1, false]])
+    assert.equal(byID(renderer, 'agent-model-choice-default').length, 0)
+    assert.equal(byID(renderer, 'agent-model-choice-native-model').length, 0)
+    assert.equal(byID(renderer, 'agent-model-choice-other-endpoint').length, 0)
+    assert.ok(texts(renderer).includes('No selectable models.'))
+    await act(async () => store.setState({ runtimeCatalogError: 'The server timed out.' }))
+    assert.ok(texts(renderer).includes('The server timed out.'))
+    await press('agent-model-refresh')
+    assert.deepEqual(loads, [['chat', 1, false], ['chat', 1, true]])
+    const control = session.codex_provider_control
+    await act(async () => store.setState({ runtimeCatalogError: null, sessions: [{ ...session, codex_provider_control: { ...control,
+      requested_catalog: { ...control.requested_catalog, models: [{ value: 'bound-model', label: 'Bound model' }] },
+    } }] }))
+    const dismissed = renderer.root.findByType('Modal').props.onDismiss
+    await press('agent-model-choice-bound-model')
+    await act(async () => store.setState({ selectedSessionId: 'other-chat' }))
+    await act(async () => dismissed())
+    assert.deepEqual(updates, [])
   } finally { await act(async () => renderer.unmount()) }
 })
 

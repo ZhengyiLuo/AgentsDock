@@ -8,7 +8,7 @@ import { dismissAppKeyboard } from '../lib/app-keyboard'
 import { filesNewestFirst } from '../lib/format'
 import { mobileFileViewerKind } from '../lib/file-viewer'
 import { runtimeCatalogOptions, runtimeEffortAfterModelChange, runtimeEffortOptions, runtimeInventoryNotice, runtimeOptionLabel } from '../lib/runtime-catalog'
-import { chatBackendChoice, chatBackendLabel, isCustomProvider, providerRuntimeCatalog, providerSelectionError } from '../lib/provider-selection'
+import { chatBackendChoice, chatBackendLabel, isCustomProvider, providerRuntimeCatalog, providerSelectionError, requestedSessionRuntime } from '../lib/provider-selection'
 import { PROVIDER_JOBS_ACCESS_MODES, providerJobsAccessDescription, providerJobsAccessLabel, providerJobsAccessState } from '../lib/provider-jobs-access'
 import { useAppStore } from '../store/useAppStore'
 import { radius, typography, usePalette } from '../theme'
@@ -38,7 +38,8 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
   const admitting = useAppStore(state => Boolean(state.turnAdmissionTokens[sessionId]) || state.sendingSessionIds.has(sessionId)
     || Boolean(state.snapshots[sessionId]?.queuedTurns.some(turn => state.pendingQueuedRunIds.has(turn.queued_id))))
   const session = useAppStore(useShallow(state => {
-    const value = state.sessions.find(candidate => candidate.id === sessionId)
+    const current = state.sessions.find(candidate => candidate.id === sessionId)
+    const value = current && requestedSessionRuntime(current)
     return value ? {
       id: value.id,
       title: value.title,

@@ -59,7 +59,7 @@ test('Claude permission writes serialize and finish before every dispatch path',
   assert.match(store, /const originalDraft = options\?\.admittedDraft \?\? get\(\)\.drafts\[sessionId\] \?\? ''/)
   assert.match(store, /const files = consumeComposer \? options\?\.admittedFiles \?\? get\(\)\.uploads\[sessionId\] \?\? \[\] : \[\]/)
   assert.match(store, /state\.turnAdmissionTokens\[sessionId\] !== token/)
-  assert.match(store, /const providerChanged = Boolean\(before && chatBackendChoice\(\{ \.\.\.before, \.\.\.patch \}\) !== chatBackendChoice\(before\)\)/)
+  assert.match(store, /const providerChanged = Boolean\(desired && chatBackendChoice\(\{ \.\.\.desired, \.\.\.patch \}\) !== chatBackendChoice\(desired\)\)/)
   assert.match(store, /&& providerChanged[\s\S]*?isBackendLocked\(before\)[\s\S]*?turnAdmissionTokens\[sessionId\]/)
   assert.match(store, /async runQueuedNow\(sessionId, queuedId, expectedGeneration\)[\s\S]*?session\?\.backend === 'claude'[\s\S]*?await awaitClaudePermissionUpdates/)
   assert.match(store, /await Promise\.all\(\[[\s\S]*?awaitAllCodexPermissionUpdates\(\)[\s\S]*?awaitAllClaudePermissionUpdates\(\)/)

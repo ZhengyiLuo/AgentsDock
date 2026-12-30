@@ -40,6 +40,7 @@ import type {
   UpdateServerProfileInput,
   UpdateJobInput,
   UploadRef,
+  CustomProviderCatalog,
   SidebarGroupingPreferences,
   WorkspacePreferences,
 } from '../types'
@@ -77,7 +78,7 @@ import { awaitAllCursorPermissionUpdates } from '../lib/cursor-permission-update
 import { DEFAULT_SERVER_URL } from '../lib/server-setup'
 import { serverSearchQuery } from '../lib/server-search'
 import { isBackendLocked, runtimeSelectionError } from '../lib/runtime-catalog'
-import { chatBackendChoice, chatBackendSelection, isCustomProvider, providerSelectionError, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
+import { boundModelCatalog, chatBackendChoice, chatBackendSelection, isCustomProvider, providerSelectionError, requestedSessionRuntime, sameModelBinding, selectableChatBackendChoices, type ChatBackendChoice } from '../lib/provider-selection'
 import { clearCodeReviewFallbacks } from '../lib/code-review'
 import { SessionMutationReconciler, type SessionReadToken } from '../lib/session-mutation-reconciler'
 import { moveStatusChat, type SidebarStatus } from '../lib/sidebar-sections'
@@ -253,6 +254,8 @@ interface ConnectionScope {
   jobsMutationRevision: number
   sessionListRevision: number
   reorderInFlight?: Promise<void>
+  modelRequest?: symbol
+  runtimeRead?: symbol
   readonly client: AgentServerClient
 }
 
@@ -620,6 +623,8 @@ interface AppState extends SidebarGroupingPreferences {
   token: string
   health: Health | null
   runtime: RuntimeCatalog | null
+  runtimeCatalogLoading: boolean
+  runtimeCatalogError: string | null
   sessions: Session[]
   selectedSessionId: string | null
   mobileChatOpen: boolean
@@ -675,6 +680,7 @@ interface AppState extends SidebarGroupingPreferences {
   retryConnection(): Promise<void>
   cancelPendingServerUpdate(expectedGeneration?: number): Promise<boolean>
   refreshRuntime(): Promise<void>
+  refreshSessionModels(sessionId: string, expectedGeneration: number, force?: boolean): Promise<boolean>
   refreshSessions(expectedGeneration?: number): Promise<void>
   selectSession(sessionId: string, expectedGeneration?: number): Promise<void>
   syncSelectedSession(reason?: SyncReason): Promise<void>
@@ -760,6 +766,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   token: '',
   health: null,
   runtime: null,
+  runtimeCatalogLoading: false,
+  runtimeCatalogError: null,
   sessions: [],
   selectedSessionId: null,
   mobileChatOpen: false,
@@ -1130,15 +1138,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const selectedAtValidation = get().selectedSessionId
     const selectedSync = selectedAtValidation ? Promise.allSettled([get().selectSession(selectedAtValidation)]) : null
     const selectedEpochAtValidation = selectionEpoch
-    const optionalRequests = Promise.allSettled([scope.client.runtimeCatalog(true), scope.client.jobs()] as const)
-    void optionalRequests.then(([runtimeResult, jobsResult]) => {
-      if (NativeAppState.currentState !== 'active' || !connectionIsCurrent(scope)) return
-      if (!validatedRevisionIsCurrent(scope, acceptedValidationRevision)) return
-      set(state => ({
-        runtime: runtimeResult.status === 'fulfilled' ? runtimeResult.value : state.runtime,
-        jobs: jobsResult.status === 'fulfilled' ? jobsResult.value : state.jobs,
-      }))
-    })
+    // Session lists, scheduled jobs and model discovery can finish independently.
+    // A slow jobs response must not keep an already available catalog out of the picker.
+    void readRuntimeModels(scope, false, set).catch(() => { /* the picker can retry independently */ })
+    void scope.client.jobs().then(jobs => {
+      if (NativeAppState.currentState === 'active' && validatedRevisionIsCurrent(scope, acceptedValidationRevision)) set({ jobs })
+    }).catch(() => { /* optional during reconnect */ })
 
     const [sessionsResult] = await sessionsRequest
     if (pauseReconnectForInactiveApp(scope, set)) return
@@ -1315,10 +1320,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       await acceptHealthIdentity(scope, health, healthValidationRevision, set, get)
       if (NativeAppState.currentState !== 'active' || !connectionIsCurrent(scope)) return
       const acceptedValidationRevision = scope.client.validationRevision
-      const runtime = await scope.client.runtimeCatalog(true)
+      await readRuntimeModels(scope, true, set)
       if (NativeAppState.currentState !== 'active' || !validatedRevisionIsCurrent(scope, acceptedValidationRevision)) return
       set(state => ({
-        runtime,
         health,
         activeSessionIds: reconcileHealthActiveSessions(health, state.activeSessionIds, activeRevisionAtRequest, activeSessionRevision),
         error: null,
@@ -1332,6 +1336,46 @@ export const useAppStore = create<AppState>((set, get) => ({
         return
       }
       forceValidationOffline(scope, message, set)
+    }
+  },
+
+  async refreshSessionModels(sessionId, expectedGeneration, force = false) {
+    const state = get()
+    const scope = captureConnection()
+    const revision = scope.client.validationRevision
+    const selected = state.sessions.find(item => item.id === sessionId)
+    if (!selected || state.selectedSessionId !== sessionId || state.profileGeneration !== expectedGeneration
+      || !state.connected || !validatedRevisionIsCurrent(scope, revision)) return false
+    const requested = requestedSessionRuntime(selected)
+    const request = scope.modelRequest = Symbol()
+    const isCurrent = () => validatedRevisionIsCurrent(scope, revision) && scope.modelRequest === request
+      && get().selectedSessionId === sessionId && NativeAppState.currentState === 'active'
+    set({ runtimeCatalogError: null, runtimeCatalogLoading: true })
+    try {
+      if (isCustomProvider(requested)) {
+        // Only session detail contains the model IDs for this chat's bound endpoint.
+        const page = await scope.client.sessionPage(sessionId, { after: selected.latest_event_seq ?? 0, tail: true, limit: 1, visible: true })
+        if (!isCurrent() || page.session.id !== sessionId) return false
+        const detail = requestedSessionRuntime(page.session)
+        const current = get().sessions.find(item => item.id === sessionId)
+        if (!current || !sameModelBinding(requested, requestedSessionRuntime(current)) || chatBackendChoice(requested) !== chatBackendChoice(detail)
+          || (boundModelCatalog(requested) && !sameModelBinding(requested, detail))) return false
+        const catalog = boundModelCatalog(detail)
+        if (!catalog) throw new Error('The server did not return the catalog for this chat’s connection.')
+        set(state => ({ sessions: state.sessions.map(item => {
+          if (item.id !== sessionId) return item
+          if (item.codex_provider_control?.pending) return { ...item, codex_provider_control: { ...item.codex_provider_control, requested_catalog: catalog } }
+          return item.backend === 'codex' ? { ...item, codex_provider_catalog: catalog } : { ...item, provider_connection_catalog: catalog }
+        }) }))
+      } else if (force || !state.runtime?.backends[requested.backend]?.models?.length) {
+        await readRuntimeModels(scope, force, set)
+      }
+      return isCurrent()
+    } catch (error) {
+      if (isCurrent()) set({ runtimeCatalogError: errorMessage(error) })
+      return false
+    } finally {
+      if (connectionIsCurrent(scope) && scope.modelRequest === request) set({ runtimeCatalogLoading: false })
     }
   },
 
@@ -1484,6 +1528,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (expectedGeneration !== undefined && expectedGeneration !== state.profileGeneration) return
     const scope = captureConnection()
     if (scope.namespaceAdopting) return
+    if (state.selectedSessionId !== sessionId) {
+      scope.modelRequest = undefined
+      set({ runtimeCatalogLoading: false, runtimeCatalogError: null })
+    }
     historyPagingEpoch += 1
     // Compact navigation can reopen the chat whose authoritative stream is still live.
     if (state.selectedSessionId === sessionId && state.snapshots[sessionId] && !state.historyWindow
@@ -2865,11 +2913,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const scope = validatedConnectionOrReport(get, set, expectedGeneration)
     if (!scope) return false
     const before = get().sessions.find(value => value.id === sessionId)
-    const nextBackend = patch.backend ?? before?.backend
-    const nextModel = patch.model !== undefined ? patch.model : before?.model
-    const providerChanged = Boolean(before && chatBackendChoice({ ...before, ...patch }) !== chatBackendChoice(before))
+    const desired = before ? requestedSessionRuntime(before) : undefined
+    const nextBackend = patch.backend ?? desired?.backend
+    const nextModel = patch.model !== undefined ? patch.model : desired?.model
+    const providerChanged = Boolean(desired && chatBackendChoice({ ...desired, ...patch }) !== chatBackendChoice(desired))
+    const sameCodexThread = desired?.backend === 'codex' && nextBackend === 'codex'
+      && get().health?.capabilities?.codex_provider_v1?.per_chat === true
     if (nextBackend && (patch.backend !== undefined || patch.model !== undefined || providerChanged)) {
-      const selection = { ...before, ...patch, backend: nextBackend, model: nextModel }
+      const selection = { ...desired, ...patch, backend: nextBackend, model: nextModel }
       const selectionError = providerSelectionError(get().health, get().runtime, selection, providerChanged)
       if (selectionError) {
         set({ error: selectionError })
@@ -2879,6 +2930,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (
       before
       && providerChanged
+      && !sameCodexThread
       && (
         isBackendLocked(before)
         || get().activeSessionIds.has(sessionId)
@@ -2899,7 +2951,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (mutation) sessionMutations.abandon(mutation)
         return false
       }
-      if (providerChanged && before && chatBackendChoice(updated) !== chatBackendChoice({ ...before, ...patch })) {
+      if (providerChanged && desired && chatBackendChoice(requestedSessionRuntime(updated)) !== chatBackendChoice({ ...desired, ...patch })) {
         throw new Error('The server did not preserve the selected agent connection. Update AgentsServer before using this mode.')
       }
       set(state => ({ sessions: state.sessions.map(value => {
@@ -4140,6 +4192,8 @@ async function prepareServerProfileActivation(
       liveConnected: false,
       health: null,
       runtime: null,
+      runtimeCatalogLoading: false,
+      runtimeCatalogError: null,
       sessions,
       ...selection,
       snapshots: selected && snapshot ? { [selected]: snapshot } : {},
@@ -5382,6 +5436,26 @@ function filesFromEvents(events: Event[]): AgentFile[] {
   return events.flatMap(event => [event.file, event.artifact].filter((value): value is AgentFile => Boolean(value)))
 }
 
+async function readRuntimeModels(scope: ConnectionScope, force: boolean, set: (value: Partial<AppState>) => void) {
+  const revision = scope.client.validationRevision
+  const read = scope.runtimeRead = Symbol()
+  const runtime = await scope.client.runtimeCatalog(force)
+  if (NativeAppState.currentState === 'active' && validatedRevisionIsCurrent(scope, revision) && scope.runtimeRead === read) set({ runtime })
+}
+
+// Server summaries omit model arrays. Keep details only for the same binding.
+function withDetailedModelInventory(previous: Session, summary: Session): Session {
+  const old = requestedSessionRuntime(previous)
+  const next = requestedSessionRuntime(summary)
+  if (!isCustomProvider(next) || !sameModelBinding(old, next)) return summary
+  const full = boundModelCatalog(old)
+  const partial = boundModelCatalog(next)
+  if (!full?.models || !partial || partial.models || full.available !== partial.available || full.configured !== partial.configured || full.model !== partial.model) return summary
+  const catalog: CustomProviderCatalog = { ...full, ...partial }
+  if (summary.codex_provider_control?.pending) return { ...summary, codex_provider_control: { ...summary.codex_provider_control, requested_catalog: catalog } }
+  return summary.backend === 'codex' ? { ...summary, codex_provider_catalog: catalog } : { ...summary, provider_connection_catalog: catalog }
+}
+
 function mergeSessionState(
   incoming: Session[],
   current: Session[],
@@ -5391,7 +5465,7 @@ function mergeSessionState(
   const merged = incoming.map(value => {
     const previous = currentById.get(value.id)
     if (!previous) return value
-    return sessionMutations.reconcileIncoming(previous, value, read)
+    return sessionMutations.reconcileIncoming(previous, withDetailedModelInventory(previous, value), read)
   })
   return merged.length === current.length && merged.every((session, index) => session === current[index])
     ? current

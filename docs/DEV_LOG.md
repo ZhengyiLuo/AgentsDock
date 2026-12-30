@@ -1,5 +1,15 @@
 # Public development log
 
+## 2026-12-30 — Change models from an existing mobile chat
+
+- Open the agent button in the composer to choose the model for the next
+  turn. Existing conversations keep their thread, history and current work.
+  The picker shows the models for the chat’s connection and offers a retry
+  when its model list cannot load.
+- On servers supporting per-chat Codex connections, the picker also lets
+  an existing Codex conversation switch between the normal and custom
+  endpoints. An in-progress turn keeps its active endpoint.
+
 ## 2026-12-30 — Mobile notification previews
 
 - AgentsDock 0.1.5 (234) is available to **Zenith Tester** in iPhone and

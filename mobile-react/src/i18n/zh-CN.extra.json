@@ -1,4 +1,9 @@
 {
+  "Agent and model": "Agent 和模型",
+  "{agent} models": "{agent} 模型",
+  "Refresh models": "刷新模型",
+  "Current model: {model}": "当前模型：{model}",
+  "Could not change model": "未能更改模型",
   "Show message previews": "显示消息预览",
   "Include message text in notifications on this device.": "在此设备的通知中显示消息内容。",
   "Could not load the saved notification preference. Previews are off.": "无法读取已保存的通知偏好设置。消息预览已关闭。",

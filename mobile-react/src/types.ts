@@ -398,6 +398,13 @@ export interface Session {
   provider_connection?: ProviderMode
   codex_provider_catalog?: CustomProviderCatalog
   provider_connection_catalog?: CustomProviderCatalog
+  codex_provider_control?: {
+    pending: boolean
+    requested_provider: ProviderMode
+    requested_model?: string | null
+    requested_effort?: string | null
+    requested_catalog?: CustomProviderCatalog | null
+  }
   model?: string | null
   effort?: string | null
   system_prompt?: string | null
@@ -495,6 +502,7 @@ export interface RuntimeDiagnostic {
   last_error_at?: string | null
 }
 export interface CustomProviderCatalog {
+  credential_id?: string | null
   configured: boolean
   available: boolean
   model?: string | null
