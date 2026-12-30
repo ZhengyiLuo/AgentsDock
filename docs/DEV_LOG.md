@@ -2,6 +2,13 @@
 
 ## 2026-12-30 — Mobile notification previews
 
+- AgentsDock 0.1.5 (234) is available to **Zenith Tester** in iPhone and
+  iPad TestFlight. Apple accepted the upload with zero errors or warnings.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/46300ddfeeeb44dac30141af3047702362c5dae2)
+- An iPhone 17 Pro simulator connected to an isolated AgentsServer showed
+  one notification per test in Notification Center. The reply, filename,
+  opt-out and re-enable cases passed. The opt-out survived relaunch.
+  The signed archive uses the same JavaScript bundle as the tested app.
 - On iPhone, iPad and Android, local chat notifications can show the first
   160 characters of a reply or an attachment’s filename. A chat keeps
   its unread status when the app looks up a preview.
