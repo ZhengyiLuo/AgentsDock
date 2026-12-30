@@ -1,5 +1,14 @@
 # Public development log
 
+## 2026-12-30 — Mobile notification previews
+
+- On iPhone, iPad and Android, local chat notifications can show the first
+  160 characters of a reply or an attachment’s filename. A chat keeps
+  its unread status when the app looks up a preview.
+- **Settings → Preferences → Show message previews** controls notification
+  details on this device. Turning it off also hides the custom text of
+  important and emergency alerts.
+
 ## 2026-12-28 — Return to the last chat and rearrange chats on mobile
 
 - TestFlight 0.1.5 (233) is available to the Zenith Tester internal group.

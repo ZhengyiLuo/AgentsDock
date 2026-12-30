@@ -53,7 +53,8 @@ import { SNAPSHOT_CACHE_VERSION, shouldReplaceCachedTimeline, snapshotLatestSeq 
 import { crossChatQueueRefreshSessionId, isQueuedTurnAdmission, isQueuedTurnStarting, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, updateQueuedTurns } from '../lib/queue'
 import { QueueReconciliationState } from '../lib/queue-reconciliation'
 import { isAgentActivityEvent } from '../lib/codex-controls'
-import { notificationForEvent, notificationForSessionUpdate, notificationLevelRank, type AgentNotification } from '../lib/notification-levels'
+import { useNotificationPreviewStore } from './useNotificationPreviewStore'
+import { notificationForEvent, notificationForSessionUpdate, notificationLevelRank, ordinaryNotificationPreview, type AgentNotification } from '../lib/notification-levels'
 import { t } from '../i18n'
 import {
   agentCrossChatRoutesAvailable,
@@ -5434,9 +5435,24 @@ function requestNotificationPermissionOnce(): void {
 
 async function notifyOnce(scope: ConnectionScope, session: Session, event: Event): Promise<void> {
   if (!connectionIsCurrent(scope)) return
-  const notification = notificationForEvent(event, session, t)
+  const notification = notificationForEvent(event, session, t, false)
   if (!notification) return
-  await scheduleAgentNotification(scope, session, notification)
+  await scheduleAgentNotification(scope, session, notification, () => notificationForEvent(event, session, t)?.body)
+}
+
+async function summaryPreview(scope: ConnectionScope, session: Session): Promise<string | null> {
+  const seq = session.latest_agent_event_seq
+  const type = session.latest_agent_event_type
+  if (!seq || !type || !['assistant_text', 'artifact_created', 'turn_finished'].includes(type)) return null
+  const matches = (event: Event) => event.session_id === session.id && event.seq === seq && event.type === type
+  const cached = useAppStore.getState().snapshots[session.id]?.events.find(matches)
+  if (cached) return ordinaryNotificationPreview(cached)
+
+  // The forward delta reads recent events without scanning the whole conversation.
+  const page = await scope.client.sessionPage(session.id, { after: seq - 1, limit: 1, tail: false, visible: true })
+  if (page.session.id !== session.id) return null
+  const event = page.events.find(matches)
+  return event ? ordinaryNotificationPreview(event) : null
 }
 
 function notifySessionChanges(scope: ConnectionScope, previous: Session[], current: Session[], selectedSessionId: string | null): void {
@@ -5444,18 +5460,46 @@ function notifySessionChanges(scope: ConnectionScope, previous: Session[], curre
   const before = new Map(previous.map(session => [session.id, session]))
   for (const session of current) {
     if (session.id === selectedSessionId) continue
-    const notification = notificationForSessionUpdate(before.get(session.id), session, t)
-    if (notification) void scheduleAgentNotification(scope, session, notification)
+    const prior = before.get(session.id)
+    const notification = notificationForSessionUpdate(prior, session, t, false)
+    if (!notification) continue
+    const ordinary = notification.key === `summary:${session.latest_agent_event_seq}`
+    void scheduleAgentNotification(scope, session, notification, () => ordinary
+      ? summaryPreview(scope, session)
+      : notificationForSessionUpdate(prior, session, t)?.body, ordinary)
   }
 }
 
-async function scheduleAgentNotification(scope: ConnectionScope, session: Session, notification: AgentNotification): Promise<void> {
-  if (!connectionIsCurrent(scope) || !isUnread(session)) return
+async function scheduleAgentNotification(
+  scope: ConnectionScope,
+  session: Session,
+  notification: AgentNotification,
+  preview: () => string | null | undefined | Promise<string | null>,
+  requireLatestSummary = false,
+): Promise<void> {
+  function stillUnread(): boolean {
+    if (!connectionIsCurrent(scope)) return false
+    const state = useAppStore.getState()
+    if (state.selectedSessionId === session.id && NativeAppState.currentState === 'active') return false
+    const current = state.sessions.find(value => value.id === session.id)
+    return !!current && isUnread(current)
+      && (!requireLatestSummary || current.latest_agent_event_seq === session.latest_agent_event_seq)
+  }
+
+  if (!stillUnread()) return
   const key = `${scope.profileId}:${scope.namespace}:${session.id}:${notification.key}`
   if (notifiedEvents.has(key)) return
   notifiedEvents.add(key)
   if (notifiedEvents.size > 200) notifiedEvents.delete(notifiedEvents.values().next().value ?? '')
+  await useNotificationPreviewStore.getState().hydrate()
+  if (!stillUnread()) return
+  let body = notification.body
+  if (useNotificationPreviewStore.getState().enabled) {
+    try { body = (await preview()) || notification.body } catch { /* the alert can still be delivered without a preview */ }
+  }
+  if (!stillUnread()) return
+  if (!useNotificationPreviewStore.getState().enabled) body = notification.body
   try {
-    await Notifications.scheduleNotificationAsync({ content: { title: notification.title, body: notification.body, data: { profileId: scope.profileId, serverIdentity: scope.namespace, sessionId: session.id, level: notification.level } }, trigger: null })
+    await Notifications.scheduleNotificationAsync({ content: { title: notification.title, body, data: { profileId: scope.profileId, serverIdentity: scope.namespace, sessionId: session.id, level: notification.level } }, trigger: null })
   } catch { /* permissions can be denied */ }
 }

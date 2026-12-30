@@ -1,6 +1,6 @@
 import type { Event, Session } from '../types'
 import { sessionNeedsProviderInteraction } from './claude-controls'
-import { isUnread } from './format'
+import { isUnread, stripInjectedProviderAuthority } from './format'
 
 export type NotificationLevel = 'normal' | 'important' | 'emergency'
 
@@ -9,6 +9,42 @@ export interface AgentNotification {
   title: string
   body: string
   key: string
+}
+
+const previewLimit = 160
+const providerEnvelope = /<\/?(?:system(?:[-_]reminder|[-_]notification)?|task-notification|subagent_notification|environment_context|codex_internal_context|turn_aborted|node_repl_review_evidence|permissions instructions|collaboration_mode|recommended_plugins|think(?:ing)?|analysis)(?:\s|>)|\[AgentsDock (?:provider (?:authority|instructions)\]|delivery kind=)/iu
+
+function singleLinePreview(text: string): string | null {
+  const line = text.replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim()
+  if (!/[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069]/u.test(line)) return null
+  if (line.length <= previewLimit) return line
+  // Leave room for the ellipsis and never split a UTF-16 surrogate pair.
+  return line.slice(0, previewLimit - 1).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…'
+}
+
+/** Only fields explicitly rendered as assistant output may reach the notification surface. */
+export function ordinaryNotificationPreview(event: Event): string | null {
+  if (event.metadata_only || event.provider_generated) return null
+  if (event.type === 'artifact_created') {
+    const file = event.artifact ?? event.file
+    if (typeof file?.filename !== 'string' || (file.session_id && file.session_id !== event.session_id)) return null
+    // URLs are not filenames and may carry credentials or signed parameters.
+    if (/^(?:[a-z][\w+.-]*:\/\/|data:)/iu.test(file.filename.trim())) return null
+    const filename = file.filename.split(/[\\/]/u).pop()?.trim()
+    return filename && filename !== '.' && filename !== '..' ? singleLinePreview(filename) : null
+  }
+  const source = event.type === 'assistant_text' ? event.text : event.type === 'turn_finished' ? event.result_text : null
+  if (typeof source !== 'string' || (event.phase && !['commentary', 'final_answer'].includes(event.phase))) return null
+  // Process a bounded prefix even when the reply is an entire document.
+  const prefix = stripInjectedProviderAuthority(source.slice(0, 4096))
+  const envelope = prefix.search(providerEnvelope)
+  const visible = envelope < 0 ? prefix : prefix.slice(0, envelope)
+  return singleLinePreview(visible
+    .replace(/^\s*```[^\r\n]*$/gmu, '')
+    .replace(/^\s*(?:#{1,6}|>|[-*+])\s+/gmu, '')
+    .replace(/!?\[([^\[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*(?:\)|$)/gmu, '$1')
+    .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__/gu, '$1$2')
+    .replace(/`([^`\n]+)`/gu, '$1'))
 }
 
 function hasUnreadCompletedGoal(session: Session): boolean {
@@ -32,18 +68,23 @@ export function sessionAttentionLevel(session: Session): NotificationLevel | nul
   return session.unread_notification_level || 'normal'
 }
 
-export function notificationForEvent(event: Event, session: Session, translate: (text: string) => string = text => text): AgentNotification | null {
+export function notificationForEvent(
+  event: Event,
+  session: Session,
+  translate: (text: string) => string = text => text,
+  showPreviews = true,
+): AgentNotification | null {
   const title = session.title
   const runKey = event.run_id || `event:${event.seq}`
   if (event.type === 'agent_notification' && event.notification_level) return {
     level: event.notification_level,
     title: `${translate(event.notification_level === 'emergency' ? 'Emergency' : event.notification_level === 'important' ? 'Important' : 'Notification')} · ${title}`,
-    body: event.message || translate('You got a new message.'),
+    body: (showPreviews && event.message) || translate('You got a new message.'),
     key: `agent-notification:${event.seq}`,
   }
   if (event.type === 'emergency_alert_raised') return {
     level: 'emergency', title: `${translate('Emergency')} · ${title}`,
-    body: event.message || event.emergency_alert?.message || translate('The agent raised an emergency alert.'),
+    body: (showPreviews && (event.message || event.emergency_alert?.message)) || translate('The agent raised an emergency alert.'),
     key: `emergency:${event.emergency_alert_id || event.emergency_alert?.id || event.id}`,
   }
   if (session.unread_notification_level && event.seq > (session.unread_notification_seq ?? 0)) return null
@@ -64,7 +105,7 @@ export function notificationForEvent(event: Event, session: Session, translate: 
     key: `goal-complete:${event.seq}`,
   }
   if (['assistant_text', 'artifact_created'].includes(event.type)) return {
-    level: 'normal', title, body: translate('You got a new message.'), key: `run:${runKey}`,
+    level: 'normal', title, body: (showPreviews && ordinaryNotificationPreview(event)) || translate('You got a new message.'), key: `run:${runKey}`,
   }
   return null
 }
@@ -73,12 +114,13 @@ export function notificationForSessionUpdate(
   previous: Session | undefined,
   session: Session,
   translate: (text: string) => string = text => text,
+  showPreviews = true,
 ): AgentNotification | null {
   if (!previous) return null
   const emergency = session.emergency_alert?.status === 'active' ? session.emergency_alert : null
   if (emergency && emergency.id !== previous.emergency_alert?.id) return {
     level: 'emergency', title: `${translate('Emergency')} · ${session.title}`,
-    body: emergency.message, key: `emergency:${emergency.id}`,
+    body: (showPreviews && emergency.message) || translate('The agent raised an emergency alert.'), key: `emergency:${emergency.id}`,
   }
   const latestSeq = session.latest_agent_event_seq ?? 0
   const previousSeq = previous.latest_agent_event_seq ?? 0
@@ -88,7 +130,7 @@ export function notificationForSessionUpdate(
     && session.unread_notification_seq !== previous.unread_notification_seq && isUnread(session)) return {
     level: session.unread_notification_level,
     title: `${translate(session.unread_notification_level === 'emergency' ? 'Emergency' : session.unread_notification_level === 'important' ? 'Important' : 'Notification')} · ${session.title}`,
-    body: session.latest_notification_level === session.unread_notification_level
+    body: showPreviews && session.latest_notification_level === session.unread_notification_level
       ? session.latest_notification_message || translate('You got a new message.')
       : translate('You got a new message.'),
     key: `agent-notification:${session.unread_notification_seq}`,

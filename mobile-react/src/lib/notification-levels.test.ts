@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Event, Session } from '../types'
-import { notificationForEvent, notificationForSessionUpdate, sessionAttentionLevel } from './notification-levels'
+import { notificationForEvent, notificationForSessionUpdate, ordinaryNotificationPreview, sessionAttentionLevel } from './notification-levels'
 
 const session = (patch: Partial<Session> = {}): Session => ({ id: 'chat', title: 'QA chat', backend: 'codex', ...patch })
 const event = (type: string, patch: Partial<Event> = {}): Event => ({ id: `event-${type}`, seq: 4, session_id: 'chat', type, ts: '2026-10-20T12:00:00Z', run_id: 'run-a', ...patch })
@@ -56,4 +56,63 @@ test('list refresh notices only newly arrived messages and newly urgent states',
   assert.deepEqual(notificationForSessionUpdate(before, { ...important, latest_agent_event_seq: 7, latest_agent_event_type: 'turn_finished' }), { level: 'important', title: 'Important · QA chat', body: 'Review now', key: 'agent-notification:4' })
   assert.equal(notificationForSessionUpdate(important, { ...important, latest_agent_event_seq: 7, latest_agent_event_type: 'turn_finished' }), null)
   assert.equal(notificationForSessionUpdate({ ...before, codex_needs_user_action: true }, { ...before, codex_needs_user_action: true }), null)
+})
+
+test('assistant previews use bounded, single-line visible text and preserve the run key', () => {
+  const reply = event('assistant_text', { text: '## Ready\n\n- **Review** the [report](/private/project/report.pdf) and `summary`.' })
+  assert.deepEqual(notificationForEvent(reply, session()), {
+    level: 'normal', title: 'QA chat', body: 'Ready Review the report and summary.', key: 'run:run-a',
+  })
+  const long = event('assistant_text', { text: 'a'.repeat(158) + '😀' + 'x'.repeat(500) })
+  assert.equal(ordinaryNotificationPreview(long), 'a'.repeat(158) + '…')
+  assert.equal(ordinaryNotificationPreview(event('turn_finished', { result_text: '已完成。' })), '已完成。')
+  assert.equal(notificationForEvent(event('turn_finished', { result_text: '已完成。' }), session()), null)
+})
+
+test('ordinary notifications never borrow previews from internal fields or envelopes', () => {
+  const fallback = 'You got a new message.'
+  const privateFields = { prompt: 'private prompt', output: 'tool output', message: 'system message', result_text: 'mismatched result' }
+  for (const patch of [
+    privateFields, { text: ' \n\u200b\t' }, { text: '<system-reminder>private reminder</system-reminder>' },
+    { text: '[AgentsDock delivery kind=reply leg=2/2 origin=route]\ninternal' },
+    { text: '<codex_internal_context source="goal">Continue working toward the active thread goal. <objective>Internal</objective></codex_internal_context>' },
+    { text: 'internal', metadata_only: true }, { text: 'internal', provider_generated: true },
+    { text: 'private reasoning', phase: 'analysis' },
+  ]) {
+    assert.equal(notificationForEvent(event('assistant_text', patch), session())?.body, fallback)
+  }
+  assert.equal(ordinaryNotificationPreview(event('assistant_text', { text: 'Published.\n<task-notification>internal' })), 'Published.')
+  for (const type of ['reasoning_summary', 'tool_finished', 'turn_started', 'file_uploaded']) {
+    assert.equal(ordinaryNotificationPreview(event(type, { ...privateFields, text: 'internal' })), null)
+  }
+  assert.equal(ordinaryNotificationPreview(event('turn_finished', { text: 'private', prompt: 'private' })), null)
+})
+
+test('artifact previews use only the published filename', () => {
+  const artifact = { id: 'a', filename: '/private/out/daily summary.pdf', title: 'Private title', text: 'Private document' }
+  assert.equal(notificationForEvent(event('artifact_created', { artifact }), session())?.body, 'daily summary.pdf')
+  assert.equal(ordinaryNotificationPreview(event('artifact_created', { file: { ...artifact, filename: 'C:\\private\\output.csv' } })), 'output.csv')
+  for (const patch of [
+    { text: 'contents', message: 'unrelated' }, { artifact: { ...artifact, filename: '', path: '/secret/path' } },
+    { artifact: { ...artifact, filename: 'https://host/report.pdf?token=private' } },
+    { artifact: { ...artifact, session_id: 'another session' } },
+  ]) assert.equal(notificationForEvent(event('artifact_created', patch), session())?.body, 'You got a new message.')
+})
+
+test('hiding previews uses localized generic bodies for replies, files, and custom alerts', () => {
+  const translate = (value: string) => 'translated ' + value
+  const generic = translate('You got a new message.')
+  const emergencyBody = translate('The agent raised an emergency alert.')
+  const alert = { id: 'alarm', status: 'active', message: 'Private alarm', severity: 'critical', raised_at: '2026-10-20T12:00:00Z' } as const
+  for (const value of [
+    event('assistant_text', { text: 'private answer' }),
+    event('artifact_created', { artifact: { id: 'a', filename: 'private.pdf' } }),
+    event('agent_notification', { notification_level: 'important', message: 'private notice' }),
+  ]) assert.equal(notificationForEvent(value, session(), translate, false)?.body, generic)
+  const emergency = event('emergency_alert_raised', { message: 'explicit private alert', emergency_alert: alert })
+  assert.equal(notificationForEvent(emergency, session(), translate, false)?.body, emergencyBody)
+  assert.equal(notificationForSessionUpdate(session(), session({ emergency_alert: alert }), translate, false)?.body, emergencyBody)
+  const summary = session({ latest_agent_event_seq: 4, unread_notification_seq: 4, unread_notification_level: 'important', latest_notification_level: 'important', latest_notification_message: 'private notice' })
+  assert.equal(notificationForSessionUpdate(session(), summary, translate, false)?.body, generic)
+  assert.equal(notificationForEvent(event('job_finished'), session(), translate, false)?.body, translate('A scheduled task finished.'))
 })

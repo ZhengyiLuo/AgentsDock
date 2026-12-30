@@ -22,6 +22,7 @@ import { MAX_SCHEDULED_CHAT_REFERENCES, normalizeScheduledJobChatReferences, sch
 import { client, useAppStore } from '../store/useAppStore'
 import { useAppearanceStore, type ThemePreference } from '../store/useAppearanceStore'
 import { useLanguageStore } from '../store/useLanguageStore'
+import { useNotificationPreviewStore } from '../store/useNotificationPreviewStore'
 import { t } from '../i18n'
 import type { LanguagePreference } from '../i18n/locale'
 import { radius, spacing, typography, usePalette } from '../theme'
@@ -103,6 +104,9 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
   const groupRunningChats = useAppStore(state => state.groupRunningChats !== false)
   const groupingDisabled = useAppStore(state => !state.activeProfileId || Boolean(state.switchingProfileId) || state.workspaceAdopting)
   const setSidebarGrouping = useAppStore(state => state.setSidebarGrouping)
+  const showNotificationPreviews = useNotificationPreviewStore(state => state.enabled)
+  const setNotificationPreviews = useNotificationPreviewStore(state => state.setEnabled)
+  const notificationPreviewError = useNotificationPreviewStore(state => state.error)
   const themePreference = useAppearanceStore(state => state.preference)
   const setThemePreference = useAppearanceStore(state => state.setPreference)
   const themeError = useAppearanceStore(state => state.error)
@@ -161,6 +165,9 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
       <Text testID="settings-build" style={[styles.build, { color: colors.muted }]} localize>AgentsDock {appConfig.expo.version} · build {Platform.OS === 'android' ? appConfig.expo.android.versionCode : appConfig.expo.ios.buildNumber}</Text>
     </View> : null}
     {page === 'preferences' ? <>
+      <SettingsSwitch testID="settings-notification-previews" title="Show message previews" help="Include message text in notifications on this device."
+        value={showNotificationPreviews} onChange={setNotificationPreviews} />
+      {notificationPreviewError ? <Text accessibilityRole="alert" style={[styles.help, { color: colors.red }]}>{t(notificationPreviewError)}</Text> : null}
       <SettingsSwitch testID="settings-group-unread-chats" title="Unread chats at the top" help="Show unread chats in a separate section above your folders."
         value={groupUnreadChats} disabled={groupingDisabled} onChange={value => setSidebarGrouping('groupUnreadChats', value, profileGeneration)} />
       <SettingsSwitch testID="settings-group-running-chats" title="Show Running section" help="Show active chats in a separate section above your folders."
@@ -236,8 +243,8 @@ function SettingsHeading({ title }: { title: string }) {
   return <Text accessibilityRole="header" style={[styles.settingsHeading, { color: colors.muted }]}>{t(title)}</Text>
 }
 
-function SettingsSwitch({ testID, title, help, value, disabled, onChange }: {
-  testID: string; title: string; help: string; value: boolean; disabled: boolean; onChange: (value: boolean) => void
+function SettingsSwitch({ testID, title, help, value, disabled = false, onChange }: {
+  testID: string; title: string; help: string; value: boolean; disabled?: boolean; onChange: (value: boolean) => void
 }) {
   const colors = usePalette()
   return <View style={[styles.settingsRow, styles.settingsSwitchRow, { borderColor: colors.border, opacity: disabled ? 0.55 : 1 }]}>

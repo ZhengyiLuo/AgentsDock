@@ -1,4 +1,8 @@
 {
+  "Show message previews": "显示消息预览",
+  "Include message text in notifications on this device.": "在此设备的通知中显示消息内容。",
+  "Could not load the saved notification preference. Previews are off.": "无法读取已保存的通知偏好设置。消息预览已关闭。",
+  "Could not save the notification preference for the next launch.": "无法保存通知偏好设置，下次启动时可能需要重新设置。",
   "Queue": "加入队列",
   "Send a follow-up…": "发送后续消息…",
   "Waiting for Claude": "等待 Claude 接收",

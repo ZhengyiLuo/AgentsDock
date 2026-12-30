@@ -11,6 +11,11 @@ import TestRenderer, { act } from 'react-test-renderer'
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame = callback => { callback(); return 1 }
 const fixture = globalThis.__settingsFixture = { platform: 'ios', changes: [], links: [], rejectedLinks: new Set() }
+const savedPreferences = new Map()
+fixture.preferenceStorage = {
+  getItem: async key => savedPreferences.get(key) ?? null,
+  setItem: async (key, value) => { savedPreferences.set(key, value) },
+}
 fixture.app = create(set => ({
   fontScale: 1, health: null, runtime: null, profileGeneration: 1,
   profiles: [{ id: 'test', name: 'Test server' }], activeProfileId: 'test', serverURL: 'http://localhost:7850', connected: true,
@@ -26,6 +31,7 @@ fixture.appearance = create(set => ({ preference: 'system', error: null, setPref
 fixture.language = create(set => ({ preference: 'system', locale: 'en', error: null, setPreference: preference => set({ preference, locale: preference === 'zh-CN' ? 'zh-CN' : 'en' }) }))
 const icons = ['ArrowLeft', 'Calendar', 'Check', 'ChevronDown', 'ChevronRight', 'ChevronUp', 'Clock', 'Copy', 'Download', 'ExternalLink', 'KeyRound', 'Languages', 'MessageSquare', 'Minus', 'Monitor', 'Moon', 'Network', 'Plus', 'RefreshCw', 'Search', 'Server', 'Settings2', 'ShieldCheck', 'SquareTerminal', 'Sun', 'SunMoon']
 const mocks = {
+  '@react-native-async-storage/async-storage': `export default globalThis.__settingsFixture.preferenceStorage`,
   'react-native': `export const ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Linking={openURL:async url=>{const f=globalThis.__settingsFixture;f.links.push(url);if(f.rejectedLinks.has(url))throw new Error('Unavailable')}}; export const Platform={get OS(){return globalThis.__settingsFixture.platform}}; export const StyleSheet={create:x=>x,hairlineWidth:1}; export const useWindowDimensions=()=>globalThis.__settingsFixture.screen??({width:402,height:874}); export const useColorScheme=()=> 'light';`,
   'react-native-safe-area-context': `export const SafeAreaView='SafeArea', SafeAreaProvider='SafeProvider'; export const useSafeAreaInsets=()=>globalThis.__settingsFixture.insets??{top:0,left:0,right:0,bottom:34};`,
   '../../modules/agentsdock-layout-geometry/src': `export const LayoutGeometryObserver='Geometry';`,
@@ -49,7 +55,7 @@ const mocks = {
 const outfile = path.resolve('build/tmp', `settings-navigation-${process.pid}.mjs`)
 await fs.mkdir(path.dirname(outfile), { recursive: true })
 await build({
-  stdin: { contents: `export {SearchDialog,SettingsDialog} from './src/components/Dialogs'; export {AgentPicker} from './src/components/AgentPicker'`, resolveDir: process.cwd() },
+  stdin: { contents: `export {SearchDialog,SettingsDialog} from './src/components/Dialogs'; export {AgentPicker} from './src/components/AgentPicker'; export {useNotificationPreviewStore} from './src/store/useNotificationPreviewStore'`, resolveDir: process.cwd() },
   outfile, bundle: true, format: 'esm', platform: 'node', jsx: 'automatic',
   external: ['react', 'react/jsx-runtime'], logLevel: 'silent',
   plugins: [{ name: 'settings-native-hosts', setup(context) {
@@ -58,7 +64,7 @@ await build({
   } }],
 })
 after(() => fs.unlink(outfile))
-const { SearchDialog, SettingsDialog, AgentPicker } = await import(pathToFileURL(outfile).href)
+const { SearchDialog, SettingsDialog, AgentPicker, useNotificationPreviewStore } = await import(pathToFileURL(outfile).href)
 const byId = (tree, id) => tree.root.findByProps({ testID: id })
 const press = (tree, id) => act(async () => tree.root.findAll(node => node.props.testID === id && typeof node.props.onPress === 'function')[0].props.onPress())
 
@@ -269,6 +275,63 @@ test('Preferences exposes independent switches and reflects saved values when re
     await press(tree, `${running}-label`)
     assert.deepEqual(checked(), [true, true])
   } finally { await act(async () => tree.unmount()) }
+})
+
+test('notification previews can be disabled without a server and restored after relaunch', async () => {
+  const store = useNotificationPreviewStore
+  const profileId = fixture.app.getState().activeProfileId
+  fixture.app.setState({ activeProfileId: null })
+  await store.getState().hydrate()
+  let tree
+  await act(async () => { tree = TestRenderer.create(React.createElement(SettingsDialog, { visible: true, onClose() {} })) })
+  const preview = () => tree.root.findAll(node => node.type === 'Switch' && node.props.testID === 'settings-notification-previews')[0]
+  try {
+    await press(tree, 'settings-open-preferences')
+    assert.equal(preview().props.accessibilityLabel, 'Show message previews')
+    assert.deepEqual(preview().props.accessibilityState, { checked: true, disabled: false })
+    await act(async () => {
+      const saving = preview().props.onValueChange(false)
+      assert.equal(store.getState().enabled, false, 'delivery sees the opt-out before the storage write completes')
+      await saving
+    })
+    assert.equal(savedPreferences.get('agentsdock.react.notificationPreviews'), 'false')
+    await act(async () => {
+      store.setState(store.getInitialState())
+      await store.getState().hydrate()
+    })
+    assert.equal(preview().props.value, false)
+    await press(tree, 'settings-notification-previews-label')
+    assert.equal(preview().props.value, true)
+    assert.equal(savedPreferences.get('agentsdock.react.notificationPreviews'), 'true')
+  } finally {
+    await act(async () => tree.unmount())
+    fixture.app.setState({ activeProfileId: profileId })
+  }
+})
+
+test('a delayed preference read cannot override a newer opt-out, and failed reads keep previews private', async () => {
+  const store = useNotificationPreviewStore
+  const getItem = fixture.preferenceStorage.getItem
+  try {
+    let finish
+    fixture.preferenceStorage.getItem = () => new Promise(resolve => { finish = resolve })
+    store.setState(store.getInitialState())
+    const loading = store.getState().hydrate()
+    await store.getState().setEnabled(false)
+    finish('true')
+    await loading
+    assert.equal(store.getState().enabled, false)
+
+    store.setState(store.getInitialState())
+    fixture.preferenceStorage.getItem = async () => { throw Error('Offline') }
+    await store.getState().hydrate()
+    assert.equal(store.getState().enabled, false)
+    assert.match(store.getState().error, /load/)
+  } finally {
+    fixture.preferenceStorage.getItem = getItem
+    store.setState(store.getInitialState())
+    savedPreferences.clear()
+  }
 })
 
 test('Android retains updates and hardware back returns to the category list', async () => {
