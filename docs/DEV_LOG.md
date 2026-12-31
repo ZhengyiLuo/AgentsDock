@@ -1,5 +1,14 @@
 # Public development log
 
+## 2026-12-30 — Keep mobile replies and reasoning through follow-ups
+
+- Refreshing a conversation keeps previously displayed replies and trace
+  entries when the server returns a shorter sample of the same turn.
+  A new prompt also leaves the preceding turn’s updates available in its
+  trace when the previous completion arrives late.
+- Long tool runs keep recent conversations in view by trimming older tool
+  details first. Paging back includes messages that left the live window.
+
 ## 2026-12-30 — Change models from an existing mobile chat
 
 - iOS/iPadOS TestFlight **0.1.5 (235)** is available to **Zenith Tester**.

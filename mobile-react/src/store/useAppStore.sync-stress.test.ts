@@ -81,6 +81,8 @@ try {
     boundaries.set(id, lease.after + 900)
     assertBounded(id)
     assert.equal(useAppStore.getState().snapshots[id].events.length, LIVE_TIMELINE_EVENT_LIMIT)
+    const retained = useAppStore.getState().snapshots[id]
+    assert.equal(retained.nextBefore, retained.events[0].seq, 'older paging must include messages evicted by a live burst')
 
     if (cycle % 5 === 0) {
       const visible = useAppStore.getState().snapshots[id]

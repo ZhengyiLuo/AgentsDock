@@ -83,7 +83,7 @@ const hidden = new Set([
   'codex_compaction_started',
 ])
 const traces = new Set([
-  'reasoning_summary', 'tool_started', 'tool_finished', 'raw_event', 'process_started',
+  'reasoning_summary', 'reasoning_text', 'tool_started', 'tool_finished', 'raw_event', 'process_started',
   'provider_session', 'cwd_fallback', 'history_imported', 'backend_changed', 'artifact_error',
   'session_created', 'idle_warning', 'code_diff',
 ])
@@ -748,12 +748,14 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
         })
       }
     }
-    const traceActive = !item.finishedAt && item.assistant.length === 0
+    // A successor can arrive before its predecessor's terminal packet. Only
+    // hide commentary from the trace that actually has a live progress row.
+    const traceActive = currentTurn?.key === item.key && !item.finishedAt && item.assistant.length === 0
     // Commentary is public assistant progress while a turn is active. Private
     // reasoning stays in the trace, and commentary returns to the settled
     // trace after completion unless it was promoted into durable output.
     const traceEvents = traceActive
-      ? item.trace.filter(event => event.phase !== 'commentary')
+      ? item.trace.filter(event => event.type !== 'reasoning_summary' || event.phase !== 'commentary')
       : item.trace
     if (traceHasContent(traceEvents)) {
       rows.push({
@@ -766,7 +768,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
         active: traceActive,
       })
     }
-    if (traceActive && currentTurn?.key === item.key) {
+    if (traceActive) {
       const progress = activeTraceProgressEvents({ active: true, events: item.trace })
       if (progress.length) {
         const visibleProgress = progress.slice(-ACTIVE_TRACE_PROGRESS_VISIBLE_LIMIT)
@@ -1456,7 +1458,7 @@ export function codexLifecycleDetail(row: SystemRow): string {
 
 function traceHasContent(events: Event[]): boolean {
   return events.some(event => [
-    'reasoning_summary', 'tool_started', 'tool_finished', 'idle_warning', 'artifact_error', 'code_diff',
+    'reasoning_summary', 'reasoning_text', 'tool_started', 'tool_finished', 'idle_warning', 'artifact_error', 'code_diff',
   ].includes(event.type) || messageText(event).trim())
 }
 

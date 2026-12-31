@@ -50,7 +50,7 @@ import { selectServerAddress } from '../lib/server-address-selection'
 import { chooseNewChatBackend, newChatRecoveryInput } from '../lib/new-chat-recovery'
 import { reconcileHealthActiveSessions } from '../lib/active-sessions'
 import { shouldAutoConnectServer } from '../lib/first-launch'
-import { SNAPSHOT_CACHE_VERSION, shouldReplaceCachedTimeline, snapshotLatestSeq } from '../lib/history'
+import { retainedSemanticDetails, SNAPSHOT_CACHE_VERSION, shouldReplaceCachedTimeline, snapshotLatestSeq } from '../lib/history'
 import { crossChatQueueRefreshSessionId, isQueuedTurnAdmission, isQueuedTurnStarting, isUserQueuedTurn, pausedQueueNeedsRefresh, queueSnapshotRequiresRefresh, queuedDeliverySkipIdentity, queuedMoveCrossesDeliveryBarrier, queuedTurnHasEarlierDeliveryBarrier, updateQueuedTurns } from '../lib/queue'
 import { QueueReconciliationState } from '../lib/queue-reconciliation'
 import { isAgentActivityEvent } from '../lib/codex-controls'
@@ -224,6 +224,7 @@ const SESSION_METADATA_PASSIVE_EVENT_TYPES = new Set([
   ...TIMELINE_INTERNAL_EVENT_TYPES,
   'raw_event',
   'reasoning_summary',
+  'reasoning_text',
   'tool_started',
   'tool_finished',
   'codex_thread_status',
@@ -1663,7 +1664,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         const incomingEvents = page.events
           .filter(event => event.session_id === sessionId && Number.isFinite(event.seq))
           .map(sanitizeTimelineEvent)
-        const replaceEvents = (fetchedFullTail && fullTailSemanticPaging === true)
+        const semanticTail = fetchedFullTail && fullTailSemanticPaging === true
+        const replaceEvents = semanticTail
           || shouldReplaceCachedTimeline(current, incomingEvents, page.latest_seq, page.has_more, fetchedFullTail)
         const now = Date.now()
         // A send response can arrive while the tail request is pending. Keep
@@ -1673,8 +1675,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         const concurrentEvents = replaceEvents
           ? (current?.events ?? []).filter(event => event.seq > pageLatestSeq && !eventIdsAtStart.has(event.id) && !incomingIds.has(event.id))
           : []
+        const retained = semanticTail ? retainedSemanticDetails(existingAtStart, incomingEvents, pageLatestSeq) : []
         const reconciledEvents = replaceEvents
-          ? mergeEvents(incomingEvents, concurrentEvents)
+          ? mergeEvents(incomingEvents, [...retained, ...concurrentEvents])
           : mergeEvents(current?.events ?? [], incomingEvents)
         const mergedEvents = boundLiveTimelineEvents(reconciledEvents)
         const eventsWereTrimmed = liveTimelineEventsWereTrimmed(reconciledEvents, mergedEvents)
@@ -1695,10 +1698,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           hasMore: (fetchedFullTail ? page.has_more : current?.hasMore ?? page.has_more) || eventsWereTrimmed,
           total: fetchedFullTail ? page.total : current?.total ?? null,
           latestSeq,
-          nextBefore: fetchedFullTail
-            ? (page.has_more
-                ? timelinePageNextBefore(page)
-                : eventsWereTrimmed ? mergedEvents[0]?.seq ?? null : null)
+          nextBefore: eventsWereTrimmed ? mergedEvents[0]?.seq ?? null
+            : fetchedFullTail ? (page.has_more ? timelinePageNextBefore(page) : null)
             : current?.nextBefore ?? null,
           semanticPaging: fetchedFullTail
             ? fullTailSemanticPaging
@@ -5035,12 +5036,14 @@ function applyLiveEvent(scope: ConnectionScope, event: Event, set: (value: Parti
     }
     const mergedEvents = timelineInternal ? snapshot.events : mergeEvents(snapshot.events, [event])
     const boundedEvents = boundLiveTimelineEvents(mergedEvents)
+    const trimmed = !timelineInternal && liveTimelineEventsWereTrimmed(mergedEvents, boundedEvents)
     const next: Snapshot = {
       ...snapshot,
       events: boundedEvents,
       files: timelineInternal ? snapshot.files : mergeFiles(snapshot.files, filesFromEvents([event])),
       queuedTurns,
-      hasMore: snapshot.hasMore || (!timelineInternal && liveTimelineEventsWereTrimmed(mergedEvents, boundedEvents)),
+      hasMore: snapshot.hasMore || trimmed,
+      nextBefore: trimmed ? boundedEvents[0]?.seq ?? null : snapshot.nextBefore,
       latestSeq: Math.max(snapshot.latestSeq ?? 0, event.seq),
       cachedAt: Date.now(),
     }

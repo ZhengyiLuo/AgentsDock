@@ -36,6 +36,7 @@ import {
 import {
   boundLoadedTraceEvents,
   boundedTraceText,
+  isReasoningEvent,
   reasoningTraceHeadline,
   reasoningTracePreview,
   selectTraceDetailRenderEvents,
@@ -289,12 +290,13 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
       !promotedIds.has(event.id)
       // Commentary already owns the live assistant surface. Keep it out of
       // both sampled and remotely loaded active trace detail.
-      && (includeCommentary || !row.active || event.phase !== 'commentary')
+      && (includeCommentary || !row.active || event.type !== 'reasoning_summary' || event.phase !== 'commentary')
     ))
   }, [includeCommentary, loadedEvents, row.active, row.events, row.promotedCommentaryIds])
   const traceSummary = useMemo(() => {
     let toolEventCount = 0
     let thoughtCount = 0
+    let hasReasoningText = false
     let latestTool: Event | undefined
     let latestThought: Event | undefined
     let canonicalDiff: Event | null = null
@@ -302,8 +304,9 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
       if (event.type === 'tool_started' || event.type === 'tool_finished') {
         toolEventCount += 1
         latestTool = event
-      } else if (event.type === 'reasoning_summary') {
+      } else if (isReasoningEvent(event)) {
         thoughtCount += 1
+        if (event.type === 'reasoning_text') hasReasoningText = true
         latestThought = event
       } else if (event.type === 'code_diff') {
         canonicalDiff = event
@@ -313,6 +316,7 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
       canonicalDiff,
       preview: reasoningTracePreview(latestThought?.text) || toolTraceHeadline(latestTool),
       thoughtCount,
+      hasReasoningText,
       toolCount: Math.ceil(toolEventCount / 2),
     }
   }, [displayEvents])
@@ -334,10 +338,12 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
     [displayEvents, traceSummary.canonicalDiff],
   )
   const hasDiff = Boolean(traceSummary.canonicalDiff || structuredDiff?.filesChanged)
-  const { preview, thoughtCount, toolCount } = traceSummary
+  const { preview, thoughtCount, hasReasoningText, toolCount } = traceSummary
   const metadata = [
     toolCount ? `${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}` : '',
-    thoughtCount ? `${thoughtCount} thinking ${thoughtCount === 1 ? 'summary' : 'summaries'}` : '',
+    hasReasoningText
+      ? `${thoughtCount} thinking ${thoughtCount === 1 ? 'entry' : 'entries'}`
+      : thoughtCount ? `${thoughtCount} thinking ${thoughtCount === 1 ? 'summary' : 'summaries'}` : '',
   ].filter(Boolean).join(' · ')
   const toggleLabel = open ? 'Hide details' : 'Show details'
   const showMore = async () => {
@@ -421,18 +427,19 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
         {hiddenTraceEvents ? <Text style={[styles.traceHidden, { color: colors.muted }]} localize>{hiddenTraceEvents} older trace updates hidden</Text> : null}
         {visibleTraceEvents.map(event => {
           const text = boundedTraceText(event)
+          const reasoning = isReasoningEvent(event)
           return <View key={event.id} style={styles.traceEvent}>
             {event.type.includes('tool')
               ? <Wrench size={13} color={colors.orange} />
-              : event.type === 'reasoning_summary'
+              : reasoning
                 ? <Sparkles size={13} color={colors.blue} />
                 : <Code2 size={13} color={colors.blue} />}
             <View style={styles.traceEventBody}>
-              <Text style={[styles.traceEventType, { color: colors.muted }]}>{event.type === 'reasoning_summary'
+              <Text style={[styles.traceEventType, { color: colors.muted }]} localize={reasoning}>{event.type === 'reasoning_summary'
                 ? event.phase === 'commentary' ? 'Agent update' : 'Thinking summary'
-                : event.tool?.name || event.type.replaceAll('_', ' ')}</Text>
+                : event.type === 'reasoning_text' ? 'Reasoning text' : event.tool?.name || event.type.replaceAll('_', ' ')}</Text>
               {text.trim()
-                ? event.type === 'reasoning_summary'
+                ? reasoning
                   ? <MarkdownContent value={text} fontScale={fontScale} />
                   : <Text selectable style={[styles.traceText, { color: colors.text }]}>{text}</Text>
                 : null}
@@ -560,7 +567,7 @@ function JobRowView({ row, sessionId, onReview, fontScale }: { row: Extract<Time
     () => traceRunId
       ? row.events.filter(event => (
           event.run_id === traceRunId
-          && ['reasoning_summary', 'tool_started', 'tool_finished', 'code_diff'].includes(event.type)
+          && ['reasoning_summary', 'reasoning_text', 'tool_started', 'tool_finished', 'code_diff'].includes(event.type)
         ))
       : [],
     [row.events, traceRunId],

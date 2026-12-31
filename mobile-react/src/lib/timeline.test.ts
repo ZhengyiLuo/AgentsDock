@@ -511,6 +511,23 @@ assert(
 
 for (const backend of ['codex', 'claude'] as const) {
   const run = { backend, run_id: 'owner' }
+  const first = [
+    event(1, 'turn_started', { ...run, prompt: 'Start work' }),
+    event(2, 'reasoning_summary', { ...run, phase: 'commentary', text: 'Checking progress' }),
+  ]
+  assert(projectTimeline(first, []).at(-1)?.kind === 'progress', 'the live edge shows commentary')
+  const overlapping = projectTimeline([
+    ...first,
+    event(3, 'turn_started', { backend, run_id: 'next', prompt: 'Next question' }),
+    event(4, 'reasoning_text', { ...run, phase: 'reasoning', text: 'Earlier provider detail' }),
+    event(5, 'reasoning_summary', { backend, run_id: 'next', phase: 'commentary', text: 'Next update' }),
+  ], [])
+  const earlier = overlapping.find(row => row.kind === 'trace' && row.runId === run.run_id)
+  assert(earlier?.kind === 'trace' && !earlier.active && earlier.events.map(e => e.seq).join(',') === '2,4',
+    'starting another turn must keep prior commentary and late reasoning with the earlier prompt')
+  const progress = overlapping.at(-1)
+  assert(progress?.kind === 'progress' && progress.events.length === 1 && progress.events[0].seq === 5,
+    'only the current turn owns the live progress surface')
   const report: AgentFile = { id: 'report', session_id: 'chat-1', filename: 'report.pdf' }
   const accepted = event(3, 'turn_steered', {
     ...run, native_steer: true, native_followup: true, provider_user_authored: true, queued_id: 'follow',

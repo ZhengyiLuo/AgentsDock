@@ -92,6 +92,7 @@ const completedTraceStart = event(50, 'turn_started', 'Completed prompt')
 completedTraceStart.run_id = 'run-completed'
 const completedThought = event(51, 'reasoning_summary', 'Completed reasoning')
 completedThought.run_id = 'run-completed'
+const completedDetail = { ...completedThought, id: 'additional-detail', type: 'reasoning_text', text: 'Visible activity' }
 const completedDiff = event(52, 'code_diff', 'Completed diff')
 completedDiff.run_id = 'run-completed'
 const completedTool = event(53, 'tool_finished', 'Completed tool')
@@ -105,6 +106,7 @@ completedAnswer.result_text = 'Completed answer'
 const completedHistory = historicalTimelineEvents([
   completedTraceStart,
   completedThought,
+  completedDetail,
   completedDiff,
   completedTool,
   completedProviderSession,
@@ -112,13 +114,15 @@ const completedHistory = historicalTimelineEvents([
 ])
 assert.equal(
   JSON.stringify(completedHistory.map(value => value.id)),
-  JSON.stringify([completedTraceStart.id, completedDiff.id, completedTool.id, completedAnswer.id]),
-  'completed history must retain its reviewable diff and one renderable lazy trace anchor',
+  JSON.stringify([completedTraceStart.id, completedThought.id, completedDetail.id, completedDiff.id, completedTool.id, completedAnswer.id]),
+  'an available summary or exposed detail must not be discarded in favor of a later tool anchor',
 )
 assert(
   projectTimeline(completedHistory, []).some(row => row.kind === 'trace' && row.runId === 'run-completed'),
   'the retained trace anchor must keep completed reasoning discoverable after paging',
 )
+assert.deepEqual(historicalTimelineEvents([completedThought, { ...completedAnswer, type: 'assistant_text' }])
+  .map(e => e.id), [completedThought.id, completedAnswer.id], 'a sampled answer can omit its terminal marker')
 
 const huge = event(1, 'tool_finished', 'x'.repeat(100_000))
 huge.output = 'o'.repeat(100_000)
@@ -212,6 +216,19 @@ const live = boundLiveTimelineEvents(many)
 assert.equal(live.length, LIVE_TIMELINE_EVENT_LIMIT)
 assert.equal(live[0]?.seq, 11)
 assert.equal(live.at(-1)?.seq, LIVE_TIMELINE_EVENT_LIMIT + 10)
+
+const noisy = [
+  completedTraceStart, completedThought, completedAnswer,
+  { ...event(60, 'turn_started', 'Next question'), run_id: 'long-turn' },
+  ...Array.from({ length: LIVE_TIMELINE_EVENT_LIMIT }, (_, i) => ({
+    ...event(61 + i, 'tool_finished'), run_id: 'long-turn',
+  })),
+]
+const afterTools = boundLiveTimelineEvents(noisy)
+assert.equal(afterTools.length, LIVE_TIMELINE_EVENT_LIMIT)
+assert.deepEqual(afterTools.slice(0, 4), noisy.slice(0, 4), 'excess tool detail must not displace the prior answer or trace')
+assert.equal(afterTools.at(-1), noisy.at(-1))
+assert.equal(liveTimelineEventsWereTrimmed(noisy, afterTools), false, 'lazy tool compaction does not lose an older chat page')
 
 const compactStatuses = boundLiveTimelineEvents([
   event(1, 'assistant_text', 'Visible before status changes'),

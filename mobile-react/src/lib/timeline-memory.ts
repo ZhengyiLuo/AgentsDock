@@ -1,6 +1,7 @@
 import type { AgentFile, CodexPendingInteraction, Event, JsonValue, Snapshot } from '../types'
 import { mergeEvents, mergeFiles, stripInjectedProviderAuthority } from './format'
 import { boundImportedCrossChatDeliveryPrompt } from './imported-cross-chat-delivery'
+import { isReasoningEvent } from './trace-detail'
 
 export const LIVE_TIMELINE_EVENT_LIMIT = 720
 export const HISTORY_WINDOW_EVENT_LIMIT = 2_400
@@ -21,6 +22,7 @@ const eventCharacterCosts = new WeakMap<Event, number>()
 const historicalTraceTypes = new Set([
   'raw_event',
   'reasoning_summary',
+  'reasoning_text',
   'tool_started',
   'tool_finished',
   'process_started',
@@ -36,18 +38,20 @@ const historicalTraceTypes = new Set([
 ])
 const historicalTraceAnchorTypes = new Set([
   'reasoning_summary',
+  'reasoning_text',
   'tool_started',
   'tool_finished',
   'code_diff',
 ])
 
 /**
- * Older-message paging is conversation-first. Preserve only public commentary
- * that a later native steer explicitly links to its interrupted run.
+ * Preserve available reasoning for completed turns and public commentary
+ * explicitly linked to a steer. Keep tool detail lazy on older pages.
  */
 export function historicalTimelineEvents(events: Event[], contextEvents: readonly Event[] = []): Event[] {
   const successorSeqByRun = new Map<string, number>()
   const latestTraceAnchorByRun = new Map<string, Event>()
+  const answeredRunIds = new Set<string>()
   const completedRunIds = new Set(
     [...contextEvents, ...events]
       .filter(event => ['turn_finished', 'turn_stopped', 'error'].includes(event.type))
@@ -56,6 +60,8 @@ export function historicalTimelineEvents(events: Event[], contextEvents: readonl
   )
   const collectSuccessors = (source: readonly Event[]) => {
     for (const event of source) {
+      // A compact page can keep the answer and omit an empty terminal.
+      if (event.type === 'assistant_text' && event.text?.trim() && event.run_id) answeredRunIds.add(event.run_id)
       const runId = event.steer_interrupted_run_id?.trim()
       if (!runId || !Number.isFinite(event.seq)) continue
       successorSeqByRun.set(runId, Math.max(successorSeqByRun.get(runId) ?? -Infinity, event.seq))
@@ -67,7 +73,7 @@ export function historicalTimelineEvents(events: Event[], contextEvents: readonl
   for (const event of events) {
     const runId = event.run_id?.trim()
     if (!runId || !completedRunIds.has(runId) || !historicalTraceAnchorTypes.has(event.type)) continue
-    if (event.type === 'reasoning_summary' && !event.text?.trim()) continue
+    if (isReasoningEvent(event) && !event.text?.trim()) continue
     const current = latestTraceAnchorByRun.get(runId)
     if (!current || event.seq > current.seq) latestTraceAnchorByRun.set(runId, event)
   }
@@ -80,6 +86,8 @@ export function historicalTimelineEvents(events: Event[], contextEvents: readonl
     // Preserve them independently of the single lazy-trace anchor so a later
     // tool packet cannot remove the Review entry point on mobile.
     if (event.type === 'code_diff' && runId && completedRunIds.has(runId)) return true
+    if (isReasoningEvent(event) && runId && event.text?.trim()
+      && (completedRunIds.has(runId) || answeredRunIds.has(runId))) return true
     if (traceAnchorIds.has(event.id)) return true
     if (
       event.type !== 'reasoning_summary'
@@ -139,20 +147,39 @@ export function sanitizeTimelineEvent(event: Event): Event {
 }
 
 export function boundLiveTimelineEvents(events: Event[]): Event[] {
-  return takeWithinBudget(
-    retainLatestThreadStatus(events),
-    'newest',
-    LIVE_TIMELINE_EVENT_LIMIT,
-    TIMELINE_CHARACTER_BUDGET,
-  )
+  const live = retainLatestThreadStatus(events)
+  const bounded = takeWithinBudget(live, 'newest', LIVE_TIMELINE_EVENT_LIMIT, TIMELINE_CHARACTER_BUDGET)
+  if (bounded.length === live.length) return bounded
+
+  // An active tool-heavy run can fill the entire cache. Its detail can be
+  // fetched on demand. Drop the oldest redundant tool packets before losing
+  // user prompts, reasoning and answers. Keep a trace handle per run.
+  const latestTool = new Map<string, Event>()
+  let characters = 0
+  for (const event of live) {
+    characters += eventCharacterCost(event)
+    if (event.run_id && (event.type === 'tool_started' || event.type === 'tool_finished')) {
+      latestTool.set(event.run_id, event)
+    }
+  }
+  if (!latestTool.size) return bounded
+  let remaining = live.length
+  const compact = live.filter(event => {
+    if (remaining <= LIVE_TIMELINE_EVENT_LIMIT && characters <= TIMELINE_CHARACTER_BUDGET) return true
+    if (!event.run_id || (event.type !== 'tool_started' && event.type !== 'tool_finished')
+      || latestTool.get(event.run_id) === event) return true
+    remaining--
+    characters -= eventCharacterCost(event)
+    return false
+  })
+  return takeWithinBudget(compact, 'newest', LIVE_TIMELINE_EVENT_LIMIT, TIMELINE_CHARACTER_BUDGET)
 }
 
-/** Distinguish real tail eviction from intentional transient-status coalescing. */
+/** Only losing the start of the window changes the older-page cursor. */
 export function liveTimelineEventsWereTrimmed(source: Event[], bounded: Event[]): boolean {
-  let threadStatusCount = 0
-  for (const event of source) if (event.type === 'codex_thread_status') threadStatusCount += 1
-  const compactedLength = source.length - Math.max(0, threadStatusCount - 1)
-  return bounded.length < compactedLength
+  if (source.length === bounded.length) return false
+  const first = source.find(event => event.type !== 'codex_thread_status')
+  return Boolean(first && first !== bounded.find(event => event.type !== 'codex_thread_status'))
 }
 
 export function boundHistoricalTimelineEvents(events: Event[]): Event[] {

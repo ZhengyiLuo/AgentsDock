@@ -7,6 +7,7 @@ import {
   TRACE_TEXT_LIMIT,
   boundLoadedTraceEvents,
   boundedTraceText,
+  isReasoningEvent,
   reasoningTraceHeadline,
   reasoningTracePreview,
   selectTraceDetailRenderEvents,
@@ -67,6 +68,18 @@ assert(formulaText.includes('characters hidden'), 'reasoning truncation should r
 const fenced = `before\n${'b'.repeat(3_970)}\n\`\`\`ts\n${'const x = 1\\n'.repeat(30)}\`\`\`\nafter`
 const fencedText = boundedTraceText(event(401, fenced))
 assert(!fencedText.includes('```'), 'reasoning truncation must not expose a partial fenced-code block')
+
+for (const backend of ['codex', 'claude'] as const) {
+  const exposed = { ...event(405, formula, 'reasoning_text'), backend, phase: 'reasoning' }
+  assert(isReasoningEvent(exposed) && isReasoningEvent({ ...event(406, 'Sample'), backend }),
+    `${backend} exposed text and summaries must both count as reasoning`)
+  assert(boundedTraceText(exposed) === formulaText, `${backend} exposed reasoning must fold formulas as Markdown`)
+  assert(boundedTraceText({ ...exposed, text: fenced }) === fencedText, `${backend} exposed reasoning must keep code fences intact`)
+  assert(boundedTraceText({ ...exposed, text: null, prompt: 'provider metadata' }) === '',
+    'missing exposed reasoning must never fall back to provider prompts')
+}
+assert(!isReasoningEvent(event(407, 'Transport packet', 'raw_event'))
+  && !isReasoningEvent(event(408, 'Final', 'assistant_text')), 'only explicit trace events count as reasoning')
 
 const plainTool = boundedTraceText(event(402, 'z'.repeat(5_000), 'tool_finished'))
 assert(plainTool.startsWith('z'.repeat(TRACE_TEXT_LIMIT)), 'plain tool text should retain a direct prefix')

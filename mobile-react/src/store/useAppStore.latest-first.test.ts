@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { AppState as NativeAppState } from 'react-native'
 import { SNAPSHOT_CACHE_VERSION } from '../lib/history'
+import { projectTimeline } from '../lib/timeline'
+import { loadSnapshot, saveSnapshot } from '../storage/cache'
 import type { Event, Session, Snapshot, TimelinePage } from '../types'
 import { client, useAppStore } from './useAppStore'
 
@@ -133,6 +135,46 @@ try {
   receiveEvent!(event(10_001))
   receiveEvent!(event(10_002))
   assert.deepEqual(useAppStore.getState().snapshots[session.id].events.map(value => value.seq), [9_999, 10_000, 10_001, 10_002], 'stream replay fills the concurrent gap without duplicating the send result')
+
+  for (const backend of ['codex', 'claude'] as const) {
+    const chat = { ...session, backend }
+    const packet = (seq: number, type: string, body: Partial<Event> = {}): Event => ({
+      ...event(seq), type, backend, run_id: 'original', text: undefined, ...body,
+    })
+    const start = packet(1, 'turn_started', { prompt: 'First question' })
+    const detail = [
+      packet(2, 'reasoning_summary', { text: 'Earlier summary' }),
+      packet(3, 'assistant_text', { text: 'First response' }),
+      packet(4, 'reasoning_text', { text: 'Exposed detail' }),
+      packet(5, 'reasoning_summary', { phase: 'commentary', text: 'Progress' }),
+    ]
+    const sampled = packet(6, 'reasoning_summary', { text: 'Summary' })
+    const final = packet(7, 'turn_finished', { result_text: 'Final response' })
+    const second = packet(8, 'turn_started', { run_id: 'next', prompt: 'Follow up' })
+    const previous = { ...cached, session: chat, events: [start, ...detail, sampled, final, second], latestSeq: 8 }
+    await saveSnapshot(backend, previous)
+    const restored = await loadSnapshot(backend, chat.id)
+    assert.ok(restored)
+    useAppStore.setState({ sessions: [chat], snapshots: { [chat.id]: restored } })
+    reportStreamState!(false)
+    const compactPage = { ...tail, session: chat, latest_seq: 8, has_more: false, next_before: null,
+      events: [start, { ...sampled, text: 'Updated summary' }, final, second] }
+    pendingPage = Promise.resolve(compactPage)
+    for (const reason of ['recovery', 'foreground'] as const) {
+      await useAppStore.getState().syncSelectedSession(reason)
+      const snapshot = useAppStore.getState().snapshots[chat.id]
+      assert.deepEqual(snapshot.events.map(e => e.seq), [1,2,3,4,5,6,7,8], backend + ' follow-up must keep known output through a sampled refresh')
+      assert.equal(snapshot.events.find(e => e.id === sampled.id)?.text, 'Updated summary')
+      const rows = projectTimeline(snapshot.events, [])
+      const answer = rows.find(row => row.kind === 'message' && row.role === 'assistant')
+      assert.ok(answer?.kind === 'message')
+      assert.deepEqual(answer.events.map(e => e.seq), [3, 7])
+      assert.equal(subscriptions.at(-1), 8)
+    }
+    pendingPage = Promise.resolve({ ...compactPage, events: [{ ...start, id: 'replacement' }, final, second] })
+    await useAppStore.getState().syncSelectedSession('manual')
+    assert.deepEqual(useAppStore.getState().snapshots[chat.id].events.map(e => e.seq), [1,7,8], 'a replaced turn cannot inherit stale details')
+  }
 
   pendingPage = new Promise(resolve => { resolvePage = resolve })
   const backgroundSync = useAppStore.getState().syncSelectedSession('manual')

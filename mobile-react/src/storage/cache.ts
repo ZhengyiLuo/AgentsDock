@@ -20,7 +20,7 @@ import {
   type NamespaceCachePayload,
 } from '../lib/cache-migration'
 import { SNAPSHOT_CACHE_VERSION, snapshotLatestSeq } from '../lib/history'
-import { boundLiveTimelineEvents, sanitizeTimelineEvent, sanitizeTimelineFile } from '../lib/timeline-memory'
+import { boundLiveTimelineEvents, liveTimelineEventsWereTrimmed, sanitizeTimelineEvent, sanitizeTimelineFile } from '../lib/timeline-memory'
 import {
   createDefaultProfileSettings,
   legacyURLCacheNamespace,
@@ -392,7 +392,7 @@ export async function loadSnapshot(cacheNamespace: string, sessionId: string): P
       .filter(event => event.type !== 'raw_event')
       .map(sanitizeTimelineEvent)
     const events = boundLiveTimelineEvents(visibleEvents).slice(-CACHE_SNAPSHOT_EVENT_LIMIT)
-    const eventsTruncated = visibleEvents.length > events.length
+    const eventsTruncated = liveTimelineEventsWereTrimmed(visibleEvents, events)
     const visibleTotal = typeof parsed.total === 'number' && Number.isFinite(parsed.total) ? parsed.total : null
     if (!events.length && latestSeq > 0) {
       // A raw-only legacy cache has a valid transport cursor but no renderable
@@ -416,6 +416,7 @@ export async function loadSnapshot(cacheNamespace: string, sessionId: string): P
           .map(file => sanitizeTimelineFile(file) ?? file)
         : [],
       hasMore: Boolean(parsed.hasMore) || eventsTruncated || (visibleTotal !== null && visibleTotal > events.length),
+      nextBefore: eventsTruncated ? events[0]?.seq ?? null : parsed.nextBefore,
       // Keep the authoritative transport cursor even when invisible raw
       // provider packets are removed from the rendered/persisted transcript.
       latestSeq,
@@ -484,7 +485,7 @@ async function writeSnapshot(cacheNamespace: string, snapshot: Snapshot): Promis
   const boundedEvents = boundLiveTimelineEvents(matchingEvents)
   const eventLimit = Platform.OS === 'android' ? ANDROID_SNAPSHOT_EVENT_LIMIT : trusted ? CACHE_SNAPSHOT_EVENT_LIMIT : CACHE_LEGACY_EVENT_LIMIT
   const events = boundedEvents.slice(-eventLimit)
-  const eventsTruncated = matchingEvents.length > events.length
+  const eventsTruncated = liveTimelineEventsWereTrimmed(matchingEvents, events)
   const queuedTurns = snapshot.queuedTurns
     .filter(turn => !turn.session_id || turn.session_id === snapshot.session.id)
     .map(sanitizeQueuedTurn)
@@ -501,6 +502,7 @@ async function writeSnapshot(cacheNamespace: string, snapshot: Snapshot): Promis
     queuedTurns,
     files,
     hasMore: snapshot.hasMore || eventsTruncated || (visibleTotal !== null && visibleTotal > events.length),
+    nextBefore: eventsTruncated ? events[0]?.seq ?? null : snapshot.nextBefore,
     latestSeq,
     cachedAt: Date.now(),
   }
@@ -509,6 +511,7 @@ async function writeSnapshot(cacheNamespace: string, snapshot: Snapshot): Promis
   if (Platform.OS === 'android') {
     while (serialized.length > ANDROID_SNAPSHOT_MAX_JSON_LENGTH && compact.events.length > 1) {
       compact.events = compact.events.slice(Math.ceil(compact.events.length / 2))
+      compact.nextBefore = compact.events[0]?.seq ?? null
       compact.hasMore = true
       serialized = JSON.stringify(compact)
     }

@@ -338,11 +338,12 @@ assertEqual((await loadSnapshot('snapshot-owned-cursor', 'chat-owned'))?.latestS
 // Compaction must advertise the omitted older page so Load Older remains
 // reachable after relaunching a previously complete long transcript.
 const longEvents = Array.from({ length: 725 }, (_, index) => timelineEvent('chat-long', index + 1))
-await saveSnapshot('snapshot-truncate', timelineSnapshot('chat-long', longEvents))
+await saveSnapshot('snapshot-truncate', { ...timelineSnapshot('chat-long', longEvents), nextBefore: 1 })
 const truncated = await loadSnapshot('snapshot-truncate', 'chat-long')
 assert(truncated, 'truncated snapshot must load')
 assertEqual(truncated.events.length, 720)
 assertEqual(truncated.events[0]?.seq, 6)
+assertEqual(truncated.nextBefore, 6)
 assertEqual(truncated.hasMore, true)
 
 // A burst can have one active native write and one newest pending write. All

@@ -632,6 +632,7 @@
   "Read-only planning: no file edits or shell commands.": "只读规划：不编辑文件，也不运行 Shell 命令。",
   "Ready": "就绪",
   "Reasoning": "Reasoning 强度",
+  "Reasoning text": "推理文本",
   "Reasoning trace": "推理过程",
   "recent": "条最近的",
   "Recheck": "重新检查",

@@ -15,6 +15,11 @@ export interface BoundedTraceEvents {
   limited: boolean
 }
 
+/** Durable, client-visible trace items. Only explicit summary commentary is progress. */
+export function isReasoningEvent(event: Event): boolean {
+  return event.type === 'reasoning_summary' || event.type === 'reasoning_text'
+}
+
 /**
  * Keep lazy trace state bounded even when a server returns very large
  * reasoning/tool fields. Pages are chronological, so retain the earliest
@@ -98,7 +103,7 @@ export function boundedTraceText(event: Event): string {
     : text.length
   if (text.length <= TRACE_TEXT_LIMIT && reportedLength === text.length) return text
 
-  if (event.type === 'reasoning_summary') {
+  if (isReasoningEvent(event)) {
     const fold = foldMarkdownSource(text, TRACE_TEXT_LIMIT)
     const visible = fold.visible.trimEnd()
     return `${visible}\n\n… ${Math.max(0, reportedLength - fold.cutIndex)} characters hidden`
@@ -140,6 +145,7 @@ export function toolTraceHeadline(event?: Pick<Event, 'tool'>): string {
 }
 
 function traceTextSource(event: Event): unknown {
+  if (event.type === 'reasoning_text') return event.text ?? ''
   if (event.type === 'tool_started' && event.tool?.input != null) {
     if (typeof event.tool.input === 'string') return event.tool.input
     try {
