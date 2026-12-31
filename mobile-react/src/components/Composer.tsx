@@ -78,7 +78,7 @@ import {
   isDenseComposerToolbar,
 } from '../lib/composer-toolbar-layout'
 import { runtimeEffortAfterModelChange, runtimeInventoryNotice } from '../lib/runtime-catalog'
-import { chatBackendChoice, chatBackendLabel, chatBackendSelection, providerRuntimeCatalog, requestedSessionRuntime, sameModelBinding, sessionAgentChoices, sessionModelChoices, type ChatBackendChoice } from '../lib/provider-selection'
+import { chatBackendChoice, chatBackendLabel, chatBackendSelection, providerRuntimeCatalog, requestedSessionRuntime, sameModelBinding, sessionAgentChoices, sessionEffortChoices, sessionModelChoices, type ChatBackendChoice } from '../lib/provider-selection'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import { chatComposerStyles } from './chat-composer-styles'
 import type { AgentCrossChatRoute, AgentFile, Backend, ChatReference, ChatReferenceAction, FailedUpload, QueuedRunStatus, QueuedTurn, Session, TeamReference, UploadRef } from '../types'
@@ -875,8 +875,19 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
       Alert.alert(translate('Could not change model', locale), useAppStore.getState().error || undefined)
     }
   }
+  const switchChatEffort = async (next: string) => {
+    const session = currentPickerSession()
+    if (!session || (session.model ?? '') !== (model ?? '') || (session.effort ?? '') !== (effort ?? '') || next === (effort ?? '')) return
+    const { health, runtime } = useAppStore.getState()
+    if (!sessionEffortChoices(health, runtime, session).some(choice => choice.value === next)) return
+    const changed = await updateSession(sessionId, { effort: next || null }, profileGeneration)
+    if (!changed && composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) {
+      Alert.alert(translate('Could not change effort', locale), useAppStore.getState().error || undefined)
+    }
+  }
   const backendChoices = useMemo(() => sourceSession ? sessionAgentChoices(health, runtime, sourceSession, agentBusy) : [], [health, runtime, sourceSession, agentBusy])
   const modelChoices = useMemo(() => sourceSession ? sessionModelChoices(health, runtime, sourceSession) : [], [health, runtime, sourceSession])
+  const effortChoices = useMemo(() => sourceSession ? sessionEffortChoices(health, runtime, sourceSession) : [], [health, runtime, sourceSession])
   const modelNotice = useMemo(() => sourceSession ? runtimeInventoryNotice(providerRuntimeCatalog(runtime, sourceSession), sourceSession.backend) : null, [runtime, sourceSession])
   const runtimeInteractive = Boolean(backend) && !networkDisabled && !providerReloading
   const runtimeTrigger = welcome ? <View
@@ -905,6 +916,11 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     label={`Chat agent options for ${providerName}`}
     value={providerChoice}
     choices={backendChoices}
+    effort={effortChoices.length ? {
+      value: effort ?? '',
+      choices: effortChoices,
+      onChange: next => void switchChatEffort(next),
+    } : undefined}
     models={{
       value: model ?? '',
       choices: modelChoices,

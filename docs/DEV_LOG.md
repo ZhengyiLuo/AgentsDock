@@ -1,5 +1,14 @@
 # Public development log
 
+## 2026-12-30 — Quick reasoning effort and visible mobile replies
+
+- Open the agent and model picker beside the message field to change
+  reasoning effort. A check marks the current choice. The available levels
+  follow the selected model and connection, with a server default option.
+- Sending a follow-up during a running turn keeps the previous public update
+  visible above the new message. Each trace shows activity for its own part
+  of the conversation, including when loading additional details.
+
 ## 2026-12-30 — Keep mobile replies and reasoning through follow-ups
 
 - TestFlight **0.1.5 (236)** is available to **Zenith Tester** on iPhone

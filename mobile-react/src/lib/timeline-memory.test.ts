@@ -77,6 +77,16 @@ assert.equal(
   'history should retain only nonempty commentary explicitly linked to a later native steer',
 )
 
+const sameRunReceipt: Event = {
+  ...event(30, 'turn_steered'), run_id: 'run-linked', native_steer: true, native_followup: true,
+  backend: 'codex', provider_user_authored: true, provider_turn_id: 't', queued_id: 'q', provider_message_id: 'q',
+}
+const review = { ...event(25, 'code_diff'), run_id: 'run-linked' }
+const earlierPage = [linkedCommentary, emptyCommentary, review, postSuccessorCommentary]
+assert.deepEqual(historicalTimelineEvents(earlierPage, [sameRunReceipt]), [linkedCommentary, review])
+assert.deepEqual(historicalTimelineEvents([...earlierPage, sameRunReceipt]), [linkedCommentary, review, sameRunReceipt])
+assert.deepEqual(historicalTimelineEvents(earlierPage, [{ ...sameRunReceipt, provider_user_authored: false }]), [])
+
 const samePageCommentary = event(40, 'reasoning_summary', 'Same-page progress')
 samePageCommentary.phase = 'commentary'
 samePageCommentary.run_id = 'run-same-page'

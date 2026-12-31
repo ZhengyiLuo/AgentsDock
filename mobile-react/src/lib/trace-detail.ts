@@ -10,6 +10,14 @@ export const TRACE_DETAIL_RENDER_TAIL_LIMIT = 40
 export const TRACE_HEADLINE_LIMIT = 180
 export const TRACE_PREVIEW_LIMIT = 480
 
+/** One provider run can span several inputs. Its trace endpoint pages the whole run. */
+export function inTraceSegment(
+  event: Pick<Event, 'seq'>,
+  { afterSeq, throughSeq }: { afterSeq?: number; throughSeq?: number },
+): boolean {
+  return (afterSeq == null || event.seq > afterSeq) && (throughSeq == null || event.seq <= throughSeq)
+}
+
 export interface BoundedTraceEvents {
   events: Event[]
   limited: boolean

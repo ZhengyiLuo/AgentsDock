@@ -6,7 +6,7 @@ import { importedCrossChatDelivery, type ImportedCrossChatDelivery } from './imp
 
 export type TimelineRow = MessageRow | TraceRow | ProgressRow | MediaRow | SystemRow | JobRow
 export interface MessageRow { kind: 'message'; key: string; seq: number; role: 'user' | 'assistant'; events: Event[]; files: AgentFile[]; representedEventIds?: string[] }
-export interface TraceRow { kind: 'trace'; key: string; seq: number; events: Event[]; promotedCommentaryIds: string[]; runId?: string | null; active: boolean }
+export interface TraceRow { kind: 'trace'; key: string; seq: number; events: Event[]; promotedCommentaryIds: string[]; runId?: string | null; active: boolean; afterSeq?: number; throughSeq?: number }
 export interface ProgressRow { kind: 'progress'; key: string; seq: number; events: Event[]; hiddenCount: number }
 export interface MediaRow { kind: 'media'; key: string; seq: number; files: AgentFile[] }
 export interface SystemRow {
@@ -42,6 +42,8 @@ interface Turn {
   files: AgentFile[]
   finishedAt?: string
   finishedSeq?: number
+  afterSeq?: number
+  throughSeq?: number
   failedAt?: string
   stoppedAt?: string
 }
@@ -474,10 +476,15 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
       nativeInputs.add(key)
       const prior = turns.get(runId)
       if (prior) {
+        // This receipt ends the previous conversation segment even though
+        // the provider won't send another terminal packet for that segment.
+        promoteNativeSteerCommentary(prior)
         prior.finishedAt ||= event.ts
-        prior.finishedSeq ||= event.seq - 1
+        prior.finishedSeq ||= event.seq
+        prior.throughSeq = event.seq - 1
       }
       const segment = createTurn(event, key)
+      segment.afterSeq = event.seq
       turns.set(runId, segment)
       if (!jobAssignments.has(event)) active = segment
       if (messageText(event).trim() || event.file_ids?.length) segment.user = event
@@ -723,6 +730,12 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
         })
       } else rows.push({ kind: 'message', key: `${item.key}:user`, seq: item.user.seq, role: 'user', events: [item.user], files: inputFiles })
     }
+    // A compact page may omit the terminal packet, or the provider may
+    // finish without a separate answer. Preserve the public update the user
+    // was reading when the next turn took over the live edge.
+    if (item.user && !item.assistant.length && !item.failedAt && (item.finishedAt || currentTurn?.key !== item.key)) {
+      promoteInterruptedCommentary(item)
+    }
     if (item.assistant.length) {
       const assistantRow: MessageRow = {
         kind: 'message',
@@ -765,6 +778,8 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
         events: traceEvents,
         promotedCommentaryIds: item.promotedCommentaryIds,
         runId: item.runId,
+        afterSeq: item.afterSeq,
+        throughSeq: item.throughSeq,
         active: traceActive,
       })
     }
@@ -898,11 +913,14 @@ function promoteInterruptedCommentary(turn: Turn): void {
     ...promotedIds,
   ])]
   const assistantIds = new Set(turn.assistant.map(event => event.id))
+  const representedIds = new Set(turn.assistantEventIds)
   for (const event of commentary) {
-    if (assistantIds.has(event.id)) continue
+    representedIds.add(event.id)
+    if (assistantIds.has(event.id) || turn.assistantNormalizedSet.has(event.text!.replace(/\s+/g, ' ').trim())) continue
     turn.assistant.push(event)
     assistantIds.add(event.id)
   }
+  turn.assistantEventIds = [...representedIds]
   turn.assistant.sort((left, right) => left.seq - right.seq)
 }
 

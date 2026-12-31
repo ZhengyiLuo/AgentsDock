@@ -523,8 +523,13 @@ for (const backend of ['codex', 'claude'] as const) {
     event(5, 'reasoning_summary', { backend, run_id: 'next', phase: 'commentary', text: 'Next update' }),
   ], [])
   const earlier = overlapping.find(row => row.kind === 'trace' && row.runId === run.run_id)
-  assert(earlier?.kind === 'trace' && !earlier.active && earlier.events.map(e => e.seq).join(',') === '2,4',
-    'starting another turn must keep prior commentary and late reasoning with the earlier prompt')
+  assert(earlier?.kind === 'trace' && !earlier.active && earlier.events.map(e => e.seq).join(',') === '4',
+    'late reasoning must stay in the earlier trace')
+  for (const rows of [overlapping, projectTimeline([...first, event(3, 'turn_finished', run)], [])]) {
+    const reply = rows[1]
+    assert(reply?.kind === 'message' && reply.role === 'assistant' && reply.events.length === 1 && reply.events[0] === first[1],
+      'a public update must stay visible when another run starts or the provider finishes without a separate answer')
+  }
   const progress = overlapping.at(-1)
   assert(progress?.kind === 'progress' && progress.events.length === 1 && progress.events[0].seq === 5,
     'only the current turn owns the live progress surface')
@@ -534,6 +539,32 @@ for (const backend of ['codex', 'claude'] as const) {
     provider_turn_id: 'turn', provider_message_id: backend === 'codex' ? 'follow' : 'native-message',
     prompt: 'Provider-only metadata', display_prompt: 'Read the report', file_ids: [report.id],
   })
+  const steered = [
+    ...first,
+    event(3, 'reasoning_summary', { ...run, text: 'Trace detail' }),
+    event(4, 'code_diff', run),
+    { ...accepted, id: 'receipt', seq: 5 },
+    { ...accepted, id: 'retry', seq: 6 },
+    event(7, 'tool_finished', run),
+  ]
+  for (const tail of [[], [event(8, 'turn_finished', { ...run, result_text: 'Final answer' })]]) {
+    const rows = projectTimeline([...steered, ...tail], [])
+    const [, before, reply, followup, after] = rows
+    assert(before.kind === 'trace' && before.throughSeq === 4 && before.events.map(e => e.seq).join(',') === '3,4'
+      && before.promotedCommentaryIds.includes(first[1].id), 'keep the original trace and review separate from the reply')
+    assert(reply.kind === 'message' && reply.role === 'assistant' && reply.events.length === 1 && reply.events[0] === first[1]
+      && reply.representedEventIds?.includes(first[1].id), 'the prior public update belongs directly above the follow-up')
+    assert(followup.kind === 'message' && followup.role === 'user' && followup.seq === 5
+      && after.kind === 'trace' && after.afterSeq === 5 && after.events.length === 1 && after.events[0].seq === 7,
+    'the second trace must only include activity after the accepted input')
+    assert(rows.length === 5 + tail.length && (!tail.length || rowText(rows[5]) === 'Final answer'),
+      'replayed receipts must not duplicate or displace replies')
+  }
+  const echoed = projectTimeline([
+    ...first, event(3, 'assistant_text', { ...run, text: 'Checking  progress' }), steered[4],
+  ], [])
+  assert(echoed[1].kind === 'message' && echoed[1].role === 'assistant' && echoed[1].events.length === 1
+    && echoed[1].events[0].type === 'assistant_text', 'a streamed copy of the same update must appear once')
   const history = [
     event(1, 'turn_started', { ...run, prompt: 'Start work' }),
     event(2, 'reasoning_summary', { ...run, text: 'Before the follow-up' }),

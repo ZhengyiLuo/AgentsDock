@@ -184,6 +184,52 @@ test('folded active Codex thread lists scoped models, adjusts effort and keeps m
   } finally { await act(async () => renderer.unmount()) }
 })
 
+test('active chat picker changes effort in place, follows the model and resets to the server default', async () => {
+  const updates = []
+  const session = { id: 'chat', backend: 'codex', codex_thread_id: 'thread', model: 'current', effort: 'medium' }
+  const levels = [{ value: 'medium', label: 'Medium' }, { value: 'ultra', label: 'Ultra' }, { value: 'locked', label: 'Locked', locked: true }]
+  reset({
+    sessions: [session], activeSessionIds: new Set(['chat']),
+    runtime: { backends: { codex: {
+      available: true, models: [{ value: 'current', label: 'Current' }, { value: 'other', label: 'Other' }],
+      default_effort: 'medium', efforts: [{ value: 'low', label: 'Low' }], model_efforts: { current: levels, other: levels },
+    } } },
+    updateSession: async (...args) => {
+      updates.push(args)
+      store.setState({ sessions: [{ ...session, ...args[1] }] })
+      return true
+    },
+  })
+  const renderer = await render()
+  const press = id => act(async () => byID(renderer, id)[0].props.onPress())
+  const select = async value => {
+    const { onDismiss } = renderer.root.findByType('Modal').props
+    await press('agent-effort-choice-' + value)
+    await act(async () => onDismiss())
+  }
+  try {
+    await press('chat-runtime-menu')
+    assert.ok(texts(renderer).includes('Reasoning effort'))
+    assert.equal(byID(renderer, 'agent-effort-choice-medium')[0].props.accessibilityState.selected, true)
+    assert.equal(byID(renderer, 'agent-effort-choice-default')[0].props.accessibilityLabel, 'Server default (medium)')
+    assert.equal(byID(renderer, 'agent-effort-choice-low').length, 0)
+    assert.equal(byID(renderer, 'agent-effort-choice-locked').length, 0)
+    await select('ultra')
+    assert.deepEqual(updates, [['chat', { effort: 'ultra' }, 1]])
+    await press('chat-runtime-menu')
+    assert.equal(byID(renderer, 'agent-effort-choice-ultra')[0].props.accessibilityState.selected, true)
+    await select('default')
+    assert.deepEqual(updates.at(-1), ['chat', { effort: null }, 1])
+    await press('chat-runtime-menu')
+    assert.equal(byID(renderer, 'agent-effort-choice-default')[0].props.accessibilityState.selected, true)
+    const { onDismiss } = renderer.root.findByType('Modal').props
+    await press('agent-effort-choice-ultra')
+    await act(async () => store.setState({ sessions: [{ ...session, model: 'other', effort: null }] }))
+    await act(async () => onDismiss())
+    assert.equal(updates.length, 2, 'a delayed selection must not override a newer model')
+  } finally { await act(async () => renderer.unmount()) }
+})
+
 test('missing bound models retry in place and stale modal callbacks cannot patch a different chat', async () => {
   const loads = [], updates = []
   const session = {
@@ -193,7 +239,7 @@ test('missing bound models retry in place and stale modal callbacks cannot patch
   }
   reset({
     sessions: [session],
-    runtime: { backends: { codex: { models: [{ value: 'native-model', label: 'Native' }], custom_provider: {
+    runtime: { backends: { codex: { efforts: [{ value: 'native', label: 'Native effort' }], models: [{ value: 'native-model', label: 'Native' }], custom_provider: {
       configured: true, available: true, models: [{ value: 'other-endpoint', label: 'Other endpoint' }],
     } } } },
     refreshSessionModels: async (...args) => { loads.push(args); return false },
@@ -206,6 +252,7 @@ test('missing bound models retry in place and stale modal callbacks cannot patch
     assert.deepEqual(loads, [['chat', 1, false]])
     assert.equal(byID(renderer, 'agent-model-choice-default').length, 0)
     assert.equal(byID(renderer, 'agent-model-choice-native-model').length, 0)
+    assert.equal(byID(renderer, 'agent-effort-choice-native').length, 0)
     assert.equal(byID(renderer, 'agent-model-choice-other-endpoint').length, 0)
     assert.ok(texts(renderer).includes('No selectable models.'))
     await act(async () => store.setState({ runtimeCatalogError: 'The server timed out.' }))
@@ -214,8 +261,10 @@ test('missing bound models retry in place and stale modal callbacks cannot patch
     assert.deepEqual(loads, [['chat', 1, false], ['chat', 1, true]])
     const control = session.codex_provider_control
     await act(async () => store.setState({ runtimeCatalogError: null, sessions: [{ ...session, codex_provider_control: { ...control,
-      requested_catalog: { ...control.requested_catalog, models: [{ value: 'bound-model', label: 'Bound model' }] },
+      requested_catalog: { ...control.requested_catalog, models: [{ value: 'bound-model', label: 'Bound model' }], model_efforts: { 'saved-model': [{ value: 'high', label: 'High' }] } },
     } }] }))
+    assert.equal(byID(renderer, 'agent-effort-choice-high').length, 1)
+    assert.equal(byID(renderer, 'agent-effort-choice-native').length, 0)
     const dismissed = renderer.root.findByType('Modal').props.onDismiss
     await press('agent-model-choice-bound-model')
     await act(async () => store.setState({ selectedSessionId: 'other-chat' }))

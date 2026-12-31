@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Health, RuntimeCatalog, Session } from '../types'
-import { chatBackendChoice, chatBackendLabel, chatBackendSelection, customProviderAvailable, nativeProviderAvailable, providerRuntimeCatalog, providerSelectionError, selectableChatBackendChoices } from './provider-selection'
+import { chatBackendChoice, chatBackendLabel, chatBackendSelection, customProviderAvailable, nativeProviderAvailable, providerRuntimeCatalog, providerSelectionError, selectableChatBackendChoices, sessionEffortChoices } from './provider-selection'
 import { normalizeWorkspacePreferences } from './server-profiles'
 
 const health: Health = { ok: true, capabilities: {
@@ -19,8 +19,31 @@ test('unsupported API models stay disabled in their own binding without affectin
   const selection = { ...chatBackendSelection('codex-custom'), codex_provider_catalog: bound, model: 'api-model' }
   assert.equal(providerRuntimeCatalog(runtime, selection)?.backends.codex.models[0].locked, true)
   assert.match(providerSelectionError(health, runtime, selection)!, /not compatible/)
+  assert.deepEqual(sessionEffortChoices(health, runtime, { ...selection, codex_provider_catalog: { ...bound, model_efforts: { 'api-model': [{ value: 'low', label: 'Low' }] } } }), [])
   assert.equal(providerRuntimeCatalog(runtime, { backend: 'codex' })?.backends.codex.models[0].locked, undefined)
   assert.equal(custom.models[0].value, 'api-model')
+})
+
+test('quick effort choices use the effective model, never a stale saved level or an unavailable backend', () => {
+  const model = { value: 'opus', label: 'Opus', efforts: [{ value: 'max', label: 'Max' }] }
+  const entry = { available: true, models: [model], default_model: 'opus', efforts: [{ value: 'low', label: 'Low' }] }
+  const catalog = { backends: { claude: entry, opencode: entry, cursor: entry } }
+  const selection = { backend: 'claude' as const, effort: 'retired' }
+  assert.deepEqual(sessionEffortChoices(health, catalog, selection).map(option => option.value), ['', 'max'])
+  assert.deepEqual(sessionEffortChoices(health, { backends: { claude: { ...entry, model_efforts: { opus: [] } } } }, selection), [])
+  assert.deepEqual(sessionEffortChoices(health, { backends: { claude: { ...entry, models: [{ ...model, efforts: [] }] } } }, selection), [])
+  assert.deepEqual(sessionEffortChoices(health, runtime, selection), [])
+  assert.deepEqual(sessionEffortChoices(health, { backends: { claude: { ...entry, available: false } } }, selection), [])
+  assert.deepEqual(sessionEffortChoices(health, catalog, { backend: 'cursor' }), [])
+  assert.deepEqual(sessionEffortChoices(health, catalog, { backend: 'opencode' }), [])
+})
+
+test('custom Codex only offers levels explicitly indexed for the selected endpoint and model', () => {
+  const generic = [{ value: 'low', label: 'Low' }]
+  const selection = { ...chatBackendSelection('codex-custom'), codex_provider_catalog: { ...custom, efforts: generic } }
+  assert.deepEqual(sessionEffortChoices(health, runtime, selection), [])
+  const indexed = { ...selection.codex_provider_catalog, model_efforts: { 'api-model': [{ value: 'high', label: 'High' }] } }
+  assert.deepEqual(sessionEffortChoices(health, runtime, { ...selection, codex_provider_catalog: indexed }).map(option => option.value), ['', 'high'])
 })
 
 test('API-only agents are not labeled native; both modes remain independent when configured', () => {

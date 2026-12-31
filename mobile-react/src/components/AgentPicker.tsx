@@ -12,22 +12,26 @@ import { Text } from './AppText'
 import { BackendMark } from './BackendMark'
 import { SheetCloseButton } from './ui'
 
-type ModelPicker = {
+type RuntimePicker = {
   value: string
   choices: RuntimeOption[]
+  onChange: (value: string) => void
+}
+
+type ModelPicker = RuntimePicker & {
   loading: boolean
   error: string | null
   notice: string | null
-  onChange: (value: string) => void
   onRefresh: (force: boolean) => void
 }
 
-export function AgentPicker({ value, choices, onChange, onReload, models, children, label, testID, style }: {
+export function AgentPicker({ value, choices, onChange, onReload, models, effort, children, label, testID, style }: {
   value: ChatBackendChoice
   choices: ChatBackendChoice[]
   onChange: (value: ChatBackendChoice) => void
   onReload?: () => void
   models?: ModelPicker
+  effort?: RuntimePicker
   children: ReactNode
   label: string
   testID: string
@@ -72,7 +76,7 @@ export function AgentPicker({ value, choices, onChange, onReload, models, childr
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
         <View style={[styles.backdrop, width < 600 && styles.compactBackdrop]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Dismiss agent choices" style={StyleSheet.absoluteFill} onPress={close} />
-          <View accessibilityViewIsModal style={[styles.menu, { maxHeight: Math.min(480, height * 0.7), backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View accessibilityViewIsModal style={[styles.menu, { maxHeight: Math.min(effort ? 560 : 480, height * 0.7), backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={[styles.header, { borderColor: colors.border }]}>
               <Text style={[styles.title, { color: colors.text }]} localize>{models ? 'Agent and model' : 'Choose agent'}</Text>
               <SheetCloseButton onPress={close} label="Close" />
@@ -84,6 +88,25 @@ export function AgentPicker({ value, choices, onChange, onReload, models, childr
               contentContainerStyle={styles.options}
               keyboardShouldPersistTaps="always"
               ListHeaderComponent={<>
+                {effort ? <View style={[styles.effortSection, { borderColor: colors.border }]}>
+                  <Text accessibilityRole="header" style={[typography.label, { color: colors.muted }]} localize>Reasoning effort</Text>
+                  <View style={styles.effortOptions}>
+                    {effort.choices.map(option => {
+                      const selected = effort.value === option.value
+                      const optionLabel = runtimeOptionLabel(option, t)
+                      return <Pressable key={option.value} testID={`agent-effort-choice-${option.value || 'default'}`}
+                        accessibilityRole="button" accessibilityLabel={optionLabel} accessibilityState={{ selected }}
+                        onPress={() => choose(() => effort.onChange(option.value))}
+                        style={({ pressed }) => [styles.effortOption, {
+                          borderColor: selected ? colors.blue : colors.controlBorder,
+                          backgroundColor: pressed || selected ? colors.raised : 'transparent',
+                        }]}>
+                        {selected ? <Check size={15} color={colors.blue} /> : null}
+                        <Text style={[typography.label, { flexShrink: 1, color: colors.text }]}>{optionLabel}</Text>
+                      </Pressable>
+                    })}
+                  </View>
+                </View> : null}
                 {agentRows}
                 <View style={styles.modelHeader}>
                   <Text accessibilityRole="header" style={[typography.label, { flex: 1, color: colors.muted }]}>{t('{agent} models', { agent: chatBackendLabel(value) })}</Text>
@@ -116,6 +139,9 @@ const styles = StyleSheet.create({
   header: { minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.lg, paddingRight: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth },
   title: { ...typography.body, flex: 1, fontWeight: '600' },
   modelList: { flexGrow: 0, flexShrink: 1 },
+  effortSection: { paddingHorizontal: spacing.sm, paddingTop: spacing.xs, paddingBottom: spacing.md, gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: spacing.xs },
+  effortOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  effortOption: { minHeight: 44, minWidth: 44, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.md, borderWidth: 1 },
   modelHeader: { flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.sm },
   refresh: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   notice: { ...typography.caption, paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },

@@ -75,6 +75,9 @@ assert.equal(
   'trace rows must invalidate when commentary is promoted out of the trace',
 )
 
+assert.equal(sameTimelineRow(activeTrace, { ...activeTrace, afterSeq: 1 }), false)
+assert.equal(sameTimelineRow(activeTrace, { ...activeTrace, throughSeq: 5 }), false)
+
 const progress: TimelineRow = {
   kind: 'progress',
   key: 'progress:active',

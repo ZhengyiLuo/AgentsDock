@@ -7,6 +7,7 @@ import {
   TRACE_TEXT_LIMIT,
   boundLoadedTraceEvents,
   boundedTraceText,
+  inTraceSegment,
   isReasoningEvent,
   reasoningTraceHeadline,
   reasoningTracePreview,
@@ -17,6 +18,11 @@ import {
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
+
+const fullTrace = [1, 4, 5, 7, 8, 11].map(seq => ({ seq }))
+assert(fullTrace.filter(e => inTraceSegment(e, { afterSeq: 4, throughSeq: 7 })).map(e => e.seq).join() === '5,7',
+  'trace detail must stop at the next input and skip earlier activity')
+assert(fullTrace.every(e => inTraceSegment(e, {})), 'an undivided run retains every trace event')
 
 function event(seq: number, text: string, type = 'reasoning_summary'): Event {
   return {

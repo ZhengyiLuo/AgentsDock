@@ -2,6 +2,7 @@ import type { AgentFile, CodexPendingInteraction, Event, JsonValue, Snapshot } f
 import { mergeEvents, mergeFiles, stripInjectedProviderAuthority } from './format'
 import { boundImportedCrossChatDeliveryPrompt } from './imported-cross-chat-delivery'
 import { isReasoningEvent } from './trace-detail'
+import { isAcceptedNativeInput } from './queue-admission'
 
 export const LIVE_TIMELINE_EVENT_LIMIT = 720
 export const HISTORY_WINDOW_EVENT_LIMIT = 2_400
@@ -62,7 +63,7 @@ export function historicalTimelineEvents(events: Event[], contextEvents: readonl
     for (const event of source) {
       // A compact page can keep the answer and omit an empty terminal.
       if (event.type === 'assistant_text' && event.text?.trim() && event.run_id) answeredRunIds.add(event.run_id)
-      const runId = event.steer_interrupted_run_id?.trim()
+      const runId = isAcceptedNativeInput(event) ? event.run_id?.trim() : event.steer_interrupted_run_id?.trim()
       if (!runId || !Number.isFinite(event.seq)) continue
       successorSeqByRun.set(runId, Math.max(successorSeqByRun.get(runId) ?? -Infinity, event.seq))
     }
@@ -85,18 +86,12 @@ export function historicalTimelineEvents(events: Event[], contextEvents: readonl
     // Server semantic pages classify reviewable diffs as essential output.
     // Preserve them independently of the single lazy-trace anchor so a later
     // tool packet cannot remove the Review entry point on mobile.
-    if (event.type === 'code_diff' && runId && completedRunIds.has(runId)) return true
+    const beforeSteer = Boolean(runId && event.seq < (successorSeqByRun.get(runId) ?? -Infinity))
+    if (event.type === 'code_diff' && runId && (completedRunIds.has(runId) || beforeSteer)) return true
     if (isReasoningEvent(event) && runId && event.text?.trim()
       && (completedRunIds.has(runId) || answeredRunIds.has(runId))) return true
     if (traceAnchorIds.has(event.id)) return true
-    if (
-      event.type !== 'reasoning_summary'
-      || event.phase !== 'commentary'
-      || !event.text?.trim()
-      || !event.run_id?.trim()
-    ) return false
-    const successorSeq = successorSeqByRun.get(event.run_id)
-    return successorSeq != null && event.seq < successorSeq
+    return beforeSteer && event.type === 'reasoning_summary' && event.phase === 'commentary' && Boolean(event.text?.trim())
   })
 }
 

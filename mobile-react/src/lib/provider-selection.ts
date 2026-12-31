@@ -1,6 +1,6 @@
 import type { Backend, Health, RuntimeCatalog, Session } from '../types'
 import { runtimeDiagnosticFor } from './runtime'
-import { isBackendLocked, runtimeCatalogOptions, runtimeModelLockReason, runtimeSelectionError, selectableChatBackends } from './runtime-catalog'
+import { isBackendLocked, runtimeCatalogOptions, runtimeEffortOptions, runtimeModelLockReason, runtimeSelectionError, selectableChatBackends } from './runtime-catalog'
 
 export type ChatBackendChoice = Backend | `${Backend}-custom`
 type ProviderSelection = Pick<Session, 'backend' | 'codex_provider' | 'provider_connection'>
@@ -128,6 +128,27 @@ export function sessionModelChoices(health: Health | null, catalog: RuntimeCatal
   if (!inventory || inventory.available === false || !inventory.models?.length || providerSelectionError(health, catalog, { ...session, model: null })) return []
   return runtimeCatalogOptions(providerRuntimeCatalog(catalog, session), session.backend, 'models', session.model, custom)
     .filter(option => !option.locked)
+}
+
+export function sessionEffortChoices(health: Health | null, catalog: RuntimeCatalog | null, session: CatalogSelection) {
+  const { backend } = session
+  if (backend === 'cursor' || backend === 'opencode') return []
+  const custom = isCustomProvider(session)
+  const inventory = custom ? customCatalogForSelection(catalog, session) : catalog?.backends[backend]
+  if (!inventory || inventory.available === false) return []
+  const scoped = providerRuntimeCatalog(catalog, session)
+  const model = session.model?.trim() || scoped?.backends[backend]?.default_model?.trim()
+  if (providerSelectionError(health, catalog, { ...session, model })) return []
+  // As on desktop, an explicit empty list means no effort control. Custom
+  // Codex only accepts levels indexed for this model on its own endpoint.
+  const indexed = model ? inventory.model_efforts?.[model] : undefined
+  if (custom && backend === 'codex' && !indexed?.length) return []
+  const levels = indexed ?? inventory.models?.find(option => option.value === model)?.efforts
+  if (levels?.length === 0) return []
+  // Never synthesize a selectable level from a saved effort on another model.
+  const choices = runtimeEffortOptions(scoped, backend, model)
+    .filter(option => !option.locked && !option.not_listed)
+  return choices.some(option => option.value) ? choices : []
 }
 
 export function providerSelectionError(health: Health | null, catalog: RuntimeCatalog | null, selection: CatalogSelection, changingProvider = false): string | null {

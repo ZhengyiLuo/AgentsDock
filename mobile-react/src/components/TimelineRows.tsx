@@ -36,6 +36,7 @@ import {
 import {
   boundLoadedTraceEvents,
   boundedTraceText,
+  inTraceSegment,
   isReasoningEvent,
   reasoningTraceHeadline,
   reasoningTracePreview,
@@ -282,17 +283,18 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
     setLoadError(null)
     setDetailLimited(false)
     return () => { loadGeneration.current += 1 }
-  }, [profileGeneration, row.key, runId, sessionId])
+  }, [profileGeneration, row.key, row.afterSeq, row.throughSeq, runId, sessionId])
   const displayEvents = useMemo(() => {
     const promotedIds = new Set(row.promotedCommentaryIds)
     const merged = loadedEvents ? mergeTraceEvents(row.events, loadedEvents) : row.events
     return merged.filter(event => (
       !promotedIds.has(event.id)
+      && inTraceSegment(event, row)
       // Commentary already owns the live assistant surface. Keep it out of
       // both sampled and remotely loaded active trace detail.
       && (includeCommentary || !row.active || event.type !== 'reasoning_summary' || event.phase !== 'commentary')
     ))
-  }, [includeCommentary, loadedEvents, row.active, row.events, row.promotedCommentaryIds])
+  }, [includeCommentary, loadedEvents, row.active, row.events, row.promotedCommentaryIds, row.afterSeq, row.throughSeq])
   const traceSummary = useMemo(() => {
     let toolEventCount = 0
     let thoughtCount = 0
@@ -349,7 +351,7 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
   const showMore = async () => {
     if (!runId || loadingMoreRef.current) return
     const generation = loadGeneration.current
-    const cursor = nextAfter
+    const cursor = Math.max(nextAfter, row.afterSeq ?? 0)
     loadingMoreRef.current = true
     setLoadingMore(true)
     setLoadError(null)
@@ -362,11 +364,12 @@ function TraceRowView({ row, sessionId, onReview, fontScale, anchorSeq, includeC
         || current.selectedSessionId !== sessionId
       ) return
       const nextCursor = page.next_after ?? cursor
-      const bounded = boundLoadedTraceEvents(mergeTraceEvents(loadedEvents ?? [], page.events))
+      const pageEvents = page.events.filter(event => inTraceSegment(event, row))
+      const bounded = boundLoadedTraceEvents(mergeTraceEvents(loadedEvents ?? [], pageEvents))
       setLoadedEvents(bounded.events)
       setNextAfter(nextCursor)
       setDetailLimited(bounded.limited)
-      setHasMore(page.has_more && nextCursor > cursor && !bounded.limited)
+      setHasMore(page.has_more && nextCursor > cursor && nextCursor < (row.throughSeq ?? Infinity) && !bounded.limited)
     } catch (error) {
       const current = useAppStore.getState()
       if (

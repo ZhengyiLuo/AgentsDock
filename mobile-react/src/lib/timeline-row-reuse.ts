@@ -28,6 +28,8 @@ export function sameTimelineRow(left: TimelineRow, right: TimelineRow): boolean 
   }
   if (left.kind === 'trace' && right.kind === 'trace') {
     return left.runId === right.runId
+      && left.afterSeq === right.afterSeq
+      && left.throughSeq === right.throughSeq
       && left.active === right.active
       && sameEvents(left.events, right.events)
       && sameReferences(left.promotedCommentaryIds, right.promotedCommentaryIds)
