@@ -2,6 +2,12 @@
 
 ## 2026-12-30 — Change models from an existing mobile chat
 
+- iOS/iPadOS TestFlight **0.1.5 (235)** is available to **Zenith Tester**.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/72aae7c840e99f470d7b18a45a8ed7ad1acb1fa1)
+- The compact iPhone simulator reproduced the reload-only menu in 234.
+  In 235, refreshing a failed catalog restored the model list. With an
+  isolated AgentsServer and test Codex CLI, changing the model persisted
+  it and the next turn resumed the same thread with its history intact.
 - Open the agent button in the composer to choose the model for the next
   turn. Existing conversations keep their thread, history and current work.
   The picker shows the models for the chat’s connection and offers a retry
