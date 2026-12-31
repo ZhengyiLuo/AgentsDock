@@ -2,6 +2,17 @@
 
 ## 2026-12-30 — Keep mobile replies and reasoning through follow-ups
 
+- TestFlight **0.1.5 (236)** is available to **Zenith Tester** on iPhone
+  and iPad. Apple completed processing with no warnings or errors.
+  [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/415fcd29d1adb84e9c765550b2d92c375ab92822)
+- An iPhone simulator connected to an isolated [AgentsServer](https://github.com/ZhengyiLuo/AgentsDock/commit/c80c9e7ecc9b4ba1b83115d3bfbc58d4442d40b5)
+  reproduced missing output in 235. Controlled Codex and Claude traces
+  survived follow-ups, interruptions, chat switches and relaunch in 236.
+  Two-turn checks through a test adapter to each live CLI verified reply
+  continuity. Neither short exchange emitted a reasoning summary.
+- TypeScript, the mobile regression suites and the signed device archive
+  passed validation. The simulator used the same release JavaScript as
+  the archive with a compatible native host. No server update is required.
 - Refreshing a conversation keeps previously displayed replies and trace
   entries when the server returns a shorter sample of the same turn.
   A new prompt also leaves the preceding turn’s updates available in its
