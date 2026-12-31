@@ -2,12 +2,23 @@
 
 ## 2026-12-30 — Quick reasoning effort and visible mobile replies
 
+- [TestFlight 0.1.5 (237)](https://github.com/ZhengyiLuo/AgentsDock/commit/c48a91aec2d79eea7b1458dd8e76ef5ab6e650b3)
+  is available to **Zenith Tester** on iPhone and iPad. Apple completed
+  processing without warnings or errors. No server update is required.
 - Open the agent and model picker beside the message field to change
   reasoning effort. A check marks the current choice. The available levels
   follow the selected model and connection, with a server default option.
 - Sending a follow-up during a running turn keeps the previous public update
   visible above the new message. Each trace shows activity for its own part
   of the conversation, including when loading additional details.
+- On an iOS 27 iPhone simulator, controlled Codex and Claude conversations
+  reproduced the hidden reply in 236. In 237 we checked the next send’s
+  effort on an isolated server, switched models, reset the override, and
+  verified reply order and both traces after relaunch. A separate test
+  adapter verified two live CLI replies per provider across relaunch.
+- TypeScript, the store and timeline suites, and 713 automated tests passed.
+  The compatible simulator host ran the same release JavaScript as the
+  signed device archive. Physical devices were not tested.
 
 ## 2026-12-30 — Keep mobile replies and reasoning through follow-ups
 
