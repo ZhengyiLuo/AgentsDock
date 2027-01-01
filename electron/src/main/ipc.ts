@@ -339,6 +339,8 @@ export function registerIpc(
 
   handle('codex:server-goals:get', () => service.codexServerGoals())
   handle('provider-connections:request', (scope, backend, action, input) => service.providerConnectionRequest(scope, backend, action, input))
+  handle('provider-accounts:manage', (scope, action) => service.manageNamedProviderAccount(scope, action))
+  handle('provider-accounts:catalog', (scope, id, refresh) => service.namedProviderCatalog(scope, id, refresh))
   handle('provider-accounts:read', (scope, backend) => service.providerAccount(scope, backend))
   handle('custom-models:read', (scope, backend, sessionId) => service.customModels(scope, backend, undefined, sessionId))
   handle('custom-models:check', (scope, backend, input) => service.checkCustomModel(scope, backend, input))

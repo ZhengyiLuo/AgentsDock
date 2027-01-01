@@ -7,8 +7,8 @@ import { trackOperation } from '../lib/analytics'
 import { endpointModelReference } from '../lib/endpoint-model-reference'
 
 /** Discovery/default changes do not run inference; pending setup adds an explicit check. */
-export function CustomModelSettings({ backend, active, onSaved, verifyOnSelect = false, baseURL }: {
-  backend: CustomModelBackend; active: boolean; onSaved: () => void; verifyOnSelect?: boolean; baseURL?: string | null
+export function CustomModelSettings({ providerAccountId, backend, active, onSaved, verifyOnSelect = false, baseURL }: {
+  providerAccountId?: string; backend: CustomModelBackend; active: boolean; onSaved: () => void; verifyOnSelect?: boolean; baseURL?: string | null
 }) {
   const profileId = useAppStore(state => state.activeProfileId)
   const profileGeneration = useAppStore(state => state.profileGeneration)
@@ -31,13 +31,13 @@ export function CustomModelSettings({ backend, active, onSaved, verifyOnSelect =
     const api = window.agentsDock.customModels
     if (!api) { setFailed(true); return }
     setLoading(true)
-    void api.read({ profileId, profileGeneration }, backend).then(value => {
+    void api.read({ profileId, profileGeneration, providerAccountId }, backend).then(value => {
       if (serial.current !== request) return
       setCatalog(value); setSelected(value.default_model ?? '')
     }).catch(() => { if (serial.current === request) setFailed(true) })
       .finally(() => { if (serial.current === request) setLoading(false) })
     return () => { serial.current++ }
-  }, [active, connected, profileId, profileGeneration, backend, reload])
+  }, [active, connected, profileId, profileGeneration, backend, providerAccountId, reload])
   async function save(model: string) {
     if (!catalog || !profileId || !connected || loading || saving || !window.agentsDock.customModels || (verifyOnSelect && !model)) return
     const verifier = window.agentsDock.providerConnections
@@ -45,12 +45,12 @@ export function CustomModelSettings({ backend, active, onSaved, verifyOnSelect =
     const request = ++serial.current
     setSelected(model); setSaving(true); setFailed(false); setCheckResult(null)
     try {
-      const result = await trackOperation('provider_default_model_saved', () => window.agentsDock.customModels!.save({ profileId, profileGeneration }, backend,
+      const result = await trackOperation('provider_default_model_saved', () => window.agentsDock.customModels!.save({ profileId, profileGeneration, providerAccountId }, backend,
         { model: model || null, expected_revision: catalog.revision }), () => true, { backend })
       if (serial.current !== request) return
       setCatalog({ ...catalog, ...result })
       if (verifyOnSelect && verifier && (backend === 'claude' || backend === 'opencode' || backend === 'gemini')) {
-        await verifier.request({ profileId, profileGeneration }, backend, 'check', { expected_revision: Number(result.revision) })
+        await verifier.request({ profileId, profileGeneration, providerAccountId }, backend, 'check', { expected_revision: Number(result.revision) })
         if (serial.current !== request) return
       }
       onSaved()
@@ -62,7 +62,7 @@ export function CustomModelSettings({ backend, active, onSaved, verifyOnSelect =
     const request = ++serial.current
     setSaving(true); setFailed(false); setCheckResult(null)
     try {
-      const result = await window.agentsDock.customModels.check({ profileId, profileGeneration }, backend,
+      const result = await window.agentsDock.customModels.check({ profileId, profileGeneration, providerAccountId }, backend,
         { model: selected, expected_revision: catalog.revision })
       if (serial.current !== request) return
       setCheckResult(result.status)

@@ -1,3 +1,4 @@
+import { useAccountCatalog } from '../lib/account-catalog'
 import { useEffect, useId, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { t } from '@shared/i18n'
@@ -11,7 +12,7 @@ export function CodexModelCompatibilityCheck({ scope, credentialId }: {
   credentialId?: string
 }) {
   const fieldId = useId()
-  const models = useAppStore(state => state.runtimeCatalog?.backends.codex?.custom_provider?.models)
+  const models = useAccountCatalog(scope.providerAccountId)?.backends.codex?.custom_provider?.models
   const supported = useAppStore(state => state.health?.capabilities?.codex_provider_v1?.model_compatibility === true)
   const [model, setModel] = useState('')
   const [checking, setChecking] = useState(false)
@@ -55,7 +56,7 @@ export function CodexModelCompatibilityCheck({ scope, credentialId }: {
       <button type="button" className="quiet-button" disabled={!supported || checking || !model.trim()} onClick={() => { void check() }}>
         {checking && <LoaderCircle className="spin" size={14} />}{t(checking ? 'codexProvider.checking' : 'codexProvider.check')}
       </button>
-      <CodexModelDiscovery />
+      <CodexModelDiscovery providerAccountId={scope.providerAccountId} />
     </div>
     {!supported && <small>{t('codexProvider.checkUpdate')}</small>}
     {result && <small role="status">{t(`codexProvider.compatibility.${compatibility}`)} · {t(`codexProvider.checkResult.${result.status}`)}</small>}

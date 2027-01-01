@@ -228,3 +228,47 @@ it('keeps a verified custom API connected without claiming that the native CLI i
   expect(group.querySelector('.cli-account-card')).not.toHaveClass('connection-connected')
   expect(within(group).getByText('Not signed in')).toBeInTheDocument()
 })
+
+it('opens an additional native account without replacing the default login', async () => {
+  const api = bridge()
+  const north = { backend: 'codex', mode: 'native', name: 'North', id: 'a'.repeat(32) } as const
+  const south = { ...north, name: 'South', id: 'b'.repeat(32) }
+  const manage = vi.fn().mockResolvedValue({ account: south, login_command: 'fixture-login-south' })
+  window.agentsDock.namedProviderAccounts = { manage, catalog: vi.fn() }
+  useAppStore.setState({ health: { ok: true, capabilities: { provider_accounts_v1: { available: true, version: 1, modes: { codex: ['native', 'custom'] } } } },
+    runtimeCatalog: { backends: {}, provider_accounts: [north, south] } })
+  render(<AppSettingsDialog />)
+  fireEvent.click(screen.getByRole('button', { name: 'My Agents' }))
+  const group = [...document.querySelectorAll<HTMLDetailsElement>('.provider-group')].find(row => row.querySelector('summary strong')?.textContent === 'Codex')!
+  fireEvent.click(group.querySelector('summary')!)
+  await waitFor(() => expect(within(group).getByRole('button', { name: /South/ })).toBeInTheDocument())
+  fireEvent.click(within(group).getByRole('button', { name: /South/ }))
+  expect(await within(group).findByText('fixture-login-south')).toBeVisible()
+  expect(manage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileId: 'studio', profileGeneration: 1 }), { action: 'read', id: south.id })
+  const writeClipboard = vi.fn().mockResolvedValue(undefined)
+  window.agentsDock.native = { ...window.agentsDock.native, writeClipboard }
+  fireEvent.click(within(group).getByRole('button', { name: 'Copy sign-in command' }))
+  expect(await within(group).findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  expect(writeClipboard).toHaveBeenCalledExactlyOnceWith('fixture-login-south')
+  expect(api.codex.setProvider).not.toHaveBeenCalled()
+})
+
+it('creates the only advertised account mode after server capability discovery', async () => {
+  bridge()
+  const manage = vi.fn().mockResolvedValue({ account: { backend: 'gemini', mode: 'custom', id: 'c'.repeat(32), name: 'Gemini work' }, login_command: null })
+  window.agentsDock.namedProviderAccounts = { manage, catalog: vi.fn() }
+  useAppStore.setState({ health: { ok: true, capabilities: {
+    gemini_backend: { available: true, required: false, message: '', action: null, version: 1, transport: 'acp' }
+  } } })
+  render(<AppSettingsDialog />)
+  fireEvent.click(screen.getByRole('button', { name: 'My Agents' }))
+  const group = [...document.querySelectorAll<HTMLDetailsElement>('.provider-group')].find(row => row.querySelector('summary strong')?.textContent === 'Gemini')!
+  fireEvent.click(group.querySelector('summary')!)
+  expect(within(group).queryByRole('button', { name: 'Add account' })).not.toBeInTheDocument()
+  act(() => useAppStore.setState(state => ({ health: { ...state.health!, capabilities: { ...state.health!.capabilities, provider_accounts_v1: { available: true, version: 1, modes: { gemini: ['custom'] } } } } })))
+  fireEvent.click(await within(group).findByRole('button', { name: 'Add account' }))
+  const name = within(group).getByLabelText('Account name')
+  fireEvent.change(name, { target: { value: 'Gemini work' } })
+  fireEvent.click(within(name.closest('form')!).getByRole('button', { name: 'Add account' }))
+  await waitFor(() => expect(manage).toHaveBeenCalledExactlyOnceWith({ profileId: 'studio', profileGeneration: 1 }, { action: 'create', backend: 'gemini', mode: 'custom', name: 'Gemini work' }))
+})

@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-31 — Named provider accounts
+
+- My Agents can keep multiple sign-ins or API connections for the same provider on a server. A chat keeps its account across restarts and uses that account for model discovery and new turns. Existing chats retain the server default.
+- Codex, Claude Code, Cursor and OpenCode support named native and API profiles on compatible CLIs. Gemini supports named API profiles. Native sign-in runs on the server using the command shown for that account.
+- An isolated Electron run created two Codex accounts and verified separate model lists through AgentsServer. An authenticated server restart test restored two named Claude chats, one named Codex chat and a default chat. These checks used disposable profiles.
+
 ## 2026-12-21 — Claude follow-ups during a running turn
 
 - On desktop, pressing Enter during a Claude tool call sends the message to Claude’s native queue. Claude can read it when the tool finishes and continue the same turn. Send now remains a separate action. An older AgentsServer keeps the follow-up for the next turn.

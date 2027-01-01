@@ -295,7 +295,7 @@ export interface CodexGoalsConfiguration {
 }
 
 /** Server selection displayed by the caller, checked before sending an admin request. */
-export type CodexServerSettingsScope = Pick<WorkspaceProfileScope, 'profileId' | 'profileGeneration'>
+export type CodexServerSettingsScope = Pick<WorkspaceProfileScope, 'profileId' | 'profileGeneration'> & { providerAccountId?: string }
 
 /** Native Codex account metadata only. Credentials never cross back to the renderer. */
 export interface CodexAuthStatus {
@@ -468,7 +468,8 @@ export interface Session {
   folder?: string | null
   cwd?: string | null
   backend: Backend
-  /** Missing on older sessions means native Codex's default provider. */
+  /** An absent account ID uses the server's existing provider configuration. */
+  provider_account_id?: string | null
   codex_provider?: CodexProvider
   provider_connection?: CodexProvider
   /** Safe catalog for this chat's retained endpoint credentials. */
@@ -622,6 +623,8 @@ export interface RuntimeBackendCatalog {
   default_permission_mode?: OpenCodePermissionMode
 }
 export interface RuntimeCatalog {
+  provider_account_id?: string
+  provider_accounts?: import('./named-provider-accounts').NamedProviderAccount[]
   backends: Record<string, RuntimeBackendCatalog>
   generated_at?: string | null
 }
@@ -1808,6 +1811,7 @@ export interface HealthCapabilities {
   provider_usage?: { available: boolean; version: number; backends?: Backend[] }
   subagent_limit_v1?: { version: number; backends?: Backend[] }
   codex_provider_v1?: { available?: boolean; version?: number; per_chat?: boolean; per_chat_models?: boolean; model_discovery?: boolean; model_compatibility?: boolean }
+  provider_accounts_v1?: { version: number; available: boolean; modes: import('./named-provider-accounts').ProviderAccountModes }
   provider_connections_v1?: { available?: boolean; per_chat?: boolean; backends?: Backend[] }
   side_questions?: SideQuestionsCapability
   tmux?: ServerCapability
@@ -2502,6 +2506,7 @@ export interface CreateSessionInput {
   folder: string
   cwd: string
   backend: Backend
+  provider_account_id?: string | null
   codex_provider?: CodexProvider
   provider_connection?: CodexProvider
   model?: string | null
@@ -2547,6 +2552,7 @@ export interface UpdateSessionInput {
   folder?: string
   cwd?: string
   backend?: Backend
+  provider_account_id?: string | null
   codex_provider?: CodexProvider
   provider_connection?: CodexProvider
   model?: string | null

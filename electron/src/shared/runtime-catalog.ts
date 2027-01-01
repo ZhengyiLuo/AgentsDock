@@ -1,15 +1,26 @@
 import type { Backend, CodexProvider, Health, RuntimeBackendCatalog, RuntimeCatalog, RuntimeDiagnostic, RuntimeOption, Session } from './types'
+import { namedAccounts, type NamedProviderAccount, type ProviderAccountMode } from './named-provider-accounts'
 import { t } from './i18n'
 
 /** UI identity only: the native runtime remains Codex for both choices. */
-export type ChatBackendChoice = Backend | 'codex-custom' | 'claude-custom' | 'opencode-custom' | 'cursor-custom' | 'gemini-custom'
+export type ChatBackendChoice = Backend | `${Backend}-custom` | `${Backend}@${ProviderAccountMode}@${string}`
 
-export function chatBackendChoice(session: { backend: Backend; codex_provider?: CodexProvider; provider_connection?: CodexProvider }): ChatBackendChoice {
-  return (session.backend === 'codex' ? session.codex_provider : session.provider_connection) === 'custom' ? `${session.backend}-custom` as ChatBackendChoice : session.backend
+export function namedAccountChoice(account: NamedProviderAccount): ChatBackendChoice {
+  return `${account.backend}@${account.mode}@${account.id}`
 }
 
-export function chatBackendSelection(choice: ChatBackendChoice): { backend: Backend; codex_provider: CodexProvider; provider_connection: CodexProvider } {
-  return { backend: choice.replace(/-custom$/, '') as Backend, codex_provider: choice === 'codex-custom' ? 'custom' : 'default', provider_connection: ['claude-custom', 'opencode-custom', 'cursor-custom', 'gemini-custom'].includes(choice) ? 'custom' : 'default' }
+export function chatBackendChoice(session: { backend: Backend; codex_provider?: CodexProvider; provider_connection?: CodexProvider; provider_account_id?: string | null }): ChatBackendChoice {
+  const custom = (session.backend === 'codex' ? session.codex_provider : session.provider_connection) === 'custom'
+  if (session.provider_account_id) return `${session.backend}@${custom ? 'custom' : 'native'}@${session.provider_account_id}`
+  return custom ? `${session.backend}-custom` : session.backend
+}
+
+export function chatBackendSelection(choice: ChatBackendChoice): { backend: Backend; codex_provider: CodexProvider; provider_connection: CodexProvider; provider_account_id?: string } {
+  const [agent, mode, id] = choice.split('@')
+  const backend = agent.replace(/-custom$/, '') as Backend
+  const custom = mode ? mode === 'custom' : choice.endsWith('-custom')
+  return { backend, codex_provider: backend === 'codex' && custom ? 'custom' : 'default',
+    provider_connection: backend !== 'codex' && custom ? 'custom' : 'default', ...(id ? { provider_account_id: id } : {}) }
 }
 
 export function customProviderAvailable(health: Health | null | undefined, catalog: RuntimeCatalog | null | undefined, backend: Backend, customCatalog?: RuntimeBackendCatalog['custom_provider']): boolean {
@@ -89,7 +100,8 @@ export function selectableChatBackendChoices(health: Health | null | undefined, 
   // Native first. Settings, not the composer, lists disconnected providers.
   return supported.flatMap(backend => [
     ...(nativeProviderConnected(health, catalog, backend) ? [backend] : []),
-    ...(customProviderAvailable(health, catalog, backend) ? [`${backend}-custom` as ChatBackendChoice] : [])
+    ...(customProviderAvailable(health, catalog, backend) ? [`${backend}-custom` as ChatBackendChoice] : []),
+    ...namedAccounts(health, catalog).filter(account => account.backend === backend).map(namedAccountChoice)
   ])
 }
 

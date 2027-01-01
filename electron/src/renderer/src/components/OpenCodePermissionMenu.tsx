@@ -1,3 +1,4 @@
+import { useAccountCatalog } from '../lib/account-catalog'
 // Localized display strings use semantic catalog keys.
 import { t } from '@shared/i18n'
 import { useLocale } from '../lib/i18n'
@@ -37,7 +38,7 @@ export function OpenCodePermissionMenu({
   const saveEpoch = useRef(0)
   const mounted = useRef(true)
   const health = useAppStore(state => state.health)
-  const catalog = useAppStore(state => state.runtimeCatalog)
+  const catalog = useAccountCatalog(session.provider_account_id)
   const permissionModes = supportedOpenCodePermissionModes(catalog?.backends?.opencode?.permission_modes ?? health?.capabilities?.opencode_backend?.permission_modes)
   const available = opencodeBackendAvailable(health, catalog) && permissionModes.length > 0
   const unavailableReason = opencodeBackendUnavailableReason(health, catalog)

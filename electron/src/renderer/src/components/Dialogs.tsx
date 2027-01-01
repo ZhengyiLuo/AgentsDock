@@ -27,6 +27,7 @@ import { BackendMark } from './BackendMark'
 import { ChatShareDialog } from './ChatShareDialog'
 import { AIProviderSettings } from './AIProviderSettings'
 import { openAIProviderSettings } from '../lib/provider-settings'
+import { useAccountCatalog } from '../lib/account-catalog'
 import { CodexModelDiscovery } from './CodexModelDiscovery'
 import { ReasoningDisplaySettings } from './ReasoningDisplaySettings'
 import { CoordinatedServerUpdateRow, updateDescription } from './CoordinatedServerUpdateRow'
@@ -3105,7 +3106,10 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
   const [cwd, setCwd] = useState('')
   const [providerId, setProviderId] = useState('')
   const [backendChoice, setBackendChoice] = useState<ChatBackendChoice>('codex')
-  const { backend, codex_provider, provider_connection } = chatBackendSelection(backendChoice)
+  const selection = chatBackendSelection(backendChoice)
+  const { backend, codex_provider, provider_connection, provider_account_id } = selection
+  const scopedCatalog = useAccountCatalog(open ? provider_account_id : undefined)
+  const scopedHealth = provider_account_id && health ? { ...health, runtimes: undefined } : health
   const connectionMode = provider_connection === 'custom' ? 'custom' : codex_provider
   const [model, setModel] = useState('')
   const [manualModel, setManualModel] = useState(false)
@@ -3113,7 +3117,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
   const [systemPrompt, setSystemPrompt] = useState('')
   const [saving, setSaving] = useState(false)
   const folders = useMemo(() => [...new Set(sessions.map(session => session.folder || 'General'))].sort(), [sessions])
-  const backendOptions = useMemo(() => selectableChatBackendChoices(health, catalog).filter(choice => mode !== 'resume' || choice !== 'opencode' && !choice.endsWith('-custom')), [catalog, health, mode])
+  const backendOptions = useMemo(() => selectableChatBackendChoices(health, catalog).filter(choice => mode !== 'resume' || choice !== 'opencode' && !choice.includes('@') && !choice.endsWith('-custom')), [catalog, health, mode])
   useEffect(() => {
     if (!open) {
       // Keep fallback effects gated for the first render of the next opening.
@@ -3175,10 +3179,10 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
       const preferenceScope = captureWorkspaceScope(state)
       if (!selectableChatBackends(state.health, state.runtimeCatalog).includes(backend)) throw new Error(`${backendLabel(backend)} is unavailable on this AgentsServer.`)
       if (!backendOptions.includes(backendChoice)) throw new Error(t('connections.noneReady'))
-      const runtimeError = runtimeSelectionError(state.health, state.runtimeCatalog, backend, model, connectionMode)
+      const runtimeError = runtimeSelectionError(scopedHealth, scopedCatalog, backend, model, connectionMode)
       if (runtimeError) throw new Error(runtimeError)
       const permissions = newChatPermissions(mode === 'newChat' && inheritedDefaults?.backend === backend ? inheritedDefaults : {}, backend)
-      const input = { title: title.trim() || 'New chat', folder: folder.trim() || 'General', cwd: cwd.trim(), backend, codex_provider, provider_connection, model: model || null, effort: effort || null, system_prompt: systemPrompt.trim() || null, ...permissions }
+      const input = { title: title.trim() || 'New chat', folder: folder.trim() || 'General', cwd: cwd.trim(), ...selection, model: model || null, effort: effort || null, system_prompt: systemPrompt.trim() || null, ...permissions }
       const session = mode === 'resume' ? await window.agentsDock.sessions.resume({ ...input, providerId: providerId.trim() }) : await window.agentsDock.sessions.create(input)
       if (mode === 'newChat') {
         trackEvent('chat_created', { backend: session.backend })
@@ -3189,14 +3193,14 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
       await useAppStore.getState().refreshSessions(); useAppStore.getState().setModal(mode, false); await useAppStore.getState().selectSession(session.id)
     } catch (error) { useAppStore.getState().setError(message(error)) } finally { setSaving(false) }
   }
-  const modelOptions = runtimeCatalogOptions(catalog, backend, 'models', model, connectionMode)
-  const effortOptions = runtimeEffortOptions(catalog, backend, model, effort, connectionMode)
+  const modelOptions = runtimeCatalogOptions(scopedCatalog, backend, 'models', model, connectionMode)
+  const effortOptions = runtimeEffortOptions(scopedCatalog, backend, model, effort, connectionMode)
   const hasReasoning = backend !== 'cursor' && backend !== 'opencode' && effortOptions.some(option => Boolean(option.value))
   const selectModel = (value: string) => {
     setModel(value)
-    setEffort(runtimeEffortAfterModelChange(catalog, backend, value || null, effort, connectionMode) || '')
+    setEffort(runtimeEffortAfterModelChange(scopedCatalog, backend, value || null, effort, connectionMode) || '')
   }
-  const runtimeError = !backendOptions.includes(backendChoice) ? t('connections.noneReady') : runtimeSelectionError(health, catalog, backend, model, connectionMode)
+  const runtimeError = !backendOptions.includes(backendChoice) ? t('connections.noneReady') : runtimeSelectionError(scopedHealth, scopedCatalog, backend, model, connectionMode)
   const cursorAvailable = cursorBackendAvailable(health, catalog)
   const cursorUnavailableReason = cursorBackendUnavailableReason(health, catalog)
   const resumeDescription = backend === 'cursor'
@@ -3216,7 +3220,8 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
       <fieldset className="span-two"><legend>{t("ui.Dialogs.SessionDialog.backend_2fb4019")}</legend><div className="segmented session-backend-choices">{backendOptions.map(value => {
         const selection = chatBackendSelection(value)
         const needsConfiguration = value === 'codex-custom' && !codexCustomProviderAvailable(health, catalog)
-        const unavailable = selection.provider_connection !== 'custom' && (value === 'cursor' && !cursorAvailable || value === 'opencode' && !opencodeBackendAvailable(health, catalog))
+        const account = catalog?.provider_accounts?.find(item => item.id === selection.provider_account_id)
+        const unavailable = !account && selection.provider_connection !== 'custom' && (value === 'cursor' && !cursorAvailable || value === 'opencode' && !opencodeBackendAvailable(health, catalog))
         return <button type="button" className={backendChoice === value ? 'active' : ''} key={value} aria-pressed={backendChoice === value} title={needsConfiguration ? t('codexProvider.configure') : unavailable ? (value === 'opencode' ? opencodeBackendUnavailableReason(health, catalog) : cursorUnavailableReason) ?? undefined : undefined} onClick={() => {
           if (needsConfiguration) {
             useAppStore.getState().setModal(mode, false)
@@ -3225,7 +3230,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
             return
           }
           setBackendChoice(value); setModel(''); setEffort(''); setManualModel(false)
-        }}><BackendMark backend={selection.backend} size={16} />{backendLabel(selection.backend, selection.provider_connection === 'custom' ? 'custom' : selection.codex_provider)}{needsConfiguration ? ` · ${t('codexProvider.configure')}` : unavailable ? t("ui.Dialogs.unavailable_77649d6") : ''}</button>
+        }}><BackendMark backend={selection.backend} size={16} />{backendLabel(selection.backend, selection.provider_connection === 'custom' ? 'custom' : selection.codex_provider)}{account ? ` · ${account.name}` : ''}{needsConfiguration ? ` · ${t('codexProvider.configure')}` : unavailable ? t("ui.Dialogs.unavailable_77649d6") : ''}</button>
       })}</div>{mode === 'newChat' && <button type="button" className="quiet-button" onClick={() => {
         useAppStore.getState().setModal(mode, false)
         openAIProviderSettings()
@@ -3238,7 +3243,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
       {hasReasoning && <label><span>Reasoning</span><select value={effort} onChange={event => setEffort(event.target.value)}>{effortOptions.map(option => <option value={option.value} key={option.value || 'default'}>{option.label}</option>)}</select></label>}
       {connectionMode === 'custom' && <div className="span-two">
         {manualModel && <label><span>{t('codexAuth.model')}</span><input aria-label={t('codexAuth.model')} value={model} maxLength={256} autoComplete="off" spellCheck={false} onChange={event => selectModel(event.target.value)} /><small>{t('codexProvider.manualModelHelp')}</small></label>}
-        {backend !== 'cursor' && <CodexModelDiscovery backend={backend} />}
+        {backend !== 'cursor' && <CodexModelDiscovery backend={backend} providerAccountId={provider_account_id} />}
       </div>}
       {runtimeError && <small className="span-two schedule-validation error" role="alert">{runtimeError}</small>}
       <label className="span-two"><span>{t("ui.Dialogs.SessionDialog.system_prompt_561257c")}</span><textarea rows={4} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)} placeholder={t("ui.Dialogs.SessionDialog.optional_per_chat_instructions_454671b")} /></label>
@@ -4433,7 +4438,6 @@ export function JobDialog() {
   const sessions = useAppStore(state => state.sessions)
   const folderOrder = useAppStore(state => state.folderOrder)
   const health = useAppStore(state => state.health)
-  const catalog = useAppStore(state => state.runtimeCatalog)
   const supportedContextModes = useAppStore(state => state.health?.capabilities?.scheduled_jobs?.context_modes)
   const [editing, setEditing] = useState<Job | null>(null)
   const [title, setTitle] = useState('')
@@ -4451,6 +4455,7 @@ export function JobDialog() {
   const [maxRuns, setMaxRuns] = useState(1)
   const [enabled, setEnabled] = useState(true)
   const [contextMode, setContextMode] = useState<JobContextMode>('chat')
+  const catalog = useAccountCatalog(open && contextMode === 'chat' ? session?.provider_account_id : undefined)
   const [backend, setBackend] = useState<Backend>('codex')
   const [promptPaletteOpen, setPromptPaletteOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -4581,7 +4586,7 @@ export function JobDialog() {
     const selectedBackend = contextMode === 'chat' ? currentSession.backend : backend
     const currentRuntimeError = runtimeSelectionError(
       currentState.health,
-      currentState.runtimeCatalog,
+      contextMode === 'chat' && currentSession.provider_account_id ? catalog : currentState.runtimeCatalog,
       selectedBackend,
       selectedBackend === currentSession.backend ? currentSession.model : null,
       selectedBackend === currentSession.backend ? (currentSession.provider_connection === 'custom' ? 'custom' : currentSession.codex_provider) : undefined, (currentSession.provider_connection_catalog ?? currentSession.codex_provider_catalog)

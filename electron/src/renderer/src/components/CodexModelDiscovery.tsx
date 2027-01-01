@@ -7,7 +7,7 @@ import { useLocale } from '../lib/i18n'
 import type { CustomModelBackend } from '@shared/custom-models'
 
 /** Discovery only runs after an explicit click; editing and idle never fetch. */
-export function CodexModelDiscovery({ menu = false, sessionId, backend = 'codex' }: { menu?: boolean; sessionId?: string; backend?: CustomModelBackend }) {
+export function CodexModelDiscovery({ providerAccountId, menu = false, sessionId, backend = 'codex' }: { providerAccountId?: string; menu?: boolean; sessionId?: string; backend?: CustomModelBackend }) {
   useLocale()
   const profileId = useAppStore(state => state.activeProfileId)
   const profileGeneration = useAppStore(state => state.profileGeneration)
@@ -19,7 +19,7 @@ export function CodexModelDiscovery({ menu = false, sessionId, backend = 'codex'
     setLoading(false)
     setFailed(false)
     return () => { requestRef.current += 1 }
-  }, [profileId, profileGeneration, sessionId, backend])
+  }, [profileId, profileGeneration, sessionId, backend, providerAccountId])
   const refresh = async () => {
     if (!profileId || loading) return
     const request = ++requestRef.current
@@ -27,9 +27,9 @@ export function CodexModelDiscovery({ menu = false, sessionId, backend = 'codex'
     setFailed(false)
     try {
       if (window.agentsDock.customModels) {
-        const result = await window.agentsDock.customModels.read({ profileId, profileGeneration }, backend, sessionId)
+        const result = await window.agentsDock.customModels.read({ profileId, profileGeneration, providerAccountId }, backend, sessionId)
         if (result.discovery_status === 'unavailable' || result.discovery_status === 'authentication_failed') throw new Error('Model discovery unavailable')
-      } else if (backend === 'codex') await window.agentsDock.codex.providerModels({ profileId, profileGeneration }, sessionId)
+      } else if (backend === 'codex') await window.agentsDock.codex.providerModels({ profileId, profileGeneration, providerAccountId }, sessionId)
       else throw new Error('Update required')
     } catch {
       if (requestRef.current === request) setFailed(true)

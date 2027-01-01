@@ -256,6 +256,10 @@ const api: AgentsDockAPI = {
   providerConnections: {
     request: (scope, backend, action, input) => ipcRenderer.invoke('provider-connections:request', scope, backend, action, input)
   },
+  namedProviderAccounts: {
+    manage: (scope, action) => ipcRenderer.invoke('provider-accounts:manage', scope, action),
+    catalog: (scope, id, refresh) => ipcRenderer.invoke('provider-accounts:catalog', scope, id, refresh)
+  },
   providerAccounts: {
     read: (scope, backend) => ipcRenderer.invoke('provider-accounts:read', scope, backend)
   },

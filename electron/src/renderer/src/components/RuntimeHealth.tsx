@@ -22,6 +22,7 @@ import { useAppStore } from '../store/app-store'
 import { eventErrorText, isTimelineError } from '../lib/timeline'
 import { NativeProviderSignIn } from './NativeProviderSignIn'
 import { openAIProviderSettings } from '../lib/provider-settings'
+import { useAccountCatalog } from '../lib/account-catalog'
 import { isCodexLoginHandoffMessage } from '@shared/codex-auth'
 import { CopyErrorButton } from './CopyErrorButton'
 import { TURN_SEND_UNAVAILABLE } from '@shared/server-errors'
@@ -156,8 +157,10 @@ function RuntimeStatus({
   onConnectionRecovered?: () => void
 }) {
   useLocale()
-  const health = useAppStore(state => state.health)
-  const catalog = useAppStore(state => state.runtimeCatalog)
+  const providerAccountId = useAppStore(state => state.sessions.find(candidate => candidate.id === sessionId)?.provider_account_id)
+  const serverHealth = useAppStore(state => state.health)
+  const health = providerAccountId && serverHealth ? { ...serverHealth, runtimes: undefined } : serverHealth
+  const catalog = useAccountCatalog(providerAccountId)
   const connected = useAppStore(state => state.connected)
   const profileId = useAppStore(state => state.activeProfileId)
   const profileGeneration = useAppStore(state => state.profileGeneration)
