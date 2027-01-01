@@ -18,6 +18,17 @@ test('session refresh schedules exact unread previews and checks privacy again a
   const reply = (patch: Partial<Event> = {}): Event => ({
     id: 'reply', seq: chat.latest_agent_event_seq!, type: 'assistant_text', session_id: chat.id, ts: '', text: 'A visible reply.', ...patch,
   })
+  const receiptType = 'chat_conversation_message_received'
+  const receipt = (patch: Partial<Event> = {}) => reply({
+    type: receiptType, conversation_mode: 'async_route_v1', delivery_mode: 'mailbox', inbox_state: 'unread',
+    source_session_id: 'sender', target_session_id: chat.id, handoff_status: 'stored', conversation_id: 'pair',
+    message_id: 'msg', handoff_id: 'msg', cross_chat_envelope_id: 'msg', handoff_preview: 'The report is ready.',
+    message: 'Agent mail stored in the chat inbox.', ...patch,
+  })
+  const cacheNext = (event: Event) => {
+    const next = { ...event, seq: chat.latest_agent_event_seq! + 1 }
+    useAppStore.setState({ snapshots: { [chat.id]: { session: chat, events: [next], files: [], filesTotal: 0, queuedTurns: [], hasMore: false, cachedAt: 1 } } })
+  }
 
   client.health = async () => ({ ok: true, server_identity: 'fixture', api_contract_version: 9 })
   client.sessions = async () => [chat]
@@ -57,8 +68,7 @@ test('session refresh schedules exact unread previews and checks privacy again a
     assert.equal(requests.length, 1, 'the same summary cursor should not fetch twice')
     assert.deepEqual(bodies(), [])
 
-    const cachedReply = reply({ seq: chat.latest_agent_event_seq! + 1, type: 'artifact_created', artifact: { id: 'file', filename: '/private/out/report.pdf' } })
-    useAppStore.setState({ snapshots: { [chat.id]: { session: chat, events: [cachedReply], files: [], filesTotal: 0, queuedTurns: [], hasMore: false, cachedAt: 1 } } })
+    cacheNext(reply({ type: 'artifact_created', artifact: { id: 'file', filename: '/private/out/report.pdf' } }))
     await refresh('artifact_created')
     assert.deepEqual(bodies(), ['report.pdf'])
     assert.equal(requests.length, 1, 'an exact snapshot match should avoid the network')
@@ -67,8 +77,36 @@ test('session refresh schedules exact unread previews and checks privacy again a
     await refresh()
     assert.deepEqual(bodies(), [generic])
     assert.equal(requests.length, 1, 'a device with previews disabled should never fetch the content')
+    await refresh(receiptType)
+    assert.deepEqual(bodies(), ['Incoming cross-chat delivery'])
+    assert.equal(requests.length, 1)
 
     await useNotificationPreviewStore.getState().setEnabled(true)
+    cacheNext(reply({ text: '  ' }))
+    await beginLookup()
+    await deliver([reply()])
+    assert.deepEqual(bodies(), ['A visible reply.'])
+    cacheNext(reply({ type: 'turn_finished', result_text: null, metadata_only: true }))
+    await beginLookup('turn_finished')
+    await deliver([reply({ type: 'turn_finished', result_text: 'Restored result.' })])
+    assert.deepEqual(bodies(), ['Restored result.'])
+    cacheNext(reply({ text: null }))
+    await beginLookup()
+    await deliver([reply({ provider_generated: true })])
+    assert.deepEqual(bodies(), [generic], 'an incomplete cache never authorizes hidden content')
+
+    cacheNext(receipt({ handoff_preview: 'Stale preview.' }))
+    await beginLookup(receiptType)
+    await deliver([receipt()])
+    assert.deepEqual(bodies(), ['The report is ready.'])
+    await beginLookup(receiptType)
+    await deliver([receipt()], { ...chat, latest_agent_event_seq: chat.latest_agent_event_seq! + 1, latest_agent_event_type: 'chat_conversation_message_deleted' })
+    assert.deepEqual(bodies(), ['Incoming cross-chat delivery'], 'a stale delivery cannot preview deleted text')
+    const afterMail = requests.length
+    await refresh('chat_conversation_message_read')
+    assert.deepEqual(bodies(), ['Read by agent'])
+    assert.equal(requests.length, afterMail, 'a read receipt must not look up the message')
+
     await beginLookup()
     await useNotificationPreviewStore.getState().setEnabled(false)
     await deliver([reply()])

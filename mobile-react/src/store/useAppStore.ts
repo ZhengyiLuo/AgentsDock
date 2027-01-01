@@ -5600,14 +5600,22 @@ async function notifyOnce(scope: ConnectionScope, session: Session, event: Event
 async function summaryPreview(scope: ConnectionScope, session: Session): Promise<string | null> {
   const seq = session.latest_agent_event_seq
   const type = session.latest_agent_event_type
-  if (!seq || !type || !['assistant_text', 'artifact_created', 'turn_finished'].includes(type)) return null
+  const incomingMail = type === 'chat_conversation_message_received'
+  if (!seq || !type || (!incomingMail && !['assistant_text', 'artifact_created', 'turn_finished'].includes(type))) return null
   const matches = (event: Event) => event.session_id === session.id && event.seq === seq && event.type === type
-  const cached = useAppStore.getState().snapshots[session.id]?.events.find(matches)
-  if (cached) return ordinaryNotificationPreview(cached)
+  // A cached receipt can predate deletion. Verify mailbox state against the
+  // current server cursor, and retry incomplete reply snapshots exactly once.
+  if (!incomingMail) {
+    const cached = useAppStore.getState().snapshots[session.id]?.events.find(matches)
+    const preview = cached && ordinaryNotificationPreview(cached)
+    if (preview) return preview
+  }
 
   // The forward delta reads recent events without scanning the whole conversation.
   const page = await scope.client.sessionPage(session.id, { after: seq - 1, limit: 1, tail: false, visible: true })
   if (page.session.id !== session.id) return null
+  if (incomingMail && (page.session.latest_agent_event_seq !== seq || page.session.latest_agent_event_type !== type
+    || !isUnread(page.session))) return null
   const event = page.events.find(matches)
   return event ? ordinaryNotificationPreview(event) : null
 }

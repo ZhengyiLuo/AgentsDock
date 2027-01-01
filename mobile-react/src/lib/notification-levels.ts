@@ -1,4 +1,5 @@
 import type { Event, Session } from '../types'
+import { isChatMailboxEvent } from './chat-inbox'
 import { sessionNeedsProviderInteraction } from './claude-controls'
 import { isUnread, stripInjectedProviderAuthority } from './format'
 
@@ -13,6 +14,7 @@ export interface AgentNotification {
 
 const previewLimit = 160
 const providerEnvelope = /<\/?(?:system(?:[-_]reminder|[-_]notification)?|task-notification|subagent_notification|environment_context|codex_internal_context|turn_aborted|node_repl_review_evidence|permissions instructions|collaboration_mode|recommended_plugins|think(?:ing)?|analysis)(?:\s|>)|\[AgentsDock (?:provider (?:authority|instructions)\]|delivery kind=)/iu
+const privateMailContext = /\b(?:user_delegation|source_user_instruction|authority-file|unread peer mail is available in this chat)\b/iu
 
 function singleLinePreview(text: string): string | null {
   const line = text.replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim()
@@ -22,9 +24,31 @@ function singleLinePreview(text: string): string | null {
   return line.slice(0, previewLimit - 1).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…'
 }
 
-/** Only fields explicitly rendered as assistant output may reach the notification surface. */
+/** The recipient's timeline card renders handoff_preview. The event's message
+ * is server bookkeeping, and its prompt and delegation fields are private. */
+function incomingMailPreview(event: Event): string | null {
+  if (!isChatMailboxEvent(event) || event.type !== 'chat_conversation_message_received'
+    || event.inbox_state !== 'unread' || event.handoff_status !== 'stored'
+    || !event.session_id || event.target_session_id !== event.session_id
+    || !event.source_session_id || event.source_session_id === event.session_id
+    || !event.conversation_id || !event.message_id || event.message_id !== event.cross_chat_envelope_id
+    || event.message_id !== event.handoff_id || event.imported || event.forked || event.purpose || event.phase
+    || event.exchange_id || event.cross_chat_exchange_id) return null
+  const text = event.handoff_preview
+  // Peer text may contain copied provider envelopes, private links, or keys.
+  // Limit lock-screen previews to plain prose, otherwise use the receipt label.
+  if (typeof text !== 'string' || text.length > 4096
+    || /[^\p{L}\p{M}\p{N} \t\r\n.,!?'’“”"()…，。！？、：；—–-]/u.test(text)
+    || /[\p{L}\p{N}]\.[\p{L}\p{N}]|[a-z0-9-]{24,}|\d{6,}/iu.test(text)
+    || privateMailContext.test(text)
+    || /\b(?:authorization|authority|bearer|password|passcode|credentials?|secrets?|tokens?|api[\s-]?key|private[\s-]key|user[\s-]delegation)\b/iu.test(text)) return null
+  return singleLinePreview(text)
+}
+
+/** Only fields explicitly rendered as visible messages may reach the notification surface. */
 export function ordinaryNotificationPreview(event: Event): string | null {
   if (event.metadata_only || event.provider_generated) return null
+  if (event.type === 'chat_conversation_message_received') return incomingMailPreview(event)
   if (event.type === 'artifact_created') {
     const file = event.artifact ?? event.file
     if (typeof file?.filename !== 'string' || (file.session_id && file.session_id !== event.session_id)) return null
@@ -37,6 +61,7 @@ export function ordinaryNotificationPreview(event: Event): string | null {
   if (typeof source !== 'string' || (event.phase && !['commentary', 'final_answer'].includes(event.phase))) return null
   // Process a bounded prefix even when the reply is an entire document.
   const prefix = stripInjectedProviderAuthority(source.slice(0, 4096))
+  if (privateMailContext.test(prefix)) return null
   const envelope = prefix.search(providerEnvelope)
   const visible = envelope < 0 ? prefix : prefix.slice(0, envelope)
   return singleLinePreview(visible
@@ -156,7 +181,23 @@ export function notificationForSessionUpdate(
     level: 'normal', title: `${translate('Goal complete')} · ${session.title}`,
     body: translate('The agent completed its goal.'), key: `goal-complete-summary:${latestSeq}`,
   }
-  return { level: 'normal', title: session.title, body: translate('You got a new message.'), key: `summary:${latestSeq}` }
+  return { level: 'normal', title: session.title, body: translate(summaryLabel(session.latest_agent_event_type)), key: `summary:${latestSeq}` }
+}
+
+function summaryLabel(type: Session['latest_agent_event_type']): string {
+  switch (type) {
+    case 'chat_conversation_message_received': return 'Incoming cross-chat delivery'
+    case 'chat_conversation_message_registered': return 'Sent'
+    case 'chat_conversation_message_read': return 'Read by agent'
+    case 'chat_conversation_message_deleted': return 'Deleted'
+    case 'chat_conversation_message_cancelled': return 'Cancelled'
+    case 'chat_conversation_message_failed': return 'Delivery failed'
+    case 'chat_conversation_message_queued': return 'Queued'
+    case 'chat_conversation_message_started': return 'Message running'
+    case 'chat_conversation_message_delivered': return 'Delivered'
+    default: return type?.startsWith('cross_chat_') || type?.startsWith('chat_conversation_message_')
+      ? 'Agent conversation' : 'You got a new message.'
+  }
 }
 
 export function notificationLevelRank(level: NotificationLevel): number {

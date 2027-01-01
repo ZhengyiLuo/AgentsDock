@@ -77,6 +77,8 @@ test('ordinary notifications never borrow previews from internal fields or envel
     { text: '[AgentsDock delivery kind=reply leg=2/2 origin=route]\ninternal' },
     { text: '<codex_internal_context source="goal">Continue working toward the active thread goal. <objective>Internal</objective></codex_internal_context>' },
     { text: 'internal', metadata_only: true }, { text: 'internal', provider_generated: true },
+    { text: 'Unread peer mail is available in this chat. Use the provider.' },
+    { text: 'user_delegation.source_user_instruction: private' },
     { text: 'private reasoning', phase: 'analysis' },
   ]) {
     assert.equal(notificationForEvent(event('assistant_text', patch), session())?.body, fallback)
@@ -86,6 +88,47 @@ test('ordinary notifications never borrow previews from internal fields or envel
     assert.equal(ordinaryNotificationPreview(event(type, { ...privateFields, text: 'internal' })), null)
   }
   assert.equal(ordinaryNotificationPreview(event('turn_finished', { text: 'private', prompt: 'private' })), null)
+})
+
+test('only a verified incoming mailbox receipt can preview its timeline text', () => {
+  const receipt = event('chat_conversation_message_received', {
+    conversation_mode: 'async_route_v1', delivery_mode: 'mailbox', handoff_status: 'stored', inbox_state: 'unread',
+    source_session_id: 'sender', target_session_id: 'chat', conversation_id: 'pair',
+    message_id: 'msg', cross_chat_envelope_id: 'msg', handoff_id: 'msg',
+    handoff_preview: 'Review complete.\n  已完成。', message: 'Agent mail stored in the chat inbox.',
+    prompt: 'internal prompt', message_body: 'not the timeline preview', text: 'wrong field',
+  })
+  assert.equal(ordinaryNotificationPreview(receipt), 'Review complete. 已完成。')
+  const patches: Partial<Event>[] = [
+    { conversation_mode: null }, { delivery_mode: null }, { handoff_status: 'queued' }, { inbox_state: 'deleted' },
+    { inbox_state: 'cancelled' }, { inbox_state: 'read' }, { target_session_id: 'other' },
+    { source_session_id: 'chat' }, { source_session_id: null }, { conversation_id: null }, { message_id: 'other' },
+    { handoff_id: 'other' }, { cross_chat_envelope_id: null }, { exchange_id: 'exchange' },
+    { metadata_only: true }, { provider_generated: true }, { imported: true }, { forked: true },
+    { type: 'chat_conversation_message_registered' }, { type: 'chat_conversation_message_read' },
+    { type: 'chat_conversation_message_deleted' }, { type: 'cross_chat_handoff_received' },
+    { handoff_preview: null }, { handoff_preview: '   ' }, { handoff_preview: 'Bearer private' },
+    { handoff_preview: 'https://example.com/report?token=private' }, { handoff_preview: '/private/report.pdf' },
+    { handoff_preview: 'key.pem' }, { handoff_preview: 'user_delegation.source_user_instruction' },
+    { handoff_preview: '[AgentsDock provider authority]' }, { handoff_preview: '<analysis>internal</analysis>' },
+    { handoff_preview: 'Unread peer mail is available in this chat.' },
+  ]
+  for (const patch of patches) assert.equal(ordinaryNotificationPreview({ ...receipt, ...patch }), null, JSON.stringify(patch))
+})
+
+test('cross-chat summaries use translated status labels without exposing the body', () => {
+  for (const [type, label] of [
+    ['chat_conversation_message_received', 'Incoming cross-chat delivery'],
+    ['chat_conversation_message_registered', 'Sent'],
+    ['chat_conversation_message_read', 'Read by agent'],
+    ['chat_conversation_message_deleted', 'Deleted'],
+    ['chat_conversation_message_cancelled', 'Cancelled'],
+    ['chat_conversation_message_failed', 'Delivery failed'],
+    ['cross_chat_handoff_received', 'Agent conversation'],
+  ]) {
+    const summary = session({ latest_agent_event_seq: 4, latest_agent_event_type: type, latest_notification_message: 'private' })
+    assert.equal(notificationForSessionUpdate(session(), summary, key => 'translated ' + key, false)?.body, 'translated ' + label)
+  }
 })
 
 test('artifact previews use only the published filename', () => {
