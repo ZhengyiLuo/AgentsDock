@@ -892,7 +892,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   }
   const switchChatModel = async (next: string) => {
     const session = currentPickerSession()
-    if (!session || next === (session.model ?? '')) return
+    if (!session || (session.model ?? '') !== (model ?? '') || (session.effort ?? '') !== (effort ?? '') || next === (model ?? '')) return
     const { health, runtime } = useAppStore.getState()
     if (!sessionModelChoices(health, runtime, session).some(choice => choice.value === next)) return
     const catalog = providerRuntimeCatalog(runtime, session)

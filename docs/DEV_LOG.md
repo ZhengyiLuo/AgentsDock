@@ -1,5 +1,10 @@
 # Public development log
 
+## Unreleased — Choose a mobile chat model and reasoning effort
+
+- Tap the agent in the composer to see the current model and its effort levels. Tap the model name to browse alternatives. Server default follows future changes, while a named option pins it for this chat.
+- An iPhone simulator with sample conversations exercised model changes, Ultra, the server default, refresh, long labels and dismissal. A separate mobile client check verified saving and resetting selections on an isolated server, including rejection of an unsupported combination.
+
 ## Unreleased — Dictate consecutive messages in the same draft
 
 - Confirming dictation keeps the text in the message box without opening the keyboard or sending the draft. Tap the text to edit. An already open keyboard stays open.

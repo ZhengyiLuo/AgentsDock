@@ -45,7 +45,7 @@ const mocks = {
   'expo-document-picker': `export async function getDocumentAsync(){return {canceled:true}}`,
   'expo-image-picker': `export async function requestMediaLibraryPermissionsAsync(){return {granted:true}} export async function launchImageLibraryAsync(){return {canceled:true}}`,
   '@expo/ui/community/menu': `export const MenuView='MenuView';`,
-  'lucide-react-native': `export const Mic='Mic', MicOff='MicOff', Phone='Phone', PhoneOff='PhoneOff', AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', ListOrdered='ListOrdered', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
+  'lucide-react-native': `export const Mic='Mic', MicOff='MicOff', Phone='Phone', PhoneOff='PhoneOff', AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronLeft='ChevronLeft', Layers='Layers', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', ListOrdered='ListOrdered', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
   '../store/useAppStore': `export const useAppStore=globalThis.__teamComposerFixture.store; export const client=globalThis.__teamComposerFixture.client;`,
   './store/useAppearanceStore': `export const useAppearanceStore=selector=>selector({preference:'system'});`,
   '../lib/analytics': `export function trackEvent(){}`,
@@ -132,6 +132,7 @@ test('new-chat agent choices carry logos and explicit API routing after dismissa
   const renderer = await render()
   try {
     await act(async () => byID(renderer, 'chat-runtime-menu')[0].props.onPress())
+    await act(async () => byID(renderer, 'agent-picker-agents')[0].props.onPress())
     const row = byID(renderer, 'agent-choice-codex-custom')[0]
     assert.equal(row.findByType('BackendMark').props.backend, 'codex')
     assert.equal(byID(renderer, 'agent-choice-codex')[0].props.accessibilityLabel, 'Codex')
@@ -149,6 +150,7 @@ test('agent selection rejects an old server scope and started chats expose no sw
   const renderer = await render()
   try {
     await act(async () => byID(renderer, 'chat-runtime-menu')[0].props.onPress())
+    await act(async () => byID(renderer, 'agent-picker-agents')[0].props.onPress())
     const dismissed = renderer.root.findByType('Modal').props.onDismiss
     await act(async () => byID(renderer, 'agent-choice-claude')[0].props.onPress())
     await act(async () => store.setState({ profileGeneration: 2 }))
@@ -156,6 +158,7 @@ test('agent selection rejects an old server scope and started chats expose no sw
     assert.deepEqual(updates, [])
     await act(async () => store.setState({ sessions: [{ id: 'chat', backend: 'codex', title: 'Started', backend_locked: true }] }))
     await act(async () => byID(renderer, 'chat-runtime-menu')[0].props.onPress())
+    assert.equal(byID(renderer, 'agent-picker-agents').length, 0)
     assert.equal(byID(renderer, 'agent-choice-claude').length, 0)
     assert.equal(byID(renderer, 'agent-choice-codex').length, 0)
     assert.equal(byID(renderer, 'agent-reload').length, 1)
@@ -181,6 +184,13 @@ test('folded active Codex thread lists scoped models, adjusts effort and keeps m
   const press = id => act(async () => byID(renderer, id)[0].props.onPress())
   try {
     await press('chat-runtime-menu')
+    assert.equal(byID(renderer, 'agent-picker-models')[0].props.accessibilityValue.text, 'old')
+    assert.equal(byID(renderer, 'agent-model-choice-new').length, 0)
+    assert.equal(byID(renderer, 'agent-reload').length, 0)
+    await press('agent-picker-agents')
+    assert.equal(byID(renderer, 'agent-choice-claude').length, 0)
+    await press('agent-picker-back')
+    await press('agent-picker-models')
     assert.ok(texts(renderer).includes('Current model: old'))
     assert.equal(byID(renderer, 'agent-model-choice-denied').length, 0)
     assert.equal(byID(renderer, 'agent-model-choice-foreign-model').length, 0)
@@ -192,10 +202,64 @@ test('folded active Codex thread lists scoped models, adjusts effort and keeps m
     await act(async () => dismissed())
     assert.deepEqual(updates, [['chat', { model: 'new', effort: 'low' }, 1]])
     await press('chat-runtime-menu')
+    await press('agent-picker-agents')
     const dismissedEndpoint = renderer.root.findByType('Modal').props.onDismiss
     await press('agent-choice-codex-custom')
     await act(async () => dismissedEndpoint())
     assert.deepEqual(updates.at(-1), ['chat', { backend: 'codex', codex_provider: 'custom', provider_connection: 'default', model: null, effort: null }, 1])
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('running chat switches through model names, reconciles Ultra and ignores a delayed choice after a newer edit', async () => {
+  const updates = []
+  const session = { id: 'chat', backend: 'codex', codex_thread_id: 'thread', model: 'six', effort: 'ultra' }
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map(value => ({ value, label: value }))
+  const longName = 'A long model display name with the version at the end'
+  reset({
+    sessions: [session], activeSessionIds: new Set(['chat']),
+    runtime: { backends: { codex: {
+      available: true, default_model: 'four',
+      models: [{ value: 'six', label: longName }, { value: 'four', label: 'Four' }],
+      model_efforts: { six: levels, four: levels.slice(0, 4) },
+    } } },
+    updateSession: async (...args) => {
+      updates.push(args)
+      store.setState({ sessions: [{ ...session, ...args[1] }] })
+      return true
+    },
+  })
+  const renderer = await render()
+  const press = id => act(async () => byID(renderer, id)[0].props.onPress())
+  const modal = () => renderer.root.findByType('Modal').props
+  try {
+    await press('chat-runtime-menu')
+    assert.equal(byID(renderer, 'agent-picker-models')[0].props.accessibilityValue.text, longName)
+    for (const {value} of levels) assert.equal(byID(renderer, 'agent-effort-choice-' + value)[0].props.accessibilityState.selected, value === 'ultra')
+    await press('agent-picker-models')
+    assert.equal(byID(renderer, 'agent-model-choice-six')[0].props.accessibilityState.selected, true)
+    assert.equal(byID(renderer, 'agent-model-choice-default')[0].props.accessibilityLabel, 'Server default (Four)')
+    await act(async () => modal().onRequestClose())
+    assert.equal(byID(renderer, 'agent-model-choice-four').length, 0)
+    await press('agent-picker-models')
+    const close = modal().onDismiss
+    await press('agent-picker-close')
+    await act(async () => close())
+    assert.deepEqual(updates, [])
+    await press('chat-runtime-menu')
+    await press('agent-picker-models')
+    const change = modal().onDismiss
+    await press('agent-model-choice-four')
+    await act(async () => change())
+    assert.deepEqual(updates, [['chat', { model: 'four', effort: 'xhigh' }, 1]])
+    await press('chat-runtime-menu')
+    assert.equal(byID(renderer, 'agent-effort-choice-ultra').length, 0)
+    assert.equal(byID(renderer, 'agent-effort-choice-xhigh')[0].props.accessibilityState.selected, true)
+    await press('agent-picker-models')
+    const stale = modal().onDismiss
+    await press('agent-model-choice-six')
+    await act(async () => store.setState({ sessions: [{ ...session, model: 'four', effort: 'low' }] }))
+    await act(async () => stale())
+    assert.equal(updates.length, 1)
   } finally { await act(async () => renderer.unmount()) }
 })
 
@@ -280,6 +344,9 @@ test('missing bound models retry in place and stale modal callbacks cannot patch
     } }] }))
     assert.equal(byID(renderer, 'agent-effort-choice-high').length, 1)
     assert.equal(byID(renderer, 'agent-effort-choice-native').length, 0)
+    await press('agent-picker-models')
+    assert.equal(byID(renderer, 'agent-model-choice-native-model').length, 0)
+    assert.equal(byID(renderer, 'agent-model-choice-other-endpoint').length, 0)
     const dismissed = renderer.root.findByType('Modal').props.onDismiss
     await press('agent-model-choice-bound-model')
     await act(async () => store.setState({ selectedSessionId: 'other-chat' }))
