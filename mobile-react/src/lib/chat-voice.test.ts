@@ -20,6 +20,23 @@ test('dictation respects a mid-message selection and uses the phone language', (
   assert.equal(supportsDictation(), false)
 })
 
+test('successive dictations use one word boundary after punctuation, even mid-draft', () => {
+  const append = (draft: string, text: string) =>
+    insertDictation(draft, { start: draft.length, end: draft.length }, text)
+  for (const ending of ['.', '!', '?', ',', ':', ';', '…', '.”', ')', '5']) {
+    const first = append('', 'Review' + ending)
+    const next = append(first.text, '  Next step  ')
+    assert.deepEqual(next, { text: first.text + ' Next step', caret: first.text.length + 10 })
+  }
+  assert.equal(append('Done. ', 'Next').text, 'Done. Next')
+  assert.equal(append('Done.\n', 'Next').text, 'Done.\nNext')
+  assert.equal(append('Done', ', thanks.').text, 'Done, thanks.')
+  assert.equal(append('(', 'Next').text, '(Next')
+  assert.equal(append('你好。', '再见').text, '你好。再见')
+  const middle = insertDictation('Done.Next', { start: 5, end: 5 }, 'Check!')
+  assert.deepEqual(middle, { text: 'Done. Check! Next', caret: 12 })
+})
+
 test('Codex calls follow native accounts and never activate for a custom endpoint or pending switch', () => {
   const codex: Session = { id: 'native', title: 'Codex', backend: 'codex' }
   const health = { ok: true, capabilities: { codex_voice_v1: { available: true, version: 1 } } }

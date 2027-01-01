@@ -1717,6 +1717,55 @@ for (const backend of ['codex', 'claude', 'gemini']) {
   })
 }
 
+for (const outcome of ['confirm', 'cancel', 'send']) {
+  test('inline dictation never opens the keyboard on ' + outcome, async () => {
+    reset({ drafts: { chat: 'Review' } })
+    const renderer = await render({ keyboardVisible: false })
+    try {
+      await click(renderer, 'chat-dictate')
+      const id = fixture.mic, emit = fixture.speech
+      await act(async () => emit({ id, state: 'listening' }))
+      await act(async () => emit({ id, state: 'partial', text: 'the draft' }))
+      assert.equal(byID(renderer, 'chat-composer-input')[0].props.value, 'Review the draft')
+      assert.equal(byID(renderer, 'chat-voice-panel').length, 0)
+      if (outcome === 'confirm') {
+        await click(renderer, 'chat-dictate-finish')
+        await act(async () => emit({ id, state: 'final', text: 'the changes' }))
+      } else {
+        await click(renderer, outcome === 'cancel' ? 'chat-voice-cancel' : 'chat-send')
+      }
+      // Wait through the scheduled native selection update after recognition.
+      await act(async () => new Promise(resolve => requestAnimationFrame(resolve)))
+      assert.equal(fixture.nativeFocuses, 0)
+      assert.equal(fixture.nativeBlurs, 0)
+      assert.equal(fixture.keyboardDismisses, 0)
+      assert.equal(fixture.sends.length, outcome === 'send' ? 1 : 0)
+      assert.equal(store.getState().drafts.chat,
+        outcome === 'cancel' ? 'Review' : outcome === 'confirm' ? 'Review the changes' : 'Review the draft')
+    } finally { await act(async () => renderer.unmount()) }
+  })
+}
+
+test('a second dictation continues the accepted sentence without opening a keyboard', async () => {
+  reset({ drafts: { chat: '' } })
+  const renderer = await render({ keyboardVisible: false })
+  try {
+    for (const [phrase, expected] of [['Check landscape.', 'Check landscape.'], ['Try again.', 'Check landscape. Try again.']]) {
+      await click(renderer, 'chat-dictate')
+      const id = fixture.mic, emit = fixture.speech
+      await act(async () => emit({ id, state: 'listening' }))
+      await act(async () => emit({ id, state: 'partial', text: phrase }))
+      assert.equal(byID(renderer, 'chat-composer-input')[0].props.value, expected)
+      await click(renderer, 'chat-dictate-finish')
+      await act(async () => emit({ id, state: 'final', text: phrase }))
+      await act(async () => new Promise(resolve => requestAnimationFrame(resolve)))
+      assert.equal(store.getState().drafts.chat, expected)
+      assert.equal(fixture.nativeFocuses, 0)
+      assert.equal(fixture.sends.length, 0)
+    }
+  } finally { await act(async () => renderer.unmount()) }
+})
+
 for (const action of ['edit', 'send']) {
   test('inline dictation accepts the visible draft exactly once on ' + action, async () => {
     reset({ drafts: { chat: 'Review' } })

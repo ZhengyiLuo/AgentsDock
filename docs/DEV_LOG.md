@@ -1,5 +1,11 @@
 # Public development log
 
+## Unreleased — Dictate consecutive messages in the same draft
+
+- Confirming dictation keeps the text in the message box without opening the keyboard or sending the draft. Tap the text to edit. An already open keyboard stays open.
+- A second dictation starts with a space after sentence punctuation and preserves existing spaces and line breaks.
+- An iOS 27 simulator exercise used the native keyboard and simulated speech events to verify acceptance, cancellation, repeated dictation and editing. Physical microphone input remains unverified.
+
 ## 2027-01-01 — Keep mobile voice calls available while browsing
 
 - A live call stays with its original chat when you open another one. Tap the compact call bar to return, mute or end the call. The iPhone Lock Screen and Dynamic Island show elapsed time and microphone state. Android provides an ongoing call notification.

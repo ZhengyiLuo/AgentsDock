@@ -41,6 +41,13 @@ export function voiceBinding(session: VoiceSelection, runtime?: RuntimeCatalog |
   return [session.backend, session.provider_account_id, session.provider_connection, session.codex_provider, binding?.credential_id, binding?.base_url]
 }
 
+// A recognizer can finish each clip with punctuation. Join at both edges of
+// the insertion, keeping existing whitespace, line breaks and unspaced text.
+function dictationGap(left: string, right: string) {
+  return /[\p{Script=Latin}\p{N}.,!?;:…)\]}”’"]$/u.test(left)
+    && /^[\p{Script=Latin}\p{N}]/u.test(right) ? ' ' : ''
+}
+
 export function insertDictation(draft: string, selection: { start: number; end: number }, text: string) {
   const spoken = text.trim()
   const start = Math.min(draft.length, Math.max(0, selection.start))
@@ -48,10 +55,8 @@ export function insertDictation(draft: string, selection: { start: number; end: 
   if (!spoken) return { text: draft, caret: start }
   const before = draft.slice(0, start)
   const after = draft.slice(end)
-  const left = /[\p{Script=Latin}\p{N}]$/u.test(before) && /^[\p{Script=Latin}\p{N}]/u.test(spoken) ? ' ' : ''
-  const right = /[\p{Script=Latin}\p{N}.!?]$/u.test(spoken) && /^[\p{Script=Latin}\p{N}]/u.test(after) ? ' ' : ''
-  const prefix = before + left + spoken
-  return { text: prefix + right + after, caret: prefix.length }
+  const prefix = before + dictationGap(before, spoken) + spoken
+  return { text: prefix + dictationGap(spoken, after) + after, caret: prefix.length }
 }
 
 // The server normalizes the native caption stream. Only use these events,

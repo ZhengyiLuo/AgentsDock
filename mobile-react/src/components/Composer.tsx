@@ -268,7 +268,8 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
       commit(inserted) {
         if (!current()) return false
         updateComposerDraft(inserted.text)
-        placeCaret(inserted.caret, inserted.text)
+        // Accept speech at the selection without opening a dismissed keyboard.
+        placeCaret(inserted.caret, inserted.text, { focus: false })
         return true
       },
       restoreSelection() {
@@ -411,12 +412,12 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     discoverMention(trigger)
   }, [activeProfileId, discoverMention, profileGeneration, sessionId, setChatReferencesForSession, setTeamReferencesForSession, setSessionDraft])
 
-  const placeCaret = useCallback((caret: number, text: string) => {
+  const placeCaret = useCallback((caret: number, text: string, { focus = true } = {}) => {
     selectionRef.current = { start: caret, end: caret }
     pendingCaretRef.current = caret
     requestAnimationFrame(() => {
       if (pendingCaretRef.current !== caret || draftRef.current !== text || !composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) return
-      inputRef.current?.focus()
+      if (focus) inputRef.current?.focus()
       setMentionCaret(inputRef.current, caret)
       pendingCaretRef.current = null
     })
