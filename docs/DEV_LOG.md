@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-31 — Named provider accounts
+
+- My Agents can keep multiple sign-ins or API connections for the same provider on a server. A chat keeps its account across restarts and uses that account for model discovery and new turns. Existing chats retain the server default.
+- Codex, Claude Code, Cursor and OpenCode support named native and API profiles on compatible CLIs. Gemini supports named API profiles. Native sign-in runs on the server using the command shown for that account.
+- An isolated Electron run created two Codex accounts and verified separate model lists through AgentsServer. An authenticated server restart test restored two named Claude chats, one named Codex chat and a default chat. These checks used disposable profiles.
+
 ## 2026-12-21 — Publish the paired mid-turn follow-up beta
 
 - AgentsDock 1.0.15-beta.3, native build 1289, pairs the desktop app and server from commit `f295fe5a7939745549635adb12fa4316c0576f2d`. Live chats on the signed Mac app verified Codex steering and explicit queueing, Claude follow-ups during tools and text generation, and withdrawal of a waiting Claude message. Each provider also accepted messages with the app and server one version apart. [Desktop build](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/50913070336)
