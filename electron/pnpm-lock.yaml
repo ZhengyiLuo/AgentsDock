@@ -90,6 +90,9 @@ importers:
       '@electron/osx-sign':
         specifier: ^2.5.0
         version: 2.5.0
+      '@fugood/node-whisper-wasm':
+        specifier: 1.2.0-rc.4
+        version: 1.2.0-rc.4
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.3
@@ -851,6 +854,9 @@ packages:
 
   '@floating-ui/utils@0.2.11':
     resolution: {integrity: sha512-RiB/yIh78pcIxl6lLMG0CgBXAZ2Y0eVHqMPYugu+9U0AeT6YBeiJpf7lbdJNIugFP5SIjwNRgo4DhR1Qxi26Gg==}
+
+  '@fugood/node-whisper-wasm@1.2.0-rc.4':
+    resolution: {integrity: sha512-aBmHzDjW5ny2kC2xKZPVWsQi/yElXNZkB2BcG6WYurC76KwuZ2hVIkItFkzZ8Ky2DqzD+hOzB5I0k6Gwtp9q7w==}
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -4254,6 +4260,8 @@ snapshots:
       react-dom: 19.2.7(react@19.2.7)
 
   '@floating-ui/utils@0.2.11': {}
+
+  '@fugood/node-whisper-wasm@1.2.0-rc.4': {}
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
