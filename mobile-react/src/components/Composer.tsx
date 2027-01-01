@@ -140,6 +140,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     const session = current && requestedSessionRuntime(current)
     return session ? {
       backend: session.backend,
+      provider_account_id: session.provider_account_id,
       codex_provider: session.codex_provider,
       provider_connection: session.provider_connection,
       codex_provider_catalog: session.codex_provider_catalog,

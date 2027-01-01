@@ -47,6 +47,7 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
       cwd: value.cwd,
       backend: value.backend,
       backend_locked: value.backend_locked,
+      provider_account_id: value.provider_account_id,
       codex_provider: value.codex_provider,
       provider_connection: value.provider_connection,
       codex_provider_catalog: value.codex_provider_catalog,
@@ -198,6 +199,7 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
   }, [])
   useEffect(() => { void refreshJobs(profileGeneration) }, [profileGeneration, refreshJobs, sessionId])
   if (!session) return null
+  const accountName = runtime?.provider_accounts?.find(account => account.id === session.provider_account_id)?.name
   const catalog = providerRuntimeCatalog(runtime, session)
   const modelOptions = runtimeCatalogOptions(catalog, session.backend, 'models', session.model, isCustomProvider(session))
   const inventoryNotice = runtimeInventoryNotice(catalog, session.backend)
@@ -208,7 +210,7 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
   return <ScrollView pointerEvents={workspaceAdopting ? 'none' : 'auto'} style={[styles.root, { backgroundColor: colors.surface, borderColor: colors.border, opacity: workspaceAdopting ? 0.55 : 1 }]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <View style={[styles.card, { backgroundColor: colors.raised }]}>
       <SectionHeader title="Session" />
-      <Text style={[typography.label, { color: colors.muted }]}>{chatBackendLabel(chatBackendChoice(session))}</Text>
+      <Text style={[typography.label, { color: colors.muted }]}>{[chatBackendLabel(chatBackendChoice(session)), accountName].filter(Boolean).join(' · ')}</Text>
       <Field label="Name"><TextInput value={title} onChangeText={setTitle} onBlur={() => { const clean = title.trim(); if (scopeIsCurrent() && clean && clean !== session.title) void update(sessionId, { title: clean }, profileGeneration) }} style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]} /></Field>
       <Field label="Model" alignTop><ModelDropdown key={`${profileGeneration}:${sessionId}:${chatBackendChoice(session)}`} testID="chat-model-picker" value={session.model ?? ''} options={modelOptions} onChange={model => { if (scopeIsCurrent()) void update(sessionId, { model, effort: runtimeEffortAfterModelChange(catalog, session.backend, model, session.effort) }, profileGeneration) }} /></Field>
       {inventoryNotice ? <Text testID="model-inventory-notice" style={[typography.caption, { color: colors.muted }]} localize>{inventoryNotice}</Text> : null}

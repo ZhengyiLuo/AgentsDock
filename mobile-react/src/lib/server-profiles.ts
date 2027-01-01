@@ -219,6 +219,8 @@ function normalizeChatDefaults(value: unknown): ChatDefaults {
   const backend = CHAT_BACKENDS.includes(parsed.backend as Backend) ? parsed.backend as Backend : DEFAULT_CHAT_DEFAULTS.backend
   return {
     backend,
+    ...(typeof parsed.provider_account_id === 'string' && /^[0-9a-f]{32}$/.test(parsed.provider_account_id)
+      ? { provider_account_id: parsed.provider_account_id } : {}),
     ...(parsed.codex_provider === 'custom' && backend === 'codex' ? { codex_provider: 'custom' as const } : {}),
     ...(parsed.provider_connection === 'custom' && backend !== 'codex' ? { provider_connection: 'custom' as const } : {}),
     model: typeof parsed.model === 'string' ? parsed.model : DEFAULT_CHAT_DEFAULTS.model,

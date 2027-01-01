@@ -221,6 +221,21 @@ try {
   client.sessionPage = async () => ({ session: { ...summary, claude_permission_mode: 'default' } } as TimelinePage)
   assert.equal(await useAppStore.getState().quickCreateSession(0), true, 'detail-read failure releases the create gate')
 
+  const named = { id: 'a'.repeat(32), backend: 'codex' as const, name: 'Work', mode: 'native' as const }
+  const accountCatalog: RuntimeCatalog = { backends: { codex: { available: false, models: [], efforts: [] } }, provider_accounts: [named] }
+  resetCreation({ selectedSessionId: null, runtime: accountCatalog,
+    chatDefaults: { ...defaults, backend: 'codex', provider_account_id: named.id } })
+  assert.equal(await useAppStore.getState().quickCreateSession(0), true)
+  assert.equal(requests[0].provider_account_id, named.id, 'quick create preserves the named default when machine login is unavailable')
+  assert.equal(useAppStore.getState().chatDefaults.provider_account_id, named.id)
+  resetCreation({ sessions: [{ ...selected, provider_account_id: named.id }], runtime: accountCatalog })
+  assert.equal(await useAppStore.getState().quickCreateSession(0), true)
+  assert.equal(requests[0].provider_account_id, named.id, 'the previous chat retains its own account')
+  resetCreation({ selectedSessionId: null, runtime: { ...accountCatalog, provider_accounts: [] },
+    chatDefaults: { ...defaults, backend: 'codex', provider_account_id: named.id } })
+  assert.equal(await useAppStore.getState().quickCreateSession(0), false)
+  assert.equal(requests.length, 0, 'removed named accounts do not silently create a chat under a fallback account')
+
   const apiHealth = { ok: true, capabilities: {
     codex_provider_v1: { per_chat: true, per_chat_models: true },
     provider_connections_v1: { per_chat: true },

@@ -1,4 +1,9 @@
 {
+  "Could not start chat": "未能启动聊天",
+  "Provider account": "服务商账号",
+  "Account unavailable": "账号不可用",
+  "Server default account": "服务器默认账号",
+  "New chat with {account}": "使用 {account} 新建聊天",
   "Agent and model": "Agent 和模型",
   "{agent} models": "{agent} 模型",
   "Refresh models": "刷新模型",
