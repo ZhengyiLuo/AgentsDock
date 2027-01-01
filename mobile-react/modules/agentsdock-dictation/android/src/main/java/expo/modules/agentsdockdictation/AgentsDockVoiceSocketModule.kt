@@ -3,6 +3,8 @@ package expo.modules.agentsdockdictation
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import expo.modules.kotlin.functions.Queues
@@ -55,6 +57,9 @@ class AgentsDockVoiceSocketModule : Module() {
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("setMuted") { id: String, muted: Boolean ->
       active?.takeIf { it.id == id }?.call?.setMuted(muted)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("callConnected") { id: String ->
+      if (!destroyed) active?.takeIf { it.id == id }?.callConnected()
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("close") { id: String ->
       active?.takeIf { it.id == id }?.finish("closed", graceful = true)
@@ -127,6 +132,26 @@ class AgentsDockVoiceSocketModule : Module() {
     }
     var socket: WebSocket? = null
     private var opened = false
+    private var cue: ToneGenerator? = null
+    private val releaseCue = Runnable {
+      val tone = cue ?: return@Runnable
+      cue = null
+      try { tone.release() } catch (_: RuntimeException) { /* Optional feedback. */ }
+    }
+
+    // The WebRTC connection can arrive well after the signaling socket opens.
+    // Use its existing call stream without requesting audio focus or routing.
+    fun callConnected() {
+      if (!opened || !call.takeConnectionCue()) return
+      try {
+        val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 25)
+        cue = tone
+        if (tone.startTone(ToneGenerator.TONE_PROP_BEEP, 85) && main.postDelayed(releaseCue, 180)) return
+      } catch (_: RuntimeException) {
+        // Audio feedback is optional on devices without a tone generator.
+      }
+      releaseCue.run()
+    }
 
     fun send(text: String) {
       if (!opened || text.length > 65536 || text.toByteArray().size > 65536 || socket?.send(text) != true) finish("error")
@@ -136,6 +161,8 @@ class AgentsDockVoiceSocketModule : Module() {
       if (active !== this) return
       active = null
       main.removeCallbacks(endAfterDrain)
+      main.removeCallbacks(releaseCue)
+      releaseCue.run()
       AgentsDockVoiceService.stop(context, call)
       val ws = socket
       socket = null

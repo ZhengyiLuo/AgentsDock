@@ -1,4 +1,5 @@
 import ActivityKit
+import AVFoundation
 import Foundation
 import UIKit
 
@@ -11,6 +12,7 @@ final class VoiceActivityController {
   private var startedAt: Date?
   private var muted = false
   private var ended = false
+  private var cue: AVAudioPlayer?
 
   nonisolated init() {}
 
@@ -21,17 +23,18 @@ final class VoiceActivityController {
     }
   }
 
-  func received(_ message: String) {
-    guard !ended, startedAt == nil,
-          let frame = try? JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any],
-          frame["type"] as? String == "answer",
-          let sdp = frame["sdp"] as? String, !sdp.isEmpty else { return }
+  func callConnected() {
+    guard !ended, startedAt == nil else { return }
     startedAt = Date()
+    // WebRTC already owns the audio route. Do not switch to the speaker,
+    // request focus, or deactivate the headset session when the cue finishes.
+    cue = try? AVAudioPlayer(data: VoiceConnectionCue.wave)
+    cue?.play()
     presentIfNeeded()
   }
 
   func presentIfNeeded() {
-    // The answer may arrive while the phone is locked. ActivityKit can only
+    // Audio may connect while the phone is locked. ActivityKit can only
     // start this kind of indicator in the foreground.
     guard !ended, let startedAt, indicator == nil,
           UIApplication.shared.applicationState == .active,
@@ -52,6 +55,8 @@ final class VoiceActivityController {
 
   func end() {
     ended = true
+    cue?.stop()
+    cue = nil
     guard let indicator else { return }
     self.indicator = nil
     Task { await indicator.end(nil, dismissalPolicy: .immediate) }

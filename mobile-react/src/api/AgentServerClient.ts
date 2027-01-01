@@ -114,6 +114,15 @@ export interface CodeDiffResponse {
   truncated: boolean
 }
 
+export interface VoiceSettings {
+  selected: string
+  voices: Array<{ id: string; name: string }>
+}
+
+function validVoiceField(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && Array.from(value).length <= 128
+}
+
 export const CODE_DIFF_MAX_BYTES = 512 * 1024
 
 export class ServerError extends Error {
@@ -1245,6 +1254,28 @@ export class AgentServerClient {
     this.transportStops.add(stop)
     connect()
     return stop
+  }
+
+  voiceSettings(sessionId: string): Promise<VoiceSettings> {
+    return this.requestVoiceSettings(sessionId, {})
+  }
+
+  // This choice belongs to the chat's Codex account, not to a single call.
+  async selectVoice(sessionId: string, voice: string): Promise<VoiceSettings> {
+    if (!validVoiceField(voice)) throw new Error('Invalid Codex voice.')
+    return this.requestVoiceSettings(sessionId, { method: 'POST', body: JSON.stringify({ voice }) })
+  }
+
+  private async requestVoiceSettings(sessionId: string, init: RequestInit): Promise<VoiceSettings> {
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new Error('Invalid voice chat.')
+    if (!this.configuration.token) throw new Error('Voice requires an authenticated connection.')
+    const settings = await this.request<VoiceSettings>(`/api/sessions/${encodeURIComponent(sessionId)}/voice/settings`,
+      { ...init, redirect: 'error', credentials: 'omit' }, 30_000, false, 'native-control')
+    if (typeof settings?.selected !== 'string' || !Array.isArray(settings.voices) || !settings.voices.length
+      || !settings.voices.every(item => validVoiceField(item?.id) && validVoiceField(item?.name))) {
+      throw new Error('The server returned invalid voice settings.')
+    }
+    return settings
   }
 
   voiceSocket(sessionId: string, open = openVoiceSocket) {

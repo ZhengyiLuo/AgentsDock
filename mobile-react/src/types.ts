@@ -929,6 +929,8 @@ export interface Event {
   session_id: string
   type: string
   voice_role?: 'user' | 'assistant'
+  voice_call_id?: string
+  voice_item_id?: string
   ts: string
   run_id?: string | null
   forked?: boolean | null
@@ -1345,7 +1347,7 @@ export interface SideQuestionsCapability {
 }
 
 export interface HealthCapabilities {
-  codex_voice_v1?: { available?: boolean; version?: number }
+  codex_voice_v1?: { available?: boolean; version?: number; account_settings?: boolean }
   gemini_voice_v1?: { available?: boolean; version?: number }
   provider_accounts_v1?: { available?: boolean; version?: number; modes?: Partial<Record<Backend, string[]>> }
   claude_turn_followup_v1?: { available: boolean; version?: number }

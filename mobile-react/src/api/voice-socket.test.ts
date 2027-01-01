@@ -10,6 +10,7 @@ for (const protocol of [protocols[0], '', 'unrelated']) {
     let notify!: Parameters<SocketModule['addListener']>[1]
     const socket = openVoiceSocket('wss://server/api/sessions/example/voice/ws', protocols, {
       async open(owner, _, offered) { id = owner; assert.deepEqual(offered, protocols) },
+      async callConnected(owner) { assert.equal(owner, id); actions.push('cue'); throw new Error('audio unavailable') },
       async setMuted(owner, muted) { assert.equal(owner, id); actions.push(muted ? 'muted' : 'unmuted') },
       async send(owner, text) { assert.equal(owner, id); actions.push(text) },
       async close(owner) { assert.equal(owner, id); actions.push('closed') },
@@ -21,22 +22,27 @@ for (const protocol of [protocols[0], '', 'unrelated']) {
     socket.onClosed(() => actions.push('unregistered'))
     socket.onEndRequested = () => actions.push('end')
     notify({ id: 'other', state: 'open', protocol })
+    socket.callConnected?.()
     socket.setMuted?.(true)
     assert.deepEqual(actions, [])
     notify({ id, state: 'open', protocol })
     if (protocol === protocols[0]) {
       socket.send('start')
       notify({ id, state: 'message', data: 'answer' })
+      assert.deepEqual(actions, ['open', 'start', 'answer'])
+      socket.callConnected?.()
+      socket.callConnected?.()
       socket.setMuted?.(true)
       notify({ id: 'other', state: 'endRequested' })
       socket.setMuted?.(false)
       notify({ id, state: 'endRequested' })
       socket.send('stop')
       socket.close()
-      assert.deepEqual(actions, ['open', 'start', 'answer', 'muted', 'unmuted', 'end', 'stop', 'released', 'unregistered', 'closed'])
+      assert.deepEqual(actions, ['open', 'start', 'answer', 'cue', 'muted', 'unmuted', 'end', 'stop', 'released', 'unregistered', 'closed'])
     } else assert.deepEqual(actions, ['released', 'unregistered', 'closed', 'error'])
     socket.close()
     const closed = [...actions]
+    socket.callConnected?.()
     notify({ id, state: 'endRequested' })
     socket.setMuted?.(true)
     assert.deepEqual(actions, closed)

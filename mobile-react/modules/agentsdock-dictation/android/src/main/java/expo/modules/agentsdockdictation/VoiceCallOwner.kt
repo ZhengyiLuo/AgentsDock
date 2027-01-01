@@ -13,6 +13,13 @@ internal class VoiceCallOwner(private val finish: (String) -> Unit) {
   var muted = false
     private set
   var refresh: (() -> Unit)? = null
+  private var cuePending = true
+
+  fun takeConnectionCue(): Boolean {
+    if (current !== this || !cuePending) return false
+    cuePending = false
+    return true
+  }
 
   fun setMuted(value: Boolean) {
     if (current !== this || value == muted) return
@@ -33,6 +40,7 @@ internal class VoiceCallOwner(private val finish: (String) -> Unit) {
   }
 
   fun end(error: Boolean = false) {
+    cuePending = false
     if (current === this) finish(if (error) "error" else "closed")
   }
 

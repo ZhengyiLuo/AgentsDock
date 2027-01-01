@@ -30,6 +30,7 @@ fixture.app = create(set => ({
 fixture.appearance = create(set => ({ preference: 'system', error: null, setPreference: preference => set({ preference }) }))
 fixture.language = create(set => ({ preference: 'system', locale: 'en', error: null, setPreference: preference => set({ preference, locale: preference === 'zh-CN' ? 'zh-CN' : 'en' }) }))
 const icons = ['ArrowLeft', 'Calendar', 'Check', 'ChevronDown', 'ChevronLeft', 'Layers', 'ChevronRight', 'ChevronUp', 'Clock', 'Copy', 'Download', 'ExternalLink', 'KeyRound', 'Languages', 'MessageSquare', 'Minus', 'Monitor', 'Moon', 'Network', 'Plus', 'RefreshCw', 'Search', 'Server', 'Settings2', 'ShieldCheck', 'SquareTerminal', 'Sun', 'SunMoon']
+icons.push('Phone')
 const mocks = {
   '@react-native-async-storage/async-storage': `export default globalThis.__settingsFixture.preferenceStorage`,
   'react-native': `export const FlatList='List',ActivityIndicator='Spinner',Modal='Modal',Pressable='Button',ScrollView='Scroll',Switch='Switch',View='View'; export const Linking={openURL:async url=>{const f=globalThis.__settingsFixture;f.links.push(url);if(f.rejectedLinks.has(url))throw new Error('Unavailable')}}; export const Platform={get OS(){return globalThis.__settingsFixture.platform}}; export const StyleSheet={create:x=>x,hairlineWidth:1}; export const useWindowDimensions=()=>globalThis.__settingsFixture.screen??({width:402,height:874}); export const useColorScheme=()=> 'light';`,

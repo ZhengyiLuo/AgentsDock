@@ -15,8 +15,10 @@ const store = create(() => ({}))
 const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyboardDismisses: 0, alerts: [], reads: [], sends: [], routeReads: [], revokes: [], skips: [], width: 390, scheme: 'dark', client: { isValidated: true, validationRevision: 1 } }
 globalThis.__teamComposerFixture = fixture
 const mocks = {
-  '../api/voice-call': `export function startVoiceCall(_client, chat, _profile, current, update) {
+  '@react-native-async-storage/async-storage': `const prefs = new Map(); export default {getItem: async k => prefs.get(k),setItem: async (k,v) => prefs.set(k,v)}`,
+  '../api/voice-call': `export function startVoiceCall(_client, chat, profile, current, update, _load, timing) {
     const f = globalThis.__teamComposerFixture
+    f.callProfile = profile; f.timing = timing
     f.callEnds = 0; f.owner = chat; f.callCurrent = current; f.callUpdate = update; f.callMutes = []
     update({ state: 'connected' })
     return { end() { f.callEnds++ }, mute(muted) { f.callMutes.push(muted) } }
@@ -1852,6 +1854,61 @@ for (const action of ['edit', 'send']) {
     } finally { await act(async () => renderer.unmount()) }
   })
 }
+
+test('the composer only reads account voices on request and rejects stale switches', async () => {
+  const reads = [], writes = []
+  const voices = [{id:'first',name:'First'}, {id:'second',name:'Second'}]
+  const session = {id:'chat',backend:'codex',codex_thread_id:'thread'}
+  reset({ sessions:[session], health: { ...health(), capabilities: { codex_voice_v1: { available: true, account_settings:true } } } })
+  fixture.client.voiceSettings = async id => { reads.push(id); return { selected:'first', voices } }
+  fixture.client.selectVoice = async (id, voice) => { writes.push([id,voice]); return { selected:voice, voices } }
+  const renderer = await render()
+  try {
+    await click(renderer, 'chat-runtime-menu')
+    assert.deepEqual(reads, [])
+    await click(renderer, 'agent-picker-voice')
+    assert.deepEqual(reads, ['chat'])
+    assert.equal(byID(renderer, 'agent-voice-first')[0].props.accessibilityState.selected, true)
+    await click(renderer, 'agent-voice-second')
+    assert.deepEqual(writes, [['chat','second']])
+    assert.equal(byID(renderer, 'agent-voice-second')[0].props.accessibilityState.selected, true)
+    const stale = byID(renderer, 'agent-voice-first')[0].props.onPress
+    await act(async () => store.setState({ sessions:[{ ...session, provider_account_id:'other' }] }))
+    await act(async () => stale())
+    assert.equal(writes.length, 1)
+    assert.equal(fixture.sends.length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('Gemini saves the chosen voice locally, and Live timings follow only the original call owner', async () => {
+  const session = {id:'chat',backend:'gemini',provider_connection:'custom',provider_account_id:'personal',
+    provider_connection_catalog:{configured:true,available:true,base_url:'https://generativelanguage.googleapis.com'}}
+  reset({ sessions:[session], health:{...health(),capabilities:{gemini_voice_v1:{available:true}}} })
+  const renderer = await render()
+  try {
+    await click(renderer, 'chat-runtime-menu')
+    await click(renderer, 'agent-picker-voice')
+    await click(renderer, 'agent-voice-Kore')
+    await click(renderer, 'agent-picker-close')
+    await click(renderer, 'chat-call')
+    assert.equal(fixture.callProfile.voice, 'Kore')
+    assert.equal(byID(renderer, 'chat-live-indicator').length, 1)
+    await act(async () => {
+      const clock = fixture.timing
+      clock.ready(); clock.microphone(); clock.server(); clock.offer(); clock.sent(); clock.answered(); clock.finish()
+    })
+    await click(renderer, 'chat-call-end')
+    await click(renderer, 'chat-runtime-menu')
+    await click(renderer, 'agent-picker-timing')
+    assert.match(texts(renderer), /Longest step/)
+    await click(renderer, 'agent-picker-back')
+    await act(async () => store.setState({ sessions:[{...session,provider_account_id:'work'}] }))
+    assert.equal(byID(renderer, 'agent-picker-timing').length, 0)
+    await click(renderer, 'agent-picker-voice')
+    assert.equal(byID(renderer, 'agent-voice-Fola')[0].props.accessibilityState.selected, true)
+    assert.equal(fixture.sends.length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
 
 test('a voice call survives foreground sync until the account changes', async () => {
   reset({ health: { ...health(), capabilities: { codex_voice_v1: { available: true, version: 1 } } } })

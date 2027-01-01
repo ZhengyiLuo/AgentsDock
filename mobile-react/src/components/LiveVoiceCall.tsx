@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Mic, MicOff, Phone, PhoneOff } from 'lucide-react-native'
 import { t } from '../i18n'
+import { voiceStages } from '../lib/voice-timing'
 import { useLiveVoiceCall } from '../store/liveVoiceCall'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
@@ -26,20 +27,27 @@ function CallControls({ prefix }: { prefix: string }) {
 function useStatus() {
   const connected = useLiveVoiceCall(state => state.connected)
   const muted = useLiveVoiceCall(state => state.muted)
-  return t(!connected ? 'Connecting…' : muted ? 'Muted' : 'Live')
+  const waiting = useLiveVoiceCall(state => state.timing?.waiting)
+  return t(!connected ? waiting ? voiceStages[waiting] : 'Connecting…' : muted ? 'Muted' : 'Live')
 }
 
 export function LiveVoicePanel() {
   const colors = usePalette()
   const active = useLiveVoiceCall(state => state.active)
   const captions = useLiveVoiceCall(state => state.captions)
+  const connected = useLiveVoiceCall(state => state.connected)
+  const muted = useLiveVoiceCall(state => state.muted)
   const status = useStatus()
   if (!active) return null
   return <View testID="chat-voice-panel" style={[styles.panel, { backgroundColor: colors.raised }]}>
     <View style={styles.copy}>
-      <Text accessibilityLiveRegion="polite" style={[typography.label, { color: colors.text }]}>
-        {active.provider + ' · ' + status}
-      </Text>
+      <View style={styles.status}>
+        {connected ? <View testID="chat-live-indicator" style={[styles.dot, { backgroundColor: muted ? colors.orange : colors.green }]} />
+          : <ActivityIndicator size="small" color={colors.blue} />}
+        <Text accessibilityLiveRegion="polite" style={[typography.body, styles.statusText, { color: colors.text }]}>
+          {active.provider + ' · ' + status}
+        </Text>
+      </View>
       {captions.filter(row => row.text || row.preview).slice(-2).map(row =>
         <Text key={row.id} numberOfLines={2} ellipsizeMode="head" style={{ color: colors.text }}>
           {t(row.role === 'user' ? 'You' : 'Assistant') + ' · ' + row.text + row.preview}
@@ -69,6 +77,9 @@ export function LiveVoiceBar({ visibleChat, openChat }: { visibleChat: string | 
 }
 
 const styles = StyleSheet.create({
+  status: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  statusText: { flexShrink: 1, fontWeight: '600' },
+  dot: { width: 9, height: 9, borderRadius: radius.round },
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },
   return: { flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: spacing.sm, gap: spacing.sm, flexDirection: 'row', alignItems: 'center' },
   title: { flexShrink: 1 },

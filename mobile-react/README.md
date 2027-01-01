@@ -110,6 +110,35 @@ embeds a WidgetKit extension with the host bundle identifier plus
 `.VoiceActivity`. The extension requires its own signing profile for device
 distribution. Regenerate the native project before testing.
 
+Tap the agent name in the composer and choose **Voice** to change voices.
+Codex reads and saves the account setting only on supported servers.
+Gemini saves a preference for that account on this device. The phone button
+still starts a call directly. A short chime and green dot indicate a connected
+audio session. Returning to the chat or reconnecting does not replay the cue.
+
+### Diagnosing a slow Live connection
+
+After connecting or seeing an error, tap the agent in the original chat,
+then **Live connection time**. The total is elapsed time from starting
+the attempt to WebRTC connecting or reporting a failure. The details
+identify the longest measured step. Only the latest attempt is held in
+memory. Timing data stays on the device and contains no speech or audio.
+
+| Step | What the client measures |
+| --- | --- |
+| Preparing Live | Loading local preferences and the WebRTC module |
+| Microphone access | Waiting for permission and acquiring the audio track |
+| Audio setup | Creating the peer connection and gathering local network candidates. The app can send the offer after 1.5 seconds of candidate gathering even if gathering is incomplete. |
+| Server connection | Opening the authenticated signaling socket, in parallel with audio setup |
+| Waiting for voice service | From sending the local offer to receiving a valid answer. This includes the network, AgentsServer setup and the provider's response. |
+| Connecting audio | Applying the answer and connecting WebRTC |
+
+Compare the total across repeated calls. Server connection and audio setup
+overlap, so adding the rows double-counts part of the wait. A slow service
+answer alone cannot distinguish network delay from server or provider work.
+The final audio measurement ends when WebRTC reports a connection, before
+the first spoken reply.
+
 Test on real devices by speaking, switching chats, locking the screen,
 muting and returning. Check both sides of the exchange in the original chat
 on a second device with the paired AgentsServer. Verify the indicator

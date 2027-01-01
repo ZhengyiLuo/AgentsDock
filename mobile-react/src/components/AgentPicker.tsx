@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Layers, RefreshCw } from 'lucide-react-native'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Phone, RefreshCw } from 'lucide-react-native'
 import { t } from '../i18n'
 import { runtimeOptionLabel } from '../lib/runtime-catalog'
 import type { RuntimeOption } from '../types'
@@ -74,13 +74,15 @@ function EffortControl({ effort, onSelect }: { effort: RuntimePicker; onSelect: 
   </View>
 }
 
-export function AgentPicker({ value, choices, onChange, onReload, models, effort, children, label, testID, style }: {
+export function AgentPicker({ value, choices, onChange, onReload, models, effort, voice, timing, children, label, testID, style }: {
   value: ChatBackendChoice
   choices: ChatBackendChoice[]
   onChange: (value: ChatBackendChoice) => void
   onReload?: () => void
   models?: ModelPicker
   effort?: RuntimePicker
+  voice?: ReactNode
+  timing?: { label: string; details: ReactNode } | null
   children: ReactNode
   label: string
   testID: string
@@ -88,7 +90,9 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
 }) {
   const colors = usePalette()
   const { width, height } = useWindowDimensions()
-  const [page, setPage] = useState<'summary' | 'models' | 'agents'>(models ? 'summary' : 'agents')
+  const [requestedPage, setPage] = useState<'summary' | 'models' | 'agents' | 'voice' | 'timing'>(models ? 'summary' : 'agents')
+  const page = (requestedPage === 'voice' && !voice) || (requestedPage === 'timing' && !timing)
+    || (requestedPage === 'agents' && models && !choices.length) ? 'summary' : requestedPage
   const [open, setOpen] = useState(false)
   const afterDismiss = useRef<(() => void) | null>(null)
   const close = () => { afterDismiss.current = null; setOpen(false) }
@@ -110,7 +114,8 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
     if (models && !models.choices.length) models.onRefresh(false)
   }
   const agent = chatBackendLabel(value)
-  const header = page === 'models' ? t('{agent} models', { agent }) : page === 'agents' ? t('Choose agent') : agent
+  const header = { summary: agent, models: t('{agent} models', { agent }), agents: t('Choose agent'),
+    voice: t('Voice'), timing: t('Live connection time') }[page]
   const canChangeAgent = models && page === 'summary' && choices.some(choice => choice !== value)
   const back = () => setPage('summary')
   const hasBack = !!models && page !== 'summary'
@@ -177,7 +182,7 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
               </Pressable>
             }}
           /> : <ScrollView key={page} style={styles.body} keyboardShouldPersistTaps="always" contentContainerStyle={styles.options}>
-            {models && page === 'summary' ? <>
+            {page === 'voice' ? open && voice : page === 'timing' ? timing?.details : models && page === 'summary' ? <>
               <Pressable testID="agent-picker-models" accessibilityRole="button" accessibilityLabel={t('Model')}
                 accessibilityValue={{ text: modelLabel }} onPress={() => setPage('models')}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
@@ -190,6 +195,18 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
               {effort ? <View style={[styles.topRule, { borderColor: colors.border }]}>
                 <EffortControl effort={effort} onSelect={next => choose(() => effort.onChange(next))} />
               </View> : null}
+              {voice ? <Pressable testID="agent-picker-voice" accessibilityRole="button" accessibilityLabel={t('Voice')}
+                onPress={() => setPage('voice')} style={({ pressed }) => [styles.row, styles.topRule, { borderColor: colors.border }, pressed && styles.pressed]}>
+                <Phone size={20} color={colors.muted} />
+                <Text style={[styles.name, { color: colors.text }]} localize>Voice</Text>
+                <ChevronRight size={18} color={colors.subtle} />
+              </Pressable> : null}
+              {timing ? <Pressable testID="agent-picker-timing" accessibilityRole="button"
+                onPress={() => setPage('timing')} style={({ pressed }) => [styles.row, styles.topRule, { borderColor: colors.border }, pressed && styles.pressed]}>
+                <Text style={[styles.name, { color: colors.text }]} localize>Live connection time</Text>
+                <Text style={[typography.body, { color: colors.muted }]}>{timing.label}</Text>
+                <ChevronRight size={18} color={colors.subtle} />
+              </Pressable> : null}
             </> : choices.map(choice => {
               const selected = value === choice
               return <Pressable key={choice} testID={`agent-choice-${choice}`} accessibilityRole="button"
@@ -201,7 +218,7 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
                 {selected ? <Check size={18} color={colors.blue} /> : null}
               </Pressable>
             })}
-            {page !== 'agents' || !models ? reload : null}
+            {page === 'summary' || !models ? reload : null}
           </ScrollView>}
         </SafeAreaView>
       </SafeAreaView>

@@ -3,6 +3,7 @@ import type { Backend, Health, RuntimeCatalog, Session } from '../types'
 export interface LiveVoiceProfile {
   label: string
   channel: string
+  voice?: string
   parse: (message: VoicePacket) => CaptionChange | undefined
 }
 

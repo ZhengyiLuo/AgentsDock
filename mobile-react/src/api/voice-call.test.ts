@@ -5,6 +5,7 @@ import { AgentServerClient, AgentServerClientDisposedError, AgentServerClientUnv
 import { liveVoiceProfile, type Caption } from '../lib/chat-voice'
 import { startVoiceCall, type CallUpdate } from './voice-call'
 import type { VoiceSocket } from './voice-socket'
+import { voiceStartup, type VoiceTiming } from '../lib/voice-timing'
 
 const token = 'fixture-🎙/录音'
 const profile = liveVoiceProfile({
@@ -15,6 +16,8 @@ const profile = liveVoiceProfile({
 class Socket implements VoiceSocket {
   protocol = 'agentsdock.voice.v1'
   readyState = 0
+  connectedCalls = 0
+  callConnected() { this.connectedCalls++ }
   sent: unknown[] = []
   onopen?: () => void
   onerror?: () => void
@@ -78,7 +81,7 @@ test('the validated client scopes voice to its lifetime and sends UTF-8 credenti
   assert.throws(() => voiceSocket('three'), AgentServerClientDisposedError)
 })
 
-async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}, voice = profile) {
+async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}, voice = profile, timing?: ReturnType<typeof voiceStartup>) {
   const { client, sockets, voiceSocket } = transport(t)
   client.markValidated()
   let current = true
@@ -116,7 +119,7 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
     mediaDevices: { async getUserMedia(request: unknown) { requests.push(request); await permission(); return media } },
     RTCPeerConnection: function () { return peer },
   } as unknown as typeof import('react-native-webrtc'))
-  const call = startVoiceCall({ voiceLifetimeSignal: client.voiceLifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC)
+  const call = startVoiceCall({ voiceLifetimeSignal: client.voiceLifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC, timing)
   t.after(() => call.end())
   await flush()
   assert.deepEqual(requests, [{ audio: true, video: false }])
@@ -142,6 +145,51 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
   return { client, sockets, updates, track, media, peer, channel, call, offer, released, changeAccount: () => { current = false } }
 }
 
+test('startup timing counts parallel work once and announces audio only on the first connection', async t => {
+  let ms = 0
+  const reports: VoiceTiming[] = []
+  const clock = voiceStartup(event => reports.push(event), () => ms)
+  ms = 15
+  const { peer, sockets, call, updates } = await fixture(t, async () => { ms += 50 }, profile, clock)
+  ms += 40
+  sockets[0].open()
+  assert.equal(reports.at(-1)?.waiting, 'offer')
+  ms += 60
+  peer.iceGatheringState = 'complete'
+  peer.onicegatheringstatechange?.()
+  assert.equal(reports.at(-1)?.waiting, 'answer')
+  ms += 820
+  sockets[0].receive({ type: 'answer', sdp: 'remote' })
+  assert.equal(reports.at(-1)?.waiting, 'media')
+  ms += 70
+  peer.connectionState = 'connected'
+  peer.onconnectionstatechange?.()
+  const last = reports.at(-1)
+  assert.deepEqual(last, {
+    total: 1055, slowest: 'answer', waiting: undefined,
+    durations: { setup: 15, microphone: 50, server: 40, offer: 100, answer: 820, media: 70 },
+  })
+  ms += 9000
+  peer.onconnectionstatechange?.()
+  assert.equal(sockets[0].connectedCalls, 1)
+  assert.deepEqual(updates, [{ state: 'connected' }])
+  call.end()
+  assert.equal(reports.at(-1), last)
+})
+
+test('failed connection retains the measured wait without sounding the connected cue', async t => {
+  let ms = 0
+  const reports: VoiceTiming[] = []
+  const { offer } = await fixture(t, undefined, profile, voiceStartup(r => reports.push(r), () => ms))
+  const socket = await offer()
+  ms += 4800
+  socket.onerror?.()
+  assert.equal(socket.connectedCalls, 0)
+  assert.equal(reports.at(-1)?.slowest, 'answer')
+  assert.equal(reports.at(-1)?.durations.answer, 4800)
+  assert.equal(reports.at(-1)?.waiting, undefined)
+})
+
 test('ICE gathering overlaps signaling without sending before the socket is authenticated', async t => {
   const { sockets, peer } = await fixture(t)
   const socket = sockets[0]
@@ -166,6 +214,42 @@ test('a 1s signaling handshake overlaps the 1.5s ICE fallback instead of adding 
   assert.deepEqual(socket.sent, [])
   t.mock.timers.tick(1)
   assert.deepEqual(socket.sent, [{ type: 'start', sdp: 'offer' }])
+})
+
+test('Gemini includes the chosen voice once in the initial offer', async t => {
+  const { peer, sockets } = await fixture(t, undefined, { ...profile, voice: 'Kore' })
+  const socket = sockets[0]
+  socket.open()
+  peer.iceGatheringState = 'complete'
+  peer.onicegatheringstatechange?.()
+  peer.onicegatheringstatechange?.()
+  assert.deepEqual(socket.sent, [{ type: 'start', sdp: 'offer', voice: 'Kore' }])
+})
+
+test('unrecognized preferences and Codex calls omit the optional voice field', async t => {
+  const codex = liveVoiceProfile({ backend: 'codex' },
+    { ok: true, capabilities: { codex_voice_v1: { available: true } } })!
+  for (const option of [{ ...profile, voice: 'Unknown' }, { ...codex, voice: 'Kore' }]) {
+    const { offer, call } = await fixture(t, undefined, option)
+    const socket = await offer()
+    assert.equal('voice' in (socket.sent[0] as object), false)
+    call.end()
+  }
+})
+
+test('a premature or late connection event cannot start system call controls', async t => {
+  const { peer, offer, call, updates } = await fixture(t)
+  const socket = await offer()
+  peer.connectionState = 'connected'
+  peer.onconnectionstatechange?.()
+  assert.equal(socket.connectedCalls, 0)
+  assert.deepEqual(updates, [])
+  socket.receive({ type: 'answer', sdp: 'answer' })
+  await flush()
+  call.end()
+  peer.onconnectionstatechange?.()
+  assert.equal(socket.connectedCalls, 0)
+  assert.deepEqual(updates.map(event => event.state), ['ended'])
 })
 
 test('Codex joins the selected chat, consumes each caption once and releases the mic on disconnect', async t => {
@@ -199,8 +283,10 @@ test('Gemini negotiates audio only, applies the answer, toggles the mic and send
   socket.receive({ type: 'answer', sdp: 'accepted' })
   await flush()
   assert.deepEqual(peer.remote, [{ type: 'answer', sdp: 'accepted' }])
+  assert.equal(socket.connectedCalls, 0)
   peer.connectionState = 'connected'
   peer.onconnectionstatechange?.()
+  assert.equal(socket.connectedCalls, 1)
   assert.deepEqual(updates, [{ state: 'connected' }])
   call.mute(true)
   assert.equal(track.enabled, false)

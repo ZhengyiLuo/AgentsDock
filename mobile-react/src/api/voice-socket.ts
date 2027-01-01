@@ -7,6 +7,7 @@ interface SocketEvent {
 
 export interface SocketModule {
   open(id: string, url: string, protocols: string[]): Promise<void>
+  callConnected?(id: string): Promise<void>
   setMuted?(id: string, muted: boolean): Promise<void>
   send(id: string, text: string): Promise<void>
   close(id: string): Promise<void>
@@ -22,6 +23,7 @@ export interface VoiceSocket {
   onEndRequested?: () => void
   onerror?: () => void
   onClosed(callback: () => void): void
+  callConnected?(): void
   setMuted?(muted: boolean): void
   send(text: string): void
   close(): void
@@ -36,10 +38,18 @@ export function openVoiceSocket(url: string, protocols: string[], native: Socket
 ): VoiceSocket {
   const id = 'voice-' + Date.now() + '-' + (++sequence)
   let unregister: (() => void) | undefined
+  let announced = false
   const socket: VoiceSocket = {
     readyState: 0,
     protocol: '',
     onClosed(callback) { unregister = callback },
+    callConnected() {
+      // ICE may reconnect after a network change. Announce only the first
+      // successful media connection owned by this socket.
+      if (announced || socket.readyState !== 1) return
+      announced = true
+      void native.callConnected?.(id).catch(() => {})
+    },
     setMuted(muted) {
       if (socket.readyState === 1) void native.setMuted?.(id, muted).catch(() => {})
     },

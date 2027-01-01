@@ -14,6 +14,29 @@ class VoiceCallOwnerTest {
     assertEquals("com.zhengyiluo.ZenithDock://voice", voiceReturnUrl("com.zhengyiluo.agentsdock"))
   }
 
+  @Test fun connectedCueIsOncePerCurrentCallAndNeverDuringEndDrain() {
+    val first = VoiceCallOwner {}
+    assertFalse(first.takeConnectionCue())
+    first.acquire()
+    assertTrue(first.takeConnectionCue())
+    assertFalse(first.takeConnectionCue())
+    first.release()
+
+    val ending = VoiceCallOwner {}
+    ending.acquire()
+    ending.end()
+    assertFalse(ending.takeConnectionCue())
+    ending.release()
+
+    val replaced = VoiceCallOwner {}
+    replaced.acquire()
+    replaced.release()
+    val next = VoiceCallOwner {}
+    next.acquire()
+    assertFalse(replaced.takeConnectionCue())
+    assertTrue(next.takeConnectionCue())
+  }
+
   @Test fun oldEndAndTeardownDoNotReachReplacement() {
     val states = mutableListOf<String>()
     val first = VoiceCallOwner { states.add("first:$it") }

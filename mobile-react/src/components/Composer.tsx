@@ -942,6 +942,8 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     label={`Chat agent options for ${providerName}`}
     value={providerChoice}
     choices={backendChoices}
+    voice={voice.settings}
+    timing={voice.timing}
     effort={effortChoices.length ? {
       value: effort ?? '',
       choices: effortChoices,

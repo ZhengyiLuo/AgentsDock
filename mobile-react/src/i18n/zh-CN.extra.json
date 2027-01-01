@@ -585,5 +585,21 @@
   "Workspace full": "工作区已满",
   "Swipe across messages to switch chats": "在消息上左右滑动即可切换聊天",
   "Previous chat": "上一个聊天",
-  "Next chat": "下一个聊天"
+  "Next chat": "下一个聊天",
+  "Voice": "语音",
+  "Start Live with {provider}": "与 {provider} 开始实时通话",
+  "Voice settings unavailable.": "语音设置暂时不可用。",
+  "Applies to this Codex account.": "适用于此 Codex 帐号。",
+  "Saved for this Gemini account on this device.": "仅在本设备上为此 Gemini 帐号保存。",
+  "Preparing Live": "正在准备实时语音",
+  "Microphone access": "麦克风访问",
+  "Server connection": "连接服务器",
+  "Audio setup": "音频设置",
+  "Waiting for voice service": "等待语音服务响应",
+  "Connecting audio": "连接音频",
+  "Live connection time": "实时语音连接用时",
+  "Longest step · {step}": "耗时最长的步骤 · {step}",
+  "Server connection and audio setup run at the same time.": "连接服务器和设置音频同时进行。",
+  "{value} ms": "{value} 毫秒",
+  "{value} s": "{value} 秒"
 }

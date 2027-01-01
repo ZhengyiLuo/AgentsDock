@@ -1,5 +1,11 @@
 # Public development log
 
+## Unreleased — Live call feedback, startup timing and voice selection
+
+- Live shows the current connection step. A short cue plays once when audio connects, and the iPhone Live Activity starts at that point. The mute and hangup controls remain separate from the running chat's Stop action.
+- Tap the agent in the composer to change a supported Codex account's voice or a Gemini voice on this device. Open **Live connection time** to see the longest step in the most recent attempt. The [mobile guide](../mobile-react/README.md#diagnosing-a-slow-live-connection) explains how to interpret the measurements.
+- A simulator test with controlled delays identified the slowest step, requested one cue per connected call and none after early cancellation. A separate server test used a simulated provider to check Codex account preferences. Headphone routing, background audio and provider latency on a physical phone remain unverified.
+
 ## Unreleased — Choose a mobile chat model and reasoning effort
 
 - Tap the agent in the composer to see the current model and its effort levels. Tap the model name to browse alternatives. Server default follows future changes, while a named option pins it for this chat.

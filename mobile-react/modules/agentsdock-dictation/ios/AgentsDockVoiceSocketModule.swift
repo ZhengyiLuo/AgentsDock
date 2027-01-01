@@ -18,6 +18,12 @@ public final class AgentsDockVoiceSocketModule: Module, @unchecked Sendable {
       if self.current?.id == id { self.current?.send(text) }
     }.runOnQueue(.main)
 
+    AsyncFunction("callConnected") { (id: String) in
+      MainActor.assumeIsolated {
+        if self.current?.id == id { self.current?.activity.callConnected() }
+      }
+    }.runOnQueue(.main)
+
     AsyncFunction("setMuted") { (id: String, muted: Bool) in
       MainActor.assumeIsolated {
         if self.current?.id == id { self.current?.activity.setMuted(muted) }
@@ -118,7 +124,6 @@ private final class VoiceSocket: NSObject, URLSessionWebSocketDelegate, @uncheck
       DispatchQueue.main.async { [weak self] in
         guard let self, self.connected else { return }
         guard case .success(.string(let text)) = result else { return self.end(error: true) }
-        self.activity.received(text)
         self.emit("message", text)
         self.receive()
       }
