@@ -1,3 +1,4 @@
+import { useAccountCatalog } from '../lib/account-catalog'
 // Localized display strings use semantic catalog keys.
 import { t } from '@shared/i18n'
 import { useLocale } from '../lib/i18n'
@@ -24,7 +25,7 @@ export function ScheduledJobsPopover({ session }: { session: Session }) {
   useLocale()
   const allJobs = useAppStore(state => state.jobs)
   const health = useAppStore(state => state.health)
-  const runtimeCatalog = useAppStore(state => state.runtimeCatalog)
+  const runtimeCatalog = useAccountCatalog(session.provider_account_id)
   const events = useAppStore(state => state.snapshots[session.id]?.events ?? EMPTY_EVENTS)
   const sessionActive = useAppStore(state => state.activeSessionIds.has(session.id))
   const activeRunId = useAppStore(state => {

@@ -341,13 +341,14 @@ export const NEW_CHAT_DEFAULTS_PREFERENCE_KEY = 'newChatDefaults:v1'
 const DIRECT_CHAT_PLACEHOLDER_PREFERENCE_PREFIX = 'directChatPlaceholder:v1:'
 
 type NewChatPermissionDefaults = Pick<CreateSessionInput, 'claude_permission_mode' | 'cursor_permission_mode' | 'opencode_permission_mode' | 'gemini_permission_mode' | 'codex_approval_policy' | 'codex_sandbox_mode' | 'codex_permission_profile' | 'codex_approvals_reviewer'>
-type NewChatDefaultsInput = Pick<CreateSessionInput, 'folder' | 'cwd' | 'backend' | 'codex_provider' | 'provider_connection' | 'model' | 'effort' | 'system_prompt' | 'subagent_limit'> & NewChatPermissionDefaults
+type NewChatDefaultsInput = Pick<CreateSessionInput, 'folder' | 'cwd' | 'backend' | 'provider_account_id' | 'codex_provider' | 'provider_connection' | 'model' | 'effort' | 'system_prompt' | 'subagent_limit'> & NewChatPermissionDefaults
 
 export interface NewChatDefaults extends NewChatPermissionDefaults {
   version: 1
   folder: string
   cwd: string
   backend: Backend
+  provider_account_id?: string | null
   codex_provider?: CreateSessionInput['codex_provider']
   provider_connection?: CreateSessionInput['provider_connection']
   model: string | null
@@ -377,6 +378,7 @@ function normalizedNewChatDefaults(input: NewChatDefaultsInput): NewChatDefaults
     folder: input.folder.trim() || 'General',
     cwd: input.cwd.trim(),
     backend: input.backend,
+    ...(input.provider_account_id ? { provider_account_id: input.provider_account_id } : {}),
     ...(input.backend === 'codex' && input.codex_provider === 'custom' ? { codex_provider: 'custom' as const } : {}),
     ...(input.provider_connection === 'custom' ? { provider_connection: 'custom' as const } : {}),
     model: input.model?.trim() || null,
@@ -393,6 +395,7 @@ function parseNewChatDefaults(value: unknown): NewChatDefaults | null {
   if (
     candidate.version !== 1
     || !['claude', 'codex', 'cursor', 'opencode', 'gemini'].includes(String(candidate.backend))
+    || candidate.provider_account_id != null && !/^[a-f0-9]{32}$/.test(candidate.provider_account_id)
     || candidate.codex_provider !== undefined && !['default', 'custom'].includes(candidate.codex_provider)
     || candidate.provider_connection !== undefined && !['default', 'custom'].includes(candidate.provider_connection)
     || typeof candidate.folder !== 'string'
@@ -437,6 +440,7 @@ function sessionNewChatDefaults(session: Session, defaultCwd: string): NewChatDe
     folder: session.folder || 'General',
     cwd: session.cwd || defaultCwd,
     backend: session.backend,
+    provider_account_id: session.provider_account_id,
     codex_provider: session.codex_provider,
     provider_connection: session.provider_connection,
     model: session.model,
@@ -474,6 +478,7 @@ function directChatPlaceholderFingerprint(session: Session): string {
     folder: session.folder?.trim() || 'General',
     cwd: session.cwd?.trim() || '',
     backend: session.backend,
+    ...(session.provider_account_id ? { providerAccountId: session.provider_account_id } : {}),
     ...(session.provider_connection === 'custom' ? { providerConnection: 'custom' } : {}),
     ...(session.backend === 'codex' && (session.provider_connection === 'custom' ? 'custom' : session.codex_provider) === 'custom' ? { codexProvider: 'custom' } : {}),
     model: session.model?.trim() || null,
@@ -2467,6 +2472,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         folder: defaults.folder,
         cwd: defaults.cwd,
         backend: defaults.backend,
+        ...(defaults.provider_account_id ? { provider_account_id: defaults.provider_account_id } : {}),
         ...(defaults.codex_provider === 'custom' ? { codex_provider: 'custom' as const } : {}),
         ...(defaults.provider_connection === 'custom' ? { provider_connection: 'custom' as const } : {}),
         model: defaults.model,
@@ -5475,6 +5481,7 @@ function normalizeSessionPatch(patch: Partial<Session> & { gemini_connect_api?: 
   folder: patch.folder ?? undefined,
   cwd: patch.cwd ?? undefined,
   backend: patch.backend,
+  provider_account_id: patch.provider_account_id,
   codex_provider: patch.codex_provider,
   provider_connection: patch.provider_connection,
   model: patch.model,

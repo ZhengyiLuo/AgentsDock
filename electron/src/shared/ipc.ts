@@ -436,6 +436,10 @@ export interface AgentsDockAPI {
     request(scope: CodexServerSettingsScope, backend: import('./provider-connections').ConnectionBackend,
       action: import('./provider-connections').ConnectionAction, input?: import('./provider-connections').ProviderConnectionRequest): Promise<import('./provider-connections').ProviderConnectionReply>
   }
+  namedProviderAccounts?: {
+    manage(scope: CodexServerSettingsScope, action: import('./named-provider-accounts').AccountAction): Promise<import('./named-provider-accounts').AccountResult>
+    catalog(scope: CodexServerSettingsScope, id: string, refresh?: boolean): Promise<RuntimeCatalog>
+  }
   providerAccounts?: {
     read(scope: CodexServerSettingsScope, backend: import('./provider-connections').CLIAccountBackend): Promise<import('./provider-connections').CLIAccountMetadata>
   }

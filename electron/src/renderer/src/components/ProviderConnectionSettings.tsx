@@ -11,7 +11,7 @@ import './ProviderConnectionSettings.css'
 import { CustomModelSettings } from './CustomModelSettings'
 import { EndpointMenu } from './EndpointMenu'
 
-type Props = { connected: boolean; profileId: string | null; profileGeneration: number; expanded?: boolean; onStatus?: (value: boolean) => void }
+type Props = { providerAccountId?: string; connected: boolean; profileId: string | null; profileGeneration: number; expanded?: boolean; onStatus?: (value: boolean) => void }
 type Failure = ConnectionResult | 'update' | 'admin' | 'stale' | 'invalid' | 'failed' | 'modelSetupUpdate'
 function failure(reason: unknown): Failure {
   const code = reason instanceof Error ? reason.message : ''
@@ -24,6 +24,7 @@ function failure(reason: unknown): Failure {
 export function ProviderConnectionSettings({ backend, ...props }: Props & { backend: ConnectionBackend }) {
   useLocale()
   const id = useId()
+  const draftProfile = props.providerAccountId ? JSON.stringify([props.profileId, props.providerAccountId]) : props.profileId
   const [saved, setSaved] = useState<ProviderConnectionConfiguration | null>(null)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
@@ -46,13 +47,13 @@ export function ProviderConnectionSettings({ backend, ...props }: Props & { back
     const next = { baseURL, model: '', protocol, authHeader, ...change }
     setBaseURL(next.baseURL); setProtocol(next.protocol); setAuthHeader(next.authHeader)
     setError(null)
-    queueEndpointDraft(props.profileId, backend, next)
+    queueEndpointDraft(draftProfile, backend, next)
   }
   useEffect(() => {
-    const flush = () => flushEndpointDraft(props.profileId, backend)
+    const flush = () => flushEndpointDraft(draftProfile, backend)
     window.addEventListener('pagehide', flush)
     return () => { window.removeEventListener('pagehide', flush); flush() }
-  }, [props.profileId, backend])
+  }, [draftProfile, backend])
   function owns(n: number, scope: CodexServerSettingsScope) {
     return serial.current === n && scopeRef.current.connected && scopeRef.current.profileId === scope.profileId
       && scopeRef.current.profileGeneration === scope.profileGeneration
@@ -62,7 +63,7 @@ export function ProviderConnectionSettings({ backend, ...props }: Props & { back
     clearKey(); setSaved(null); setOpen(false); setError(null)
     setBaseURL(''); setBusy(false)
     if (!props.connected || !props.profileId) return
-    const scope = { profileId: props.profileId, profileGeneration: props.profileGeneration }
+    const scope = { profileId: props.profileId, profileGeneration: props.profileGeneration, providerAccountId: props.providerAccountId }
     const request = window.agentsDock.providerConnections?.request
     if (!request) { setError('update'); return }
     setBusy(true)
@@ -71,11 +72,11 @@ export function ProviderConnectionSettings({ backend, ...props }: Props & { back
     }).catch(reason => { if (owns(n, scope)) setError(failure(reason)) })
       .finally(() => { if (owns(n, scope)) setBusy(false) })
     return () => { serial.current++; if (key.current) key.current.value = '' }
-  }, [backend, props.connected, props.profileId, props.profileGeneration, reload])
+  }, [backend, props.connected, props.profileId, props.profileGeneration, props.providerAccountId, reload])
 
   function configure() {
     clearKey(); setError(null)
-    const draft = readEndpointDraft(props.profileId, backend)
+    const draft = readEndpointDraft(draftProfile, backend)
     setBaseURL(backend === 'cursor' ? 'https://api2.cursor.sh' : draft?.baseURL ?? saved?.base_url ?? (backend === 'claude' ? 'https://api.anthropic.com' : ''))
     setProtocol(backend === 'cursor' ? 'cursor' : backend === 'claude' ? 'anthropic' : draft?.protocol ?? saved?.protocol ?? 'chat_completions')
     setAuthHeader(backend === 'cursor' ? 'bearer' : draft?.authHeader ?? saved?.auth_header ?? (backend === 'claude' ? 'x-api-key' : 'bearer')); setOpen(true)
@@ -89,7 +90,7 @@ export function ProviderConnectionSettings({ backend, ...props }: Props & { back
     const request = window.agentsDock.providerConnections?.request
     if (!request) { setError('update'); return }
     const n = ++serial.current
-    const scope = { profileId: props.profileId, profileGeneration: props.profileGeneration }
+    const scope = { profileId: props.profileId, profileGeneration: props.profileGeneration, providerAccountId: props.providerAccountId }
     setBusy(true); setError(null)
     const input = action === 'save' ? { base_url: baseURL, model: null, protocol, auth_header: authHeader,
       api_key: key.current?.value ?? '', expected_revision: saved.revision } : { expected_revision: saved.revision }
@@ -128,7 +129,7 @@ export function ProviderConnectionSettings({ backend, ...props }: Props & { back
         {busy ? t('connections.working') : verified ? t('connections.verified')
           : open ? t('connections.draft') : unavailable ? t('connections.unavailable') : saved?.last_result === 'model_required' ? t('connections.pendingModel') : saved?.configured ? t('connections.saved') : t('connections.empty')}
       </small>
-      <CustomModelSettings backend={backend} active={props.expanded === true && !open && !busy && props.connected && saved?.configured === true}
+      <CustomModelSettings providerAccountId={props.providerAccountId} backend={backend} active={props.expanded === true && !open && !busy && props.connected && saved?.configured === true}
         verifyOnSelect={pendingVerification} baseURL={backend === 'cursor' ? null : saved?.base_url} onSaved={() => setReload(n => n + 1)} />
       {error && <small role="alert" className={error === 'update' ? '' : 'codex-auth-settings-error'}>{t(backend === 'cursor' && error === 'connection_failed' ? 'connections.cursorCheckFailed' : `connections.error.${error}`)}</small>}
       {!error && !open && saved?.last_result && !['verified', 'model_required'].includes(saved.last_result) && <small role="alert" className="codex-auth-settings-error">{t(`connections.error.${saved.last_result}`)}</small>}
@@ -162,7 +163,7 @@ export function ProviderConnectionSettings({ backend, ...props }: Props & { back
         {backend !== 'cursor' && <small>{t('connections.chooseModelLater')}</small>}
         <div className="codex-auth-settings-actions">
           <button type="submit" className="primary-button" disabled={!editable || !hasKey || !baseURL.trim()}>{t('connections.save')}</button>
-          <button type="button" className="quiet-button" disabled={busy} onClick={() => { flushEndpointDraft(props.profileId, backend); clearKey(); setOpen(false); setError(null) }}>{t('connections.cancel')}</button>
+          <button type="button" className="quiet-button" disabled={busy} onClick={() => { flushEndpointDraft(draftProfile, backend); clearKey(); setOpen(false); setError(null) }}>{t('connections.cancel')}</button>
         </div>
       </form>}
     </div>

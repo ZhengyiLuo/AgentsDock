@@ -41,20 +41,22 @@ export function formatDuration(seconds?: number | null): string {
 }
 
 export function runtimeLabel(session: Session, catalog?: RuntimeCatalog | null): string {
-  const backend = runtimeBackendCatalogFor(catalog, session.backend, (session.provider_connection === 'custom' ? 'custom' : session.codex_provider), (session.provider_connection_catalog ?? session.codex_provider_catalog))
+  const scoped = session.provider_account_id && catalog?.provider_account_id !== session.provider_account_id ? null : catalog
+  const backend = runtimeBackendCatalogFor(scoped, session.backend, (session.provider_connection === 'custom' ? 'custom' : session.codex_provider), (session.provider_connection_catalog ?? session.codex_provider_catalog))
   const custom = session.backend === 'codex' && (session.provider_connection === 'custom' ? 'custom' : session.codex_provider) === 'custom'
   const model = session.model?.trim()
   const effort = session.backend === 'cursor' || session.backend === 'opencode' ? '' : session.effort?.trim()
   const modelLabel = model
     ? backend?.models.find(option => option.value === model)?.label ?? model
     : backend?.models.find(option => option.value === (backend.default_model ?? ''))?.label ?? (backend?.default_model?.trim() || (custom ? t('codexProvider.chooseModel') : session.backend === 'claude' ? 'Sonnet' : session.backend === 'codex' ? 'GPT' : session.backend === 'opencode' ? t('opencode.defaultModel') : 'Auto'))
-  const supportedEfforts = custom ? runtimeEffortOptions(catalog, session.backend, session.model, null, (session.provider_connection === 'custom' ? 'custom' : session.codex_provider), (session.provider_connection_catalog ?? session.codex_provider_catalog)) : null
+  const supportedEfforts = custom ? runtimeEffortOptions(scoped, session.backend, session.model, null, (session.provider_connection === 'custom' ? 'custom' : session.codex_provider), (session.provider_connection_catalog ?? session.codex_provider_catalog)) : null
   const effortLabel = session.backend === 'cursor' || session.backend === 'opencode'
     ? null
     : effort
       ? supportedEfforts ? supportedEfforts.find(option => option.value === effort)?.label : backend?.efforts.find(option => option.value === effort)?.label ?? effort
       : custom ? null : backend?.default_effort
-  return [modelLabel, effortLabel].filter(Boolean).join(' · ')
+  const accountName = session.provider_account_id ? catalog?.provider_accounts?.find(account => account.id === session.provider_account_id)?.name : null
+  return [accountName, modelLabel, effortLabel].filter(Boolean).join(' · ')
 }
 
 export function shortId(value?: string | null): string {

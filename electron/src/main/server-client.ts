@@ -1,3 +1,4 @@
+import { accountPath, parseAccountResult, providerAccountId, type AccountAction, type AccountResult } from '../shared/named-provider-accounts'
 import { parseWorkspaceSnapshot, type WorkspaceSnapshot, type WorkspaceDocument } from '../shared/workspace-layout'
 import { createReadStream, openAsBlob } from 'node:fs'
 import NativeWebSocket from 'ws'
@@ -897,12 +898,12 @@ export class AgentServerClient {
   codexServerSubagents(): Promise<CodexSubagentsConfiguration> {
     return this.privilegedNativeRequest('/api/admin/codex/subagents')
   }
-  async providerConnectionRequest(backend: ConnectionBackend, action: ConnectionAction, input?: ProviderConnectionRequest): Promise<ProviderConnectionReply> {
+  async providerConnectionRequest(backend: ConnectionBackend, action: ConnectionAction, input?: ProviderConnectionRequest, id?: string): Promise<ProviderConnectionReply> {
     const checked = connectionRequest(backend, action, input)
     const path = `/api/admin/provider-connections/${connectionBackend(backend)}${action === 'check' ? '/check' : ''}`
     const method = { get: 'GET', save: 'PUT', check: 'POST', forget: 'DELETE' }[action]
     try {
-      return parseConnectionReply(backend, action, await this.privilegedNativeRequest(path, {
+      return parseConnectionReply(backend, action, await this.privilegedNativeRequest(accountPath(path, id), {
         method, ...(checked ? { body: JSON.stringify(checked) } : {})
       }, 35_000, 200, 8192))
     } catch (error) {
@@ -914,52 +915,73 @@ export class AgentServerClient {
       throw new Error('PROVIDER_CONNECTION_FAILED')
     }
   }
-  codexProvider(): Promise<CodexProviderConfiguration> {
-    return this.codexProviderRequest('/api/admin/codex/provider', {}, parseCodexProviderConfiguration)
+  codexProvider(id?: string): Promise<CodexProviderConfiguration> {
+    return this.codexProviderRequest(accountPath('/api/admin/codex/provider', id), {}, parseCodexProviderConfiguration)
+  }
+  async manageNamedProviderAccount(action: AccountAction): Promise<AccountResult> {
+    const base = '/api/admin/provider-accounts'
+    if (action.action === 'create') {
+      if (!['codex', 'claude', 'cursor', 'opencode', 'gemini'].includes(action.backend)
+        || !['native', 'custom'].includes(action.mode) || typeof action.name !== 'string'
+        || !action.name.trim() || action.name.length > 120 || /[\x00-\x1f\x7f]/.test(action.name)) throw new Error('Invalid provider account.')
+      return parseAccountResult(await this.privilegedNativeRequest(base, { method: 'POST', body: JSON.stringify({
+        name: action.name.trim(), backend: action.backend, mode: action.mode
+      }) }, 15_000, 201, 16_384))
+    }
+    if (!['read', 'delete'].includes(action.action)) throw new Error('Invalid provider account action.')
+    const id = providerAccountId(action.id)
+    if (action.action === 'delete') {
+      await this.privilegedNativeRequest(base + '/' + id, { method: 'DELETE' }, 15_000, 200, 8192)
+      return {}
+    }
+    return parseAccountResult(await this.privilegedNativeRequest(base + '/by-id/' + id, {}, 15_000, 200, 16_384), id)
+  }
+  namedProviderCatalog(id: string, refresh: boolean): Promise<RuntimeCatalog> {
+    return this.get('/api/provider-accounts/' + providerAccountId(id) + '/catalog?refresh=' + (refresh === true ? 'true' : 'false'))
   }
   async providerAccount(backend: CLIAccountBackend) {
     const checked = cliAccountBackend(backend)
     return parseCLIAccount(checked, await this.privilegedNativeRequest(`/api/admin/provider-accounts/${checked}`, {}, 15_000, 200, 8192))
   }
-  async customModels(backend: CustomModelBackend, input?: CustomModelInput, sessionId?: string) {
+  async customModels(backend: CustomModelBackend, input?: CustomModelInput, sessionId?: string, id?: string) {
     const checked = customModelBackend(backend)
     if (sessionId !== undefined && (input || typeof sessionId !== 'string' || !sessionId || sessionId.length > 256)) throw new Error('CUSTOM_MODELS_INVALID')
     const body = input ? customModelInput(checked, input) : undefined
     const path = `/api/admin/provider-models/${checked}${sessionId ? `?${new URLSearchParams({ session_id: sessionId })}` : ''}`
-    return parseCustomModels(checked, await this.privilegedNativeRequest(path, body ? { method: 'PUT', body: JSON.stringify(body) } : {}, 30_000, 200, 512 * 1024), !body)
+    return parseCustomModels(checked, await this.privilegedNativeRequest(accountPath(path, id), body ? { method: 'PUT', body: JSON.stringify(body) } : {}, 30_000, 200, 512 * 1024), !body)
   }
-  async checkCustomModel(backend: CustomModelBackend, input: CustomModelInput) {
+  async checkCustomModel(backend: CustomModelBackend, input: CustomModelInput, id?: string) {
     const checked = customModelBackend(backend), body = customModelInput(checked, input)
-    const result = parseCustomModelCheck(checked, await this.privilegedNativeRequest(`/api/admin/provider-models/${checked}/check`,
+    const result = parseCustomModelCheck(checked, await this.privilegedNativeRequest(accountPath(`/api/admin/provider-models/${checked}/check`, id),
       { method: 'POST', body: JSON.stringify(body) }, 30_000, 200, 8192))
     if (result.model !== body.model || result.revision !== body.expected_revision) throw new Error('CUSTOM_MODELS_INVALID')
     return result
   }
-  codexProviderModels(sessionId?: string): Promise<CodexProviderModels> {
+  codexProviderModels(sessionId?: string, id?: string): Promise<CodexProviderModels> {
     if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId || sessionId.length > 256)) throw new Error('CODEX_PROVIDER_INVALID')
     const query = sessionId ? `?${new URLSearchParams({ session_id: sessionId })}` : ''
-    return this.codexProviderRequest(`/api/admin/codex/provider/models${query}`, {}, parseCodexProviderModels, 30_000, 2 * 1024 * 1024)
+    return this.codexProviderRequest(accountPath(`/api/admin/codex/provider/models${query}`, id), {}, parseCodexProviderModels, 30_000, 2 * 1024 * 1024)
   }
-  testCodexProvider(input: CodexProviderInput): Promise<CodexProviderTestResult> {
+  testCodexProvider(input: CodexProviderInput, id?: string): Promise<CodexProviderTestResult> {
     const checked = validateCodexProviderInput(input)
-    return this.codexProviderRequest('/api/admin/codex/provider/test', {
+    return this.codexProviderRequest(accountPath('/api/admin/codex/provider/test', id), {
       method: 'POST', body: JSON.stringify(checked)
     }, parseCodexProviderTestResult, 55_000, 2 * 1024 * 1024)
   }
-  testCodexProviderModel(input: CodexProviderModelTestInput): Promise<CodexProviderTestResult> {
+  testCodexProviderModel(input: CodexProviderModelTestInput, id?: string): Promise<CodexProviderTestResult> {
     const checked = validateCodexProviderModelTestInput(input)
-    return this.codexProviderRequest('/api/admin/codex/provider/test', {
+    return this.codexProviderRequest(accountPath('/api/admin/codex/provider/test', id), {
       method: 'POST', body: JSON.stringify(checked)
     }, parseCodexProviderTestResult, 55_000, 512_000)
   }
-  setCodexProvider(input: CodexProviderInput): Promise<CodexProviderConfiguration> {
+  setCodexProvider(input: CodexProviderInput, id?: string): Promise<CodexProviderConfiguration> {
     const checked = validateCodexProviderInput(input)
-    return this.codexProviderRequest('/api/admin/codex/provider', {
+    return this.codexProviderRequest(accountPath('/api/admin/codex/provider', id), {
       method: 'PUT', body: JSON.stringify(checked)
     }, parseCodexProviderConfiguration)
   }
-  resetCodexProvider(): Promise<CodexProviderConfiguration> {
-    return this.codexProviderRequest('/api/admin/codex/provider', { method: 'DELETE' }, parseCodexProviderConfiguration)
+  resetCodexProvider(id?: string): Promise<CodexProviderConfiguration> {
+    return this.codexProviderRequest(accountPath('/api/admin/codex/provider', id), { method: 'DELETE' }, parseCodexProviderConfiguration)
   }
   private async codexProviderRequest<T>(path: string, init: RequestInit, parse: (value: unknown) => T, timeoutMs = 30_000, responseLimit = 8192): Promise<T> {
     try {
@@ -1051,7 +1073,7 @@ export class AgentServerClient {
 
   async createSession(input: CreateSessionInput | ResumeSessionInput): Promise<Session> {
     const connection = validateCodexProviderSelection(input.provider_connection)
-    if (connection === 'custom' && !['claude', 'opencode', 'gemini'].includes(input.backend)) throw new Error('Unsupported custom API backend.')
+    if (connection === 'custom' && !['claude', 'opencode', 'cursor', 'gemini'].includes(input.backend)) throw new Error('Unsupported custom API backend.')
     const codexProvider = validateCodexProviderSelection(input.codex_provider)
     if (codexProvider === 'custom' && input.backend !== 'codex') throw new Error('Custom endpoints require Codex.')
     const providerId = 'providerId' in input ? input.providerId : undefined
@@ -1061,6 +1083,7 @@ export class AgentServerClient {
       folder: input.folder,
       cwd: input.cwd,
       backend: input.backend,
+      ...(input.provider_account_id ? { provider_account_id: providerAccountId(input.provider_account_id) } : {}),
       ...(connection !== undefined ? { provider_connection: connection } : {}),
       ...(codexProvider !== undefined ? { codex_provider: codexProvider } : {}),
       model: input.model || null,
@@ -1084,6 +1107,7 @@ export class AgentServerClient {
       // uses the capability-gated local picker and bulk endpoint instead.
       import_history: Boolean(providerId) && input.backend !== 'cursor'
     })
+    if (input.provider_account_id && response.session.provider_account_id !== input.provider_account_id) throw new Error('AgentsServer did not preserve the selected account.')
     return response.session
   }
 
@@ -1127,7 +1151,9 @@ export class AgentServerClient {
             ? null
             : normalizeCursorPermissionMode(patch.cursor_permission_mode)
         }
-    return (await this.patch<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}`, normalizedPatch)).session
+    const session = (await this.patch<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}`, normalizedPatch)).session
+    if (patch.provider_account_id !== undefined && (session.provider_account_id ?? null) !== patch.provider_account_id) throw new Error('AgentsServer did not preserve the selected account.')
+    return session
   }
 
   async reloadProvider(sessionId: string): Promise<ProviderReloadResult> {
@@ -3558,6 +3584,16 @@ function isPrivilegedNativeControlTarget(
       && ['codex', 'claude'].includes(target.searchParams.get('backend') ?? '')
       && /^[A-Za-z0-9_-]{1,128}$/.test(target.searchParams.get('session_id') ?? '')
       && (!target.searchParams.has('refresh') || target.searchParams.get('refresh') === 'true')
+  }
+  if (path === '/api/admin/provider-accounts') return !target.search && ['GET', 'POST'].includes(method)
+  if (/^\/api\/admin\/provider-accounts\/by-id\/[a-f0-9]{32}$/.test(path)) return !target.search && method === 'GET'
+  if (/^\/api\/admin\/provider-accounts\/[a-f0-9]{32}$/.test(path)) return !target.search && method === 'DELETE'
+  if (target.searchParams.has('provider_account_id')) {
+    if (!/^\/api\/admin\/(?:provider-(?:models|connections)\/|codex\/provider(?:$|\/))/.test(path)
+      || target.searchParams.getAll('provider_account_id').length !== 1
+      || !/^[a-f0-9]{32}$/.test(target.searchParams.get('provider_account_id') ?? '')) return false
+    target = new URL(target)
+    target.searchParams.delete('provider_account_id')
   }
   if (/^\/api\/admin\/provider-connections\/(claude|opencode|cursor|gemini)$/.test(path)) return !target.search && ['GET', 'PUT', 'DELETE'].includes(method)
   if (/^\/api\/admin\/provider-connections\/(claude|opencode|cursor|gemini)\/check$/.test(path)) return !target.search && method === 'POST'

@@ -10,6 +10,7 @@ import { useAppStore } from '../store/app-store'
 import { CodexAuthSettings } from './CodexAuthSettings'
 import { useRuntimeRecheck } from './RuntimeHealth'
 import { NativeProviderSignIn } from './NativeProviderSignIn'
+import { NamedAccountSettings } from './NamedAccountSettings'
 import { ProviderConnectionSettings } from './ProviderConnectionSettings'
 
 function CLIAccountCard({ backend, status, open }: { backend: CLIAccountBackend; status: NativeProviderSignInStatus; open: boolean }) {
@@ -64,6 +65,7 @@ function ProviderGroup({ backend, requested }: { backend: Backend; requested?: {
         <CLIAccountCard backend={backend} status={nativeStatus} open={open} />
         <ProviderConnectionSettings expanded={open} backend={backend} connected={connected} profileId={profileId} profileGeneration={profileGeneration} onStatus={setAPI} />
       </>}
+      {open && <NamedAccountSettings backend={backend} />}
     </div>
   </details>
 }

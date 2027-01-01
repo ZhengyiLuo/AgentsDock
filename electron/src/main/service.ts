@@ -1,3 +1,4 @@
+import { providerAccountId, type AccountAction } from '../shared/named-provider-accounts'
 import { blockedGoalReport } from '../shared/blocked-goal'
 import { SUBMISSION_REJECTED_PREFIX } from '../shared/server-errors'
 import type { ProviderUsageScope, ProviderUsageSnapshot, UsageBackend } from '../shared/provider-usage'
@@ -2410,7 +2411,7 @@ export class AppService {
     this.assertCurrentScope(scope)
     if (expected.serverIdentity && expected.serverIdentity !== this.settings.getProfile(scope.profileId)?.serverIdentity) throw staleProfileError()
     const session = this.sessions.find(candidate => candidate.id === sessionId)
-    if (!session || session.backend !== backend || !['codex', 'claude'].includes(backend)) throw new Error('Provider usage is unavailable for this chat')
+    if (!session || session.provider_account_id || session.backend !== backend || !['codex', 'claude'].includes(backend)) throw new Error('Provider usage is unavailable for this chat')
     const result = await scope.client.providerUsage(backend, sessionId, refresh)
     this.assertCurrentScope(scope)
     return result
@@ -2421,9 +2422,10 @@ export class AppService {
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
-    const result = await scope.client.providerConnectionRequest(backend, action, checked)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.providerConnectionRequest(backend, action, checked, ...accountArgument(expected))
     this.assertCurrentScope(scope)
-    if (action !== 'get' && result.configuration) {
+    if (!expected.providerAccountId && action !== 'get' && result.configuration) {
       const value = result.configuration
       this.reconcileProviderConnection(scope, backend, {
         configured: value.configured,
@@ -2442,7 +2444,7 @@ export class AppService {
     this.runtimeRefreshNextAt = 0
     if (!custom.configured) {
       // Forget revokes existing bindings as well as the new-chat connection.
-      const affected = (this.sessions ?? []).filter(session => session.backend === backend
+      const affected = (this.sessions ?? []).filter(session => !session.provider_account_id && session.backend === backend
         && (backend === 'codex' ? session.codex_provider : session.provider_connection) === 'custom')
       if (affected.length) {
         const ids = new Set(affected.map(session => session.id))
@@ -2471,6 +2473,35 @@ export class AppService {
     return result
   }
 
+  private requireNamedAccount(id: string | null | undefined): void {
+    if (id === undefined) return
+    if (id !== null) providerAccountId(id)
+    if (this.health?.capabilities?.provider_accounts_v1?.version !== 1 || this.health.capabilities.provider_accounts_v1.available !== true)
+      throw new Error('Update AgentsServer to use named accounts.')
+  }
+
+  async manageNamedProviderAccount(expected: CodexServerSettingsScope, action: AccountAction) {
+    const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    this.requireNamedAccount(action.action === 'create' ? null : action.id)
+    const result = await scope.client.manageNamedProviderAccount(action)
+    this.assertCurrentScope(scope)
+    if (action.action !== 'read') await this.refreshRuntime(true, false, scope, true)
+    this.assertCurrentScope(scope)
+    return result
+  }
+
+  async namedProviderCatalog(expected: CodexServerSettingsScope, id: string, refresh = false) {
+    const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    this.requireNamedAccount(id)
+    const result = await scope.client.namedProviderCatalog(id, refresh)
+    this.assertCurrentScope(scope)
+    return result
+  }
+
   async providerAccount(expected: CodexServerSettingsScope, backend: CLIAccountBackend) {
     const checked = cliAccountBackend(backend)
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
@@ -2486,7 +2517,8 @@ export class AppService {
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
-    const result = await scope.client.customModels(checked, body, sessionId)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.customModels(checked, body, sessionId, ...accountArgument(expected))
     this.assertCurrentScope(scope)
     if (sessionId) {
       const page = await scope.client.sessionPage(sessionId, { limit: 1 })
@@ -2505,7 +2537,8 @@ export class AppService {
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
-    const result = await scope.client.checkCustomModel(checked, body)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.checkCustomModel(checked, body, ...accountArgument(expected))
     this.assertCurrentScope(scope)
     try { await this.refreshRuntime(true, false, scope, true) } catch { /* preserve the completed check result */ }
     this.assertCurrentScope(scope)
@@ -2516,7 +2549,8 @@ export class AppService {
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
-    const result = await scope.client.codexProvider()
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.codexProvider(...accountArgument(expected))
     this.assertCurrentScope(scope)
     return result
   }
@@ -2526,7 +2560,8 @@ export class AppService {
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
     this.requireCodexProviderModels()
-    const result = await scope.client.testCodexProvider(input)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.testCodexProvider(input, ...accountArgument(expected))
     this.assertCurrentScope(scope)
     return result
   }
@@ -2536,7 +2571,8 @@ export class AppService {
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
     this.requireCodexProviderModels()
-    const result = await scope.client.codexProviderModels(sessionId)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.codexProviderModels(sessionId, ...accountArgument(expected))
     this.assertCurrentScope(scope)
     if (sessionId) {
       const page = await scope.client.sessionPage(sessionId, { limit: 1 })
@@ -2552,7 +2588,8 @@ export class AppService {
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
     if (this.health?.capabilities?.codex_provider_v1?.model_compatibility !== true) throw new Error('CODEX_PROVIDER_UPDATE')
-    const result = await scope.client.testCodexProviderModel(input)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.testCodexProviderModel(input, ...accountArgument(expected))
     this.assertCurrentScope(scope)
     if (input.session_id) {
       const page = await scope.client.sessionPage(input.session_id, { limit: 1 })
@@ -2572,7 +2609,8 @@ export class AppService {
     try { this.requirePerChatCodexProvider('custom') }
     catch { throw new Error('CODEX_PROVIDER_UPDATE') }
     this.requireCodexProviderModels()
-    const result = await scope.client.setCodexProvider(input)
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.setCodexProvider(input, ...accountArgument(expected))
     this.assertCurrentScope(scope)
     await this.refreshCodexProviderRuntime(scope)
     // Save completes independently of endpoint reachability. This one explicit
@@ -2585,9 +2623,10 @@ export class AppService {
     const scope = this.requireProfileScope(expected?.profileId, expected?.profileGeneration)
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
-    const result = await scope.client.resetCodexProvider()
+    this.requireNamedAccount(expected.providerAccountId)
+    const result = await scope.client.resetCodexProvider(...accountArgument(expected))
     this.assertCurrentScope(scope)
-    if (!result.configured) this.reconcileProviderConnection(scope, 'codex', {
+    if (!expected.providerAccountId && !result.configured) this.reconcileProviderConnection(scope, 'codex', {
       configured: false, available: false, base_url: null, model: null,
     })
     await this.refreshCodexProviderRuntime(scope)
@@ -2673,6 +2712,7 @@ export class AppService {
     const scope = this.captureScope()
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
+    this.requireNamedAccount(input.provider_account_id)
     this.requirePerChatCodexProvider(input.codex_provider)
     this.requirePerChatProviderConnection(input.provider_connection)
     this.requirePerChatSubagentLimit(input.subagent_limit)
@@ -2686,6 +2726,7 @@ export class AppService {
     const scope = this.captureScope()
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
+    this.requireNamedAccount(input.provider_account_id)
     this.requirePerChatCodexProvider(input.codex_provider)
     if (input.provider_connection === 'custom') throw new Error('Import native conversations with their native login.')
     this.requirePerChatSubagentLimit(input.subagent_limit)
@@ -2770,6 +2811,7 @@ export class AppService {
     const scope = expectedScope ? this.requireWorkspaceScope(expectedScope) : this.captureScope()
     await this.ensureValidatedScope(scope)
     this.assertCurrentScope(scope)
+    this.requireNamedAccount(patch.provider_account_id)
     this.requirePerChatCodexProvider(patch.codex_provider)
     this.requirePerChatProviderConnection(patch.provider_connection)
     this.requirePerChatSubagentLimit(patch.subagent_limit)
@@ -8388,4 +8430,8 @@ function safeDecode(value: string): string {
 function sanitizeFilename(value: string): string {
   const cleaned = basename(value).replace(/[\u0000-\u001f/:]/g, '_').trim()
   return cleaned || 'linked-file'
+}
+
+function accountArgument(scope: CodexServerSettingsScope): [] | [string] {
+  return scope.providerAccountId === undefined ? [] : [scope.providerAccountId]
 }
