@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { AgentServerClient, AgentServerClientDisposedError, AgentServerClientUnvalidatedError } from './AgentServerClient'
+import { liveVoiceProfile, type Caption } from '../lib/chat-voice'
+import { startVoiceCall, type CallUpdate } from './voice-call'
+import type { VoiceSocket } from './voice-socket'
+
+const token = 'fixture-🎙/录音'
+const profile = liveVoiceProfile({
+  backend: 'gemini', provider_connection: 'custom', provider_account_id: 'test-account',
+  provider_connection_catalog: { configured: true, available: true, base_url: 'https://generativelanguage.googleapis.com/v1beta' },
+}, { ok: true, capabilities: { gemini_voice_v1: { available: true, version: 1 } } })!
+
+class Socket implements VoiceSocket {
+  protocol = 'agentsdock.voice.v1'
+  readyState = 0
+  sent: unknown[] = []
+  onopen?: () => void
+  onerror?: () => void
+  onclose?: () => void
+  onmessage?: (event: { data: string }) => void
+  unregister?: () => void
+  constructor(public url: string, public protocols: string[]) {}
+  onClosed(callback: () => void) { this.unregister = callback }
+  open() { this.readyState = 1; this.onopen?.() }
+  send(data: string) { this.sent.push(JSON.parse(data)) }
+  receive(packet: unknown) { this.onmessage?.({ data: JSON.stringify(packet) }) }
+  close() {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    this.unregister?.()
+    this.onclose?.()
+  }
+}
+
+function transport(t: TestContext) {
+  const sockets: Socket[] = []
+  const open = (url: string, protocols: string[]) => {
+    const socket = new Socket(url, protocols)
+    sockets.push(socket)
+    return socket
+  }
+  const client = new AgentServerClient('https://example.invalid', token, { requireValidation: true })
+  t.after(() => client.dispose())
+  return { client, sockets, voiceSocket: (id: string) => client.voiceSocket(id, open) }
+}
+
+test('the validated client scopes voice to its lifetime and sends UTF-8 credentials only as a subprotocol', t => {
+  const { client, sockets, voiceSocket } = transport(t)
+  assert.throws(() => voiceSocket('one'), AgentServerClientUnvalidatedError)
+  assert.equal(sockets.length, 0)
+  client.markValidated()
+  const lifetime = client.lifetimeSignal
+  voiceSocket('room/one ?')
+  assert.equal(sockets[0].url, 'wss://example.invalid/api/sessions/room%2Fone%20%3F/voice/ws')
+  assert.deepEqual(sockets[0].protocols, ['agentsdock.voice.v1', 'agentsdock-token.' + Buffer.from(token).toString('base64url')])
+  client.revokeValidation()
+  assert.ok(lifetime.aborted)
+  assert.equal(sockets[0].readyState, 3)
+  assert.throws(() => voiceSocket('two'), AgentServerClientUnvalidatedError)
+  client.configure('http://example.invalid:7852', '')
+  client.markValidated()
+  assert.throws(() => voiceSocket('two'), /authenticated connection/)
+  assert.equal(sockets.length, 1)
+  client.configure('http://example.invalid:7852', 'next')
+  client.markValidated()
+  voiceSocket('two')
+  assert.equal(sockets[1].url, 'ws://example.invalid:7852/api/sessions/two/voice/ws')
+  assert.deepEqual(sockets[1].protocols, ['agentsdock.voice.v1', 'agentsdock-token.bmV4dA'])
+  client.disposeForNavigation()
+  assert.equal(sockets[1].readyState, 3)
+  assert.throws(() => voiceSocket('three'), AgentServerClientDisposedError)
+})
+
+async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}) {
+  const { client, sockets, voiceSocket } = transport(t)
+  client.markValidated()
+  let current = true
+  const updates: CallUpdate[] = []
+  const requests: unknown[] = []
+  const track = Object.assign(new EventTarget(), {
+    enabled: true, stops: 0, stop() { this.stops++ },
+  })
+  const media = {
+    getTracks: () => [track], getAudioTracks: () => [track], releases: 0,
+    release() { this.releases++ },
+  }
+  const channel = {
+    label: '', closes: 0, close() { this.closes++; this.onclose?.() },
+    onclose: undefined as undefined | (() => void),
+    onmessage: undefined as undefined | ((event: { data: string }) => void),
+    receive(packet: unknown) { this.onmessage?.({ data: JSON.stringify(packet) }) },
+  }
+  const peer = {
+    connectionState: 'new', iceGatheringState: 'gathering', closes: 0,
+    remote: [] as unknown[], localDescription: undefined as undefined | { sdp: string },
+    onconnectionstatechange: undefined as undefined | (() => void),
+    onicegatheringstatechange: undefined as undefined | (() => void),
+    addTrack(audio: unknown, stream: unknown) { assert.equal(audio, track); assert.equal(stream, media) },
+    createDataChannel(label: string) { channel.label = label; return channel },
+    async createOffer() { return { type: 'offer', sdp: 'offer' } },
+    async setLocalDescription(offer: { sdp: string }) { this.localDescription = offer },
+    async setRemoteDescription(answer: unknown) { this.remote.push(answer) },
+    close() { this.closes++ },
+  }
+  const loadRTC = async () => ({
+    mediaDevices: { async getUserMedia(request: unknown) { requests.push(request); await permission(); return media } },
+    RTCPeerConnection: function () { return peer },
+  } as unknown as typeof import('react-native-webrtc'))
+  const call = startVoiceCall({ lifetimeSignal: client.lifetimeSignal, voiceSocket }, 'voice-chat', profile, () => current, event => updates.push(event), loadRTC)
+  t.after(() => call.end())
+  await flush()
+  assert.deepEqual(requests, [{ audio: true, video: false }])
+  async function offer() {
+    const socket = sockets[0]
+    socket.open()
+    await flush()
+    assert.deepEqual(socket.sent, [])
+    peer.localDescription = { sdp: 'offer with candidates' }
+    peer.iceGatheringState = 'complete'
+    peer.onicegatheringstatechange?.()
+    peer.onicegatheringstatechange?.()
+    assert.deepEqual(socket.sent, [{ type: 'start', sdp: 'offer with candidates' }])
+    return socket
+  }
+  function released() {
+    assert.equal(track.stops, 1)
+    assert.equal(media.releases, 1)
+    assert.equal(channel.closes, 1)
+    assert.equal(peer.closes, 1)
+    assert.equal(sockets[0].readyState, 3)
+  }
+  return { client, sockets, updates, track, media, peer, channel, call, offer, released, changeAccount: () => { current = false } }
+}
+
+test('Gemini negotiates audio only, applies the answer, toggles the mic and sends one stop', async t => {
+  const { call, peer, channel, track, updates, offer, released } = await fixture(t)
+  const socket = await offer()
+  assert.equal(channel.label, 'events')
+  socket.receive({ type: 'answer', sdp: 'accepted' })
+  await flush()
+  assert.deepEqual(peer.remote, [{ type: 'answer', sdp: 'accepted' }])
+  peer.connectionState = 'connected'
+  peer.onconnectionstatechange?.()
+  assert.deepEqual(updates, [{ state: 'connected' }])
+  call.mute(true)
+  assert.equal(track.enabled, false)
+  call.mute(false)
+  assert.equal(track.enabled, true)
+  call.end()
+  call.end()
+  socket.onerror?.()
+  released()
+  assert.deepEqual(socket.sent.slice(1), [{ type: 'stop' }])
+  assert.deepEqual(updates.map(event => event.state), ['connected', 'ended'])
+})
+
+test('overlapping Gemini transcripts replace interim text by ID and keep finalized text stable', async t => {
+  const { channel, updates, offer } = await fixture(t)
+  const socket = await offer()
+  socket.receive({ type: 'answer', sdp: 'accepted' })
+  const captions = (): Caption[] => {
+    const event = updates.at(-1)
+    assert.ok(event?.state === 'captions')
+    return event.captions
+  }
+  const send = (transcript_id: string, phase: string, extra = {}) =>
+    channel.receive({ event_type: 'output.transcript.' + phase, transcript_id, ...extra })
+  send('u', 'start', { source: 'user' })
+  send('a', 'start', { source: 'model' })
+  send('u', 'delta', { transcription_type: 'interim', text: 'sea' })
+  send('a', 'delta', { text: 'Good ' })
+  send('u', 'delta', { transcription_type: 'interim', text: 'see you' })
+  assert.deepEqual(captions().map(c => [c.role, c.text, c.preview]), [['user', '', 'see you'], ['assistant', 'Good ', '']])
+  send('a', 'delta', { text: 'bye' })
+  send('u', 'delta', { text: 'See you.' })
+  send('a', 'stop')
+  send('u', 'stop')
+  send('u', 'delta', { text: 'late duplicate' })
+  assert.deepEqual(captions(), [
+    { id: 'u', role: 'user', text: 'See you.', preview: '', final: true },
+    { id: 'a', role: 'assistant', text: 'Good bye', preview: '', final: true },
+  ])
+})
+
+test('revoking server validation ends the call and ignores late signaling on the retired socket', async t => {
+  const { client, updates, channel, peer, offer, released } = await fixture(t)
+  const socket = await offer()
+  client.revokeValidation()
+  released()
+  client.markValidated()
+  socket.receive({ type: 'answer', sdp: 'late' })
+  channel.receive({ event_type: 'output.transcript.start', transcript_id: 'late' })
+  assert.deepEqual(peer.remote, [])
+  assert.deepEqual(updates.map(event => event.state), ['ended'])
+})
+
+test('switching accounts rejects old captions and signaling even before the old call is torn down', async t => {
+  const { changeAccount, channel, updates, offer, peer, call, released } = await fixture(t)
+  const socket = await offer()
+  changeAccount()
+  socket.receive({ type: 'answer', sdp: 'retired' })
+  channel.receive({ event_type: 'output.transcript.start', transcript_id: 'stale', source: 'user' })
+  call.end()
+  assert.deepEqual(updates, [])
+  assert.deepEqual(peer.remote, [])
+  released()
+})
+
+test('provider close is a normal end, and a second terminal event is ignored', async t => {
+  const { updates, offer, released } = await fixture(t)
+  const socket = await offer()
+  socket.receive({ type: 'closed' })
+  socket.onerror?.()
+  assert.deepEqual(updates, [{ state: 'ended', error: undefined }])
+  released()
+})
+
+test('a late permission grant after switching accounts never starts signaling or leaves the mic live', async t => {
+  const permission = Promise.withResolvers<void>()
+  const { changeAccount, sockets, updates, track, media, call } = await fixture(t, () => permission.promise)
+  changeAccount()
+  call.end()
+  permission.resolve()
+  await flush()
+  assert.equal(sockets.length, 0)
+  assert.equal(track.stops, 1)
+  assert.equal(media.releases, 1)
+  assert.deepEqual(updates, [])
+})
+
+for (const name of ['SecurityError', 'NotAllowedError', 'NotReadableError']) {
+  test(`microphone ${name} is classified without opening a socket`, async t => {
+    const { sockets, updates } = await fixture(t, async () => { throw Object.assign(new Error('device detail'), { name }) })
+    assert.deepEqual(sockets, [])
+    assert.deepEqual(updates, [{ state: 'ended', error: name === 'NotReadableError' ? 'connection' : 'permission' }])
+  })
+}
+
+for (const failure of ['protocol', 'premature answer', 'repeated answer', 'malformed packet', 'signaling error', 'provider error', 'track ended']) {
+  test(`${failure} releases audio once and reports a bounded error`, async t => {
+    const { sockets, updates, channel, track, offer, released } = await fixture(t)
+    const socket = sockets[0]
+    if (failure === 'protocol') { socket.protocol = 'other'; socket.open() }
+    if (failure === 'premature answer') socket.receive({ type: 'answer', sdp: 'premature' })
+    if (failure === 'repeated answer') {
+      await offer()
+      socket.receive({ type: 'answer', sdp: 'first' })
+      socket.receive({ type: 'answer', sdp: 'duplicate' })
+    }
+    if (failure === 'malformed packet') socket.onmessage?.({ data: '{' })
+    if (failure === 'signaling error') { await offer(); socket.onerror?.() }
+    if (failure === 'provider error') channel.receive({ event_type: 'error', message: 'sensitive provider diagnostic' })
+    if (failure === 'track ended') track.dispatchEvent(new Event('ended'))
+    await flush()
+    assert.deepEqual(updates, [{ state: 'ended', error: 'connection' }])
+    released()
+  })
+}

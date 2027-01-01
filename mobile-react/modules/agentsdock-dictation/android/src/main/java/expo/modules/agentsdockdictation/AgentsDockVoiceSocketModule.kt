@@ -1,0 +1,152 @@
+package expo.modules.agentsdockdictation
+
+import android.os.Handler
+import android.os.Looper
+import expo.modules.kotlin.functions.Queues
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+private const val VOICE_PROTOCOL = "agentsdock.voice.v1"
+private const val PROTOCOL_HEADER = "Sec-WebSocket-Protocol"
+private val tokenProtocol = Regex("agentsdock-token[.][A-Za-z0-9_-]+")
+private val voicePath = Regex("(?:/[A-Za-z0-9._~-]+)*/api/sessions/[A-Za-z0-9_-]+/voice/ws")
+
+class AgentsDockVoiceSocketModule : Module() {
+  private val main = Handler(Looper.getMainLooper())
+  @Volatile private var active: Connection? = null
+  @Volatile private var destroyed = false
+  private var background = false
+
+  // React Native adds browser headers to its shared socket. Keep this native
+  // endpoint isolated from browser cookies, redirects and logging interceptors.
+  private val client by lazy {
+    OkHttpClient.Builder()
+      .cookieJar(CookieJar.NO_COOKIES)
+      .followRedirects(false)
+      .followSslRedirects(false)
+      .retryOnConnectionFailure(false)
+      .connectTimeout(12, TimeUnit.SECONDS)
+      .pingInterval(20, TimeUnit.SECONDS)
+      .build()
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("AgentsDockVoiceSocket")
+    Events("onVoiceSocket")
+
+    AsyncFunction("open") { id: String, url: String, protocols: List<String> ->
+      open(id, url, protocols)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("send") { id: String, text: String ->
+      val connection = active
+      if (connection != null && connection.id == id) connection.send(text)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("close") { id: String ->
+      active?.takeIf { it.id == id }?.finish("closed", graceful = true)
+    }.runOnQueue(Queues.MAIN)
+
+    OnActivityEntersForeground { background = false }
+    OnActivityEntersBackground {
+      background = true
+      active?.finish("closed")
+    }
+    OnActivityDestroys { active?.finish("closed") }
+    OnStopObserving("onVoiceSocket") {
+      val owner = active
+      main.post { owner?.finish("closed") }
+    }
+    OnDestroy {
+      destroyed = true
+      main.post { active?.finish("closed") }
+    }
+  }
+
+  private fun emit(id: String, state: String, data: String? = null) {
+    if (destroyed) return
+    val event = mutableMapOf("id" to id, "state" to state)
+    if (state == "open") event["protocol"] = VOICE_PROTOCOL
+    if (data != null) event["data"] = data
+    sendEvent("onVoiceSocket", event)
+  }
+
+  private fun open(id: String, url: String, protocols: List<String>) {
+    if (destroyed) return
+    val activity = appContext.currentActivity
+    if (active != null || background || activity == null || activity.isFinishing || activity.isDestroyed ||
+      id.isBlank() || protocols.size != 2 || protocols[0] != VOICE_PROTOCOL || !tokenProtocol.matches(protocols[1])) {
+      return emit(id, "error")
+    }
+    try {
+      val uri = URI(url)
+      if ((uri.scheme != "ws" && uri.scheme != "wss") || uri.host.isNullOrEmpty() ||
+        uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
+        !voicePath.matches(uri.rawPath.orEmpty()) || uri.normalize().rawPath != uri.rawPath) {
+        return emit(id, "error")
+      }
+      val request = Request.Builder().url(url).header(PROTOCOL_HEADER, protocols.joinToString(", ")).build()
+      val connection = Connection(id)
+      active = connection
+      connection.socket = client.newWebSocket(request, connection)
+    } catch (_: Exception) {
+      // Parser and transport exceptions may echo a URL or a header.
+      active?.finish("error") ?: emit(id, "error")
+    }
+  }
+
+  private inner class Connection(val id: String) : WebSocketListener() {
+    var socket: WebSocket? = null
+    private var opened = false
+
+    fun send(text: String) {
+      if (!opened || socket?.send(text) != true) finish("error")
+    }
+
+    fun finish(state: String, graceful: Boolean = false) {
+      if (active !== this) return
+      active = null
+      val ws = socket
+      socket = null
+      if (ws != null && !(graceful && opened && ws.close(1000, null))) ws.cancel()
+      emit(id, state)
+    }
+
+    override fun onOpen(webSocket: WebSocket, response: Response) {
+      val accepted = response.headers(PROTOCOL_HEADER) == listOf(VOICE_PROTOCOL)
+      main.post {
+        if (active !== this) return@post
+        if (!accepted) return@post finish("error")
+        opened = true
+        emit(id, "open")
+      }
+    }
+
+    override fun onMessage(webSocket: WebSocket, text: String) {
+      main.post { if (active === this && opened) emit(id, "message", text) }
+    }
+
+    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+      main.post { finish("error") }
+    }
+
+    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+      main.post { finish("closed", graceful = true) }
+    }
+
+    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+      main.post { finish("closed") }
+    }
+
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+      main.post { finish("error") }
+    }
+  }
+}

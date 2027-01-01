@@ -100,6 +100,8 @@ import { FullscreenMediaStage, mediaOrientations } from './FullscreenMediaStage'
 import { ComposerImagePaste, readClipboardImages, type ClipboardImageReceiver } from './ComposerImagePaste'
 import { MentionText, MentionTextInput, setMentionCaret } from './MentionTextInput'
 import { TeamTargetPicker } from './TeamTargetPicker'
+import { useComposerVoice } from './useComposerVoice'
+import { insertDictation } from '../lib/chat-voice'
 
 const EMPTY_FILES: AgentFile[] = []
 const EMPTY_PENDING: UploadRef[] = []
@@ -259,8 +261,18 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   const mcpCommand = !welcome && isClaudeMcpCommand(draft)
   const mailCommandSuggested = !welcome && isTeamMailCommandCandidate(draft)
   const mcpCommandLabel = backend === 'claude' ? 'Open Claude MCP servers' : 'Run /mcp command'
-  const sendDisabled = welcome ? false : (networkDisabled || pending.length > 0 || failed.length > 0 || preparingImages > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
-  const effectiveSendDisabled = mcpCommand ? switching || admitting : sendDisabled
+  const voice = useComposerVoice(sessionId, welcome || switching || sending || admitting || !!pickerTrigger, networkDisabled, () => {
+    const draft = draftRef.current
+    const selection = selectionRef.current
+    return transcript => {
+      if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId) || draftRef.current !== draft) return
+      const inserted = insertDictation(draft, selection, transcript)
+      updateComposerDraft(inserted.text)
+      placeCaret(inserted.caret, inserted.text)
+    }
+  })
+  const sendDisabled = welcome ? false : (voice.dictating || networkDisabled || pending.length > 0 || failed.length > 0 || preparingImages > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
+  const effectiveSendDisabled = mcpCommand ? switching || admitting || voice.dictating : sendDisabled
   const effectiveSendBusy = !mcpCommand && (sending || admitting || preparingImages > 0)
   const attachmentDisabled = networkDisabled || pickingAttachment || admissionPreflight
   const quickMessageDisabled = networkDisabled || sending || admitting
@@ -519,6 +531,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   }, [discoverMention])
 
   const send = async (action: 'send' | 'queue' | 'send-now', promptOverride?: string, consumeComposer = true) => {
+    if (voice.dictating) return
     if (welcome) {
       if (!consumeComposer) return
       const text = (useAppStore.getState().drafts[sessionId] ?? draftRef.current).trim()
@@ -1011,6 +1024,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
           onRetry={file => { if (remoteComposerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)) void attachFiles([file], profileGeneration, sessionId) }}
         /> : null}
       </ScrollView> : null}
+      {voice.panel}
       <View
         onLayout={event => {
           const nextWidth = Math.floor(event.nativeEvent.layout.width)
@@ -1072,10 +1086,11 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
               textAlignVertical="top"
               scrollEnabled
               autoCorrect
-              style={[styles.input, { color: colors.text, height: intrinsicDraft ? undefined : displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }]}
+              style={[styles.input, { color: colors.text, height: intrinsicDraft ? undefined : displayedInputHeight, maxHeight: viewportLimits.inputMaxHeight }, voice.inset > 0 && { paddingRight: voice.inset }]}
             />
           </ChatKeyboardShortcuts>
         </ComposerImagePaste>
+        {voice.buttons}
         <View testID="chat-composer-toolbar" style={[styles.toolbar, compactToolbar && styles.toolbarCompact, denseToolbar && styles.toolbarDense]}>
           {/* Bound the labeled row to the space left by the pinned actions so the model pill can shrink.
               The compact row can still scroll in very narrow panes. */}

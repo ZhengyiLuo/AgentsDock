@@ -23,6 +23,8 @@ try {
     bundle: true,
     format: 'esm',
     platform: 'node',
+    // Voice tests inject the RTC engine and socket. These packages require a native host.
+    external: ['react-native-webrtc', 'expo-modules-core'],
     logLevel: 'silent',
     plugins: nativeMocks ? [{
       name: 'agentsdock-native-test-mocks',

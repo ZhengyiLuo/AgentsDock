@@ -16,7 +16,8 @@ test('temporary status sections have isolated collapse state and cannot be moved
   assert.match(source, /sidebarSessionSections\(filtered, active, folderOrder, !clean, grouping\)/)
   assert.match(source, /header:status:\$\{section\.status\}/)
   assert.match(source, /header:folder:\$\{folder\}/)
-  assert.match(source, /const movable = !item\.status &&/)
+  assert.match(source, /const regular = !item\.status && item\.folder !== 'Pinned' && item\.folder !== 'Archived'/)
+  assert.match(source, /const movable = regular && item\.folder !== 'General'/)
   assert.match(source, /const previous = rows\[index - 1\]/)
   assert.match(source, /const next = rows\[index \+ 1\]/)
   assert.match(source, /reorder\(item\.session\.id, previousId, 'before', profileScope\.profileGeneration, item\.status\)/)
@@ -35,7 +36,7 @@ test('urgent chat labels replace the date and name their status', () => {
 })
 
 test('folder and status headers put the collapse indicator after the count on the right', () => {
-  const header = source.slice(source.indexOf('const header = <Pressable'), source.indexOf('if (!movable || Platform.OS'))
+  const header = source.slice(source.indexOf('const header = <Pressable'), source.indexOf('if (!regular || Platform.OS'))
   assert.ok(header.indexOf('styles.headerText') < header.indexOf('styles.headerTrailing'))
   assert.ok(header.indexOf('styles.count') < header.indexOf('<ChevronRight'))
   assert.equal((header.match(/<ChevronRight/g) ?? []).length, 1)
@@ -48,7 +49,7 @@ test('folder and status headers put the collapse indicator after the count on th
 test('chat taps on both platforms stay on a plain native press target', () => {
   const rowPress = source.match(/const pressableRow = \(([\s\S]*?)\n  \)\n  \/\/ The chat identity/)?.[1] ?? ''
   assert.match(rowPress, /if \(!sessionScopeIsCurrent\(profileScope, session\.id\)\) return[\s\S]*?onPress\(\)/)
-  assert.match(source, /onLongPress=\{!welcome && Platform\.OS === 'ios' \? openActionSheet : undefined\}/)
+  assert.match(source, /onLongPress=\{!welcome \? openActionSheet : undefined\}/)
   assert.match(source, /if \(welcome \|\| Platform\.OS === 'ios'\) return pressableRow/)
   assert.doesNotMatch(source, /from 'react-native-gesture-handler\/ReanimatedSwipeable'|<ReanimatedSwipeable|SwipeableMethods/)
   assert.doesNotMatch(source, /<MenuView[^>]*>\{pressableRow\}<\/MenuView>/)

@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Health, Session } from '../types'
+import { insertDictation, liveVoiceProfile, supportsDictation, voiceBinding } from './chat-voice'
+
+const enabled = { ok: true, capabilities: { gemini_voice_v1: { available: true } } } as Health
+const binding = { configured: true, available: true, base_url: 'https://generativelanguage.googleapis.com' }
+const session: Session = { id: 'chat', title: 'Gemini', backend: 'gemini', provider_connection: 'custom', provider_connection_catalog: binding }
+
+test('dictation respects a mid-message selection and uses the phone language', () => {
+  assert.deepEqual(insertDictation('Hi old friend', { start: 3, end: 6 }, ' new '), { text: 'Hi new friend', caret: 6 })
+  assert.deepEqual(insertDictation('Hello', { start: 5, end: 5 }, 'world'), { text: 'Hello world', caret: 11 })
+  assert.equal(insertDictation('测试', { start: 1, end: 1 }, '一').text, '测一试')
+  assert.equal(insertDictation('Leave this', { start: 0, end: 10 }, '   ').text, 'Leave this')
+  assert.equal(supportsDictation('claude'), true)
+  assert.equal(supportsDictation('gemini'), true)
+  assert.equal(supportsDictation('cursor'), false)
+})
+
+test('live Gemini requires a verified official connection on this chat and server', () => {
+  for (const suffix of ['', '/', '/v1', '/v1beta/', ':443/v1']) {
+    const active = { ...session, provider_connection_catalog: { ...binding, base_url: binding.base_url + suffix } }
+    assert.equal(liveVoiceProfile(active, enabled)?.channel, 'events')
+  }
+  for (const url of ['http://generativelanguage.googleapis.com', binding.base_url + '.invalid', binding.base_url + '/other', 'https://gateway.invalid']) {
+    assert.equal(liveVoiceProfile({ ...session, provider_connection_catalog: { ...binding, base_url: url } }, enabled), null)
+  }
+  assert.equal(liveVoiceProfile(session, null), null)
+  assert.equal(liveVoiceProfile({ ...session, provider_connection: 'default' }, enabled), null)
+  assert.equal(liveVoiceProfile({ ...session, backend: 'claude' }, enabled), null)
+  assert.equal(liveVoiceProfile({ ...session, provider_connection_catalog: { ...binding, configured: false } }, enabled), null)
+})
+
+test('an account missing its catalog cannot inherit global voice settings', () => {
+  const named = { ...session, provider_account_id: 'account', provider_connection_catalog: undefined }
+  const catalog = { backends: { gemini: { models: [], efforts: [], custom_provider: binding } } }
+  assert.equal(liveVoiceProfile(named, enabled, catalog), null)
+  assert.equal(liveVoiceProfile(named, enabled, { ...catalog, account_catalogs: { account: catalog } })?.label, 'Gemini Live')
+  assert.notDeepEqual(voiceBinding(session), voiceBinding(named))
+})

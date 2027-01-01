@@ -102,7 +102,7 @@ test('send, steer, and queued run-now controls retain touch-safe targets and dur
   assert.match(composer, /accessibilityLiveRegion="polite"/)
   assert.match(composer, /label="Dismiss queue status"/)
   assert.match(composer, /const hasReadyContent = Boolean\(draft\.trim\(\)\) \|\| \(!welcome && uploads\.length > 0\)/)
-  assert.match(composer, /const sendDisabled = welcome \? false : \(networkDisabled \|\| pending\.length > 0 \|\| failed\.length > 0 \|\| preparingImages > 0 \|\| sending/)
+  assert.match(composer, /const sendDisabled = welcome \? false : \(voice\.dictating \|\| networkDisabled \|\| pending\.length > 0 \|\| failed\.length > 0 \|\| preparingImages > 0 \|\| sending/)
   assert.match(composer, /state\.stoppingSessionIds\.has\(sessionId\)/)
   assert.match(composer, /accessibilityState=\{\{ disabled: networkDisabled \|\| stopping, busy: stopping \}\}/)
   assert.match(store, /uploadPending\[sessionId\]\?\.length/)
@@ -150,15 +150,15 @@ test('new chat creation cannot silently discard a mobile tap or failed request',
   assert.match(sidebar, /testID="sidebar-new-chat"[\s\S]*?disabled=\{workspaceAdopting \|\| needsServerSetup \|\| Boolean\(switchingProfileId\)\}[\s\S]*?onPress=\{\(\) => \{ if \(profileScopeIsCurrent\(profileScope\)\) onNewChat\(\) \}\}/)
   // The mobile plus button creates a chat directly — the old Create Chat dialog
   // and its inline folder browser are gone.
-  assert.match(appShell, /onNewChat=\{\(\) => void quickNewChat\(\)\}/)
+  assert.match(appShell, /onNewChat=\{quickNewChat\}/)
   assert.doesNotMatch(appShell, /NewChatDialog/)
   assert.doesNotMatch(dialogs, /export function NewChatDialog/)
   assert.doesNotMatch(dialogs, /EffortChoiceGrid/)
   // A tap cannot be dropped or double-fire: re-entrancy is guarded, and the new
   // chat only opens on the phone after the server confirms creation.
   assert.match(appShell, /const quickChatInFlight = useRef\(false\)/)
-  assert.match(appShell, /const quickNewChat = useCallback\(async \(\) => \{[\s\S]*?if \(quickChatInFlight\.current\) return[\s\S]*?quickChatInFlight\.current = true/)
-  assert.match(appShell, /const created = await useAppStore\.getState\(\)\.quickCreateSession\(profileGeneration\)[\s\S]*?if \(created\) \{[\s\S]*?trackEvent\('chat_created'\)[\s\S]*?if \(compact\) setMobileChatOpen\(true\)[\s\S]*?requestAnimationFrame\(dismissAppKeyboard\)/)
+  assert.match(appShell, /const quickNewChat = useCallback\(async \(folder\?: string\) => \{[\s\S]*?if \(quickChatInFlight\.current\) return[\s\S]*?quickChatInFlight\.current = true/)
+  assert.match(appShell, /const created = await useAppStore\.getState\(\)\.quickCreateSession\(profileGeneration, folder\)[\s\S]*?if \(created\) \{[\s\S]*?trackEvent\('chat_created'\)[\s\S]*?if \(compact\) setMobileChatOpen\(true\)[\s\S]*?requestAnimationFrame\(dismissAppKeyboard\)/)
   assert.match(appShell, /finally \{[\s\S]*?quickChatInFlight\.current = false/)
   assert.doesNotMatch(dialogs, /DEFAULT_CODEX_PERMISSION_SETTINGS/)
   assert.match(codexPermissionDefaults, /codex_approval_policy: DEFAULT_CODEX_APPROVAL_POLICY/)
@@ -167,7 +167,7 @@ test('new chat creation cannot silently discard a mobile tap or failed request',
   assert.match(codexPermissionDefaults, /codex_approvals_reviewer: DEFAULT_CODEX_APPROVALS_REVIEWER/)
   // quickCreateSession inherits the open chat, safely falls back for stale
   // models, and shares one scoped request, including the permission lookup.
-  const quickCreateStart = store.indexOf('\n  quickCreateSession(expectedGeneration) {')
+  const quickCreateStart = store.indexOf('\n  quickCreateSession(expectedGeneration, folder) {')
   assert.ok(quickCreateStart >= 0)
   const quickCreate = store.slice(quickCreateStart, store.indexOf('\n  setChatDefaults(patch) {'))
   assert.match(quickCreate, /const scope = validatedConnectionOrReport\(get, set, expectedGeneration\)[\s\S]*?if \(!scope\) return Promise\.resolve\(false\)/)
@@ -178,7 +178,7 @@ test('new chat creation cannot silently discard a mobile tap or failed request',
   assert.doesNotMatch(quickCreate, /latestChatTurnFailed|previousFailed/)
   assert.match(quickCreate, /choice === preferred[\s\S]*?CHAT_PERMISSION_FIELDS/)
   assert.match(quickCreate, /if \(choice !== preferred \|\| providerSelectionError[\s\S]*?model = ''[\s\S]*?effort = ''/)
-  assert.match(quickCreate, /return get\(\)\.createSession\(\{[\s\S]*?title: 'New chat'[\s\S]*?\}, scope\.generation, \[\]\)/)
+  assert.match(quickCreate, /return get\(\)\.createSession\(\{[\s\S]*?title: 'New chat'[\s\S]*?\}, scope\.generation, \{ attempts: \[\], preserveDefaults: Boolean\(destination\) \}\)/)
   assert.match(quickCreate, /if \(quickCreateSessionInFlight\?\.promise === operation\) quickCreateSessionInFlight = null/)
   assert.match(quickCreate, /quickCreateSessionInFlight = \{ scope, promise: operation \}[\s\S]*?return operation/)
   // createSession keeps the same reliability contract, records the choices as
@@ -186,7 +186,7 @@ test('new chat creation cannot silently discard a mobile tap or failed request',
   const createSession = store.slice(store.indexOf('  async createSession('), quickCreateStart)
   assert.match(createSession, /if \(!scope\) return false/)
   assert.match(createSession, /if \(!connectionIsCurrent\(scope\)\) return false/)
-  assert.match(createSession, /chatDefaults: \{[\s\S]*?backend: input\.backend[\s\S]*?\}/)
+  assert.match(createSession, /chatDefaults: quick\?\.preserveDefaults \? state\.chatDefaults : \{[\s\S]*?backend: input\.backend[\s\S]*?\}/)
   assert.match(createSession, /scheduleCurrentWorkspaceSave\(get\)/)
   assert.match(createSession, /selectSession\(session\.id, scope\.generation\)/)
   assert.match(createSession, /return true/)

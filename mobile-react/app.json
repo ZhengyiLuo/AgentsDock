@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.zhengyiluo.ZenithDock",
-      "buildNumber": "238",
+      "buildNumber": "239",
       "privacyManifests": {
         "NSPrivacyTracking": false,
         "NSPrivacyCollectedDataTypes": []
@@ -22,6 +22,8 @@
           "NSAllowsArbitraryLoads": true
         },
         "NSLocalNetworkUsageDescription": "AgentsDock connects to your private agent server on your LAN or Tailscale network.",
+        "NSMicrophoneUsageDescription": "Use the microphone to dictate a draft or talk in a voice call you start.",
+        "NSSpeechRecognitionUsageDescription": "Convert speech to editable text. Apple may process your speech online when on-device recognition is unavailable.",
         "UIRequiresFullScreen": false
       }
     },
@@ -54,6 +56,7 @@
       "zh-CN": "./languages/zh-CN.json"
     },
     "plugins": [
+      "./plugins/withChatVoice.cjs",
       [
         "expo-build-properties",
         {

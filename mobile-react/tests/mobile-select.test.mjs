@@ -29,7 +29,7 @@ test('model choices expand inline on both platforms and hide unavailable entries
   assert.match(dropdown, /nestedScrollEnabled keyboardShouldPersistTaps="always"/)
   assert.match(dropdown, /maxHeight: 240/)
   assert.match(dropdown, /No selectable models\./)
-  assert.match(dialogs, /<ModelDropdown key=\{`\$\{profileGeneration\}:\$\{defaultChoice\}`\}/)
+  assert.match(dialogs, /<ModelDropdown key=\{`\$\{profileGeneration\}:\$\{defaultChoice\}:\$\{chatDefaults\.provider_account_id \?\? ""\}`\}/)
 })
 
 test('both mobile pickers label unavailable models truthfully and expose inventory notices', () => {

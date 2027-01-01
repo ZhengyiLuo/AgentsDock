@@ -15,8 +15,15 @@ const store = create(() => ({}))
 const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyboardDismisses: 0, alerts: [], reads: [], sends: [], routeReads: [], revokes: [], skips: [], width: 390, scheme: 'dark', client: { isValidated: true, validationRevision: 1 } }
 globalThis.__teamComposerFixture = fixture
 const mocks = {
+  'expo-modules-core': `export const requireOptionalNativeModule = () => ({
+    addListener(_, handle) { const f = globalThis.__teamComposerFixture; f.speech = handle; return { remove() { f.speech = null } } },
+    async start(id) { globalThis.__teamComposerFixture.mic = id },
+    async cancel(id) { globalThis.__teamComposerFixture.cancelled = id },
+    async stop(id) { globalThis.__teamComposerFixture.stopped = id },
+  })`,
   './file-viewer/FileViewerContext': `export const useFileViewer=()=>({openArtifacts:request=>globalThis.__teamComposerFixture.opened=request});`,
   'react-native': `import { createElement } from 'react'; const fixture=globalThis.__teamComposerFixture;
+    export const PermissionsAndroid={}, AppState={addEventListener(_, cb){ fixture.appState = cb; return {remove(){fixture.appState=null}} }};
     export const View='View', Text='Text', ScrollView='ScrollView', ActivityIndicator='ActivityIndicator';
     export const Pressable = props => createElement('Pressable', props, typeof props.children === 'function' ? props.children({pressed:false}) : props.children);
     export const Modal = ({visible=true,...props}) => visible ? createElement('Modal',props) : null;
@@ -32,7 +39,7 @@ const mocks = {
   'expo-document-picker': `export async function getDocumentAsync(){return {canceled:true}}`,
   'expo-image-picker': `export async function requestMediaLibraryPermissionsAsync(){return {granted:true}} export async function launchImageLibraryAsync(){return {canceled:true}}`,
   '@expo/ui/community/menu': `export const MenuView='MenuView';`,
-  'lucide-react-native': `export const AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', ListOrdered='ListOrdered', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
+  'lucide-react-native': `export const Mic='Mic', MicOff='MicOff', Phone='Phone', PhoneOff='PhoneOff', AlertCircle='AlertCircle', ArrowDown='ArrowDown', ArrowUp='ArrowUp', Check='Check', ChevronDown='ChevronDown', ChevronRight='ChevronRight', CornerDownRight='CornerDownRight', ListOrdered='ListOrdered', File='File', Mail='Mail', MoreHorizontal='MoreHorizontal', MessageCircleMore='MessageCircleMore', MessageSquareShare='MessageSquareShare', MessageSquareText='MessageSquareText', Paperclip='Paperclip', Search='Search', Send='Send', Square='Square', Trash2='Trash2', Video='Video', X='X', Server='Server', RefreshCw='RefreshCw';`,
   '../store/useAppStore': `export const useAppStore=globalThis.__teamComposerFixture.store; export const client=globalThis.__teamComposerFixture.client;`,
   './store/useAppearanceStore': `export const useAppearanceStore=selector=>selector({preference:'system'});`,
   '../lib/analytics': `export function trackEvent(){}`,
@@ -1668,3 +1675,56 @@ test('expanding the queue with a short keyboard viewport keeps the first action 
     assert.equal(byID(renderer, 'queued-send-now-next').length, 0)
   } finally { await act(async () => renderer.unmount()) }
 })
+
+for (const backend of ['claude', 'gemini']) {
+  test(backend + ' dictation previews locally and inserts at the selection without sending', async () => {
+    reset({ sessions: [{ id: 'chat', backend }], drafts: { chat: 'Review XXX today' } })
+    const renderer = await render()
+    const button = id => byID(renderer, id)[0].props
+    try {
+      assert.equal(byID(renderer, 'chat-call').length, 0)
+      await act(async () => button('chat-composer-input').onSelectionChange({ nativeEvent: { selection: { start: 7, end: 10 } } }))
+      await act(async () => button('chat-dictate').onPress())
+      const id = fixture.mic
+      const emit = fixture.speech
+      await act(async () => emit({ id, state: 'listening' }))
+      await act(async () => emit({ id, state: 'partial', text: 'the' }))
+      assert.equal(store.getState().drafts.chat, 'Review XXX today')
+      assert.equal(button('chat-send').disabled, true)
+      await act(async () => button('chat-dictate-finish').onPress())
+      assert.equal(fixture.stopped, id)
+      await act(async () => emit({ id, state: 'final', text: 'the folder' }))
+      assert.equal(store.getState().drafts.chat, 'Review the folder today')
+      assert.equal(fixture.sends.length, 0)
+      assert.equal(byID(renderer, 'chat-voice-panel').length, 0)
+      await act(async () => emit({ id, state: 'final', text: 'late' }))
+      assert.equal(store.getState().drafts.chat, 'Review the folder today')
+    } finally { await act(async () => renderer.unmount()) }
+  })
+}
+
+for (const reason of ['server', 'account', 'chat', 'background', 'draft', 'cancel', 'denied']) {
+  test('dictation preserves the draft and discards late speech after ' + reason, async () => {
+    const session = { id: 'chat', backend: 'claude' }
+    reset({ sessions: [session], drafts: { chat: 'Keep me' } })
+    const renderer = await render()
+    try {
+      await act(async () => byID(renderer, 'chat-dictate')[0].props.onPress())
+      const emit = fixture.speech
+      const id = fixture.mic
+      await act(async () => {
+        if (reason === 'server') store.setState({ profileGeneration: 2 })
+        if (reason === 'account') store.setState({ sessions: [{ ...session, provider_account_id: 'another' }] })
+        if (reason === 'chat') store.setState({ selectedSessionId: 'other' })
+        if (reason === 'background') fixture.appState('background')
+        if (reason === 'draft') store.setState({ drafts: { chat: 'Typed' } })
+        if (reason === 'cancel') byID(renderer, 'chat-voice-cancel')[0].props.onPress()
+        if (reason === 'denied') emit({ id, state: 'error', code: 'permission' })
+      })
+      assert.equal(fixture.cancelled, id)
+      await act(async () => emit({ id, state: 'final', text: 'late recognition' }))
+      assert.deepEqual(store.getState().drafts, { chat: reason === 'draft' ? 'Typed' : 'Keep me' })
+      assert.equal(fixture.sends.length, 0)
+    } finally { await act(async () => renderer.unmount()) }
+  })
+}

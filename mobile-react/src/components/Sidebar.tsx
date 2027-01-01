@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { ActionSheetIOS, ActivityIndicator, Alert, FlatList, Image, Platform, Pressable, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-controller'
 import { MenuView, type MenuAction, type MenuComponentRef } from '@expo/ui/community/menu'
@@ -10,6 +10,7 @@ import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import type { Session, TimelineSearchResult } from '../types'
 import { formatChatDate, isUnread, runtimeSummary } from '../lib/format'
 import { sidebarSessionSections, type SidebarStatus } from '../lib/sidebar-sections'
+import { chatFolders } from '../lib/chat-folders'
 import { sessionNeedsProviderInteraction, sessionPendingInteractionCount } from '../lib/claude-controls'
 import { sessionAttentionLevel, type NotificationLevel } from '../lib/notification-levels'
 import { dismissAppKeyboard } from '../lib/app-keyboard'
@@ -68,7 +69,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   onAddServer: () => void
   onManageServers: () => void
   onSettings: () => void
-  onNewChat: () => void
+  onNewChat: (folder?: string) => void
   onOpenChat?: () => void
   onEmptyWorkspaces: () => void
 }) {
@@ -286,14 +287,7 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
       if (profileScopeIsCurrent(profileScope)) setOpeningSearchResultId(null)
     })
   }, [closeSearch, dismissSearchKeyboard, onOpenChat, profileScope, seekTimelineResult, select])
-  const folders = useMemo(() => {
-    const values = new Set(['General', ...folderOrder])
-    for (const session of sessions) {
-      const folder = session.folder?.trim()
-      if (folder && !['Pinned', 'Archived'].includes(folder)) values.add(folder)
-    }
-    return [...values]
-  }, [folderOrder, sessions])
+  const folders = useMemo(() => chatFolders(folderOrder, sessions), [folderOrder, sessions])
   const movableFolders = useMemo(() => folders.filter(folder => folder !== 'General'), [folders])
   const createFolder = () => {
     const scope = profileScope
@@ -301,13 +295,16 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
     dismissSearchKeyboard()
     void promptText({
       title: 'New folder',
-      message: 'Create a folder, then move chats into it from the chat actions menu.',
       confirmLabel: 'Create',
       placeholder: 'Folder name',
     }).then(value => {
       if (!profileScopeIsCurrent(scope)) return
       const name = value?.trim()
-      if (name && !folders.includes(name)) setFolderOrder([...movableFolders, name], scope.profileGeneration)
+      if (!name) return
+      if (name === 'Pinned' || name === 'Archived') return Alert.alert(t('Choose a different folder name.'))
+      const state = useAppStore.getState()
+      const current = chatFolders(state.folderOrder, state.sessions)
+      if (!current.includes(name)) setFolderOrder([...current.filter(folder => folder !== 'General'), name], scope.profileGeneration)
     })
   }
   const moveFolder = (folder: string, direction: 'up' | 'down') => {
@@ -447,6 +444,11 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
           canMoveUp={movableFolders.indexOf(item.folder) > 0}
           canMoveDown={movableFolders.indexOf(item.folder) >= 0 && movableFolders.indexOf(item.folder) < movableFolders.length - 1}
           onDismissKeyboard={dismissSearchKeyboard}
+          onNewChat={() => {
+            if (!profileScopeIsCurrent(profileScope) || needsServerSetup) return
+            if (searchVisible) closeSearch()
+            onNewChat(item.folder)
+          }}
           onToggle={() => {
             if (!profileScopeIsCurrent(profileScope)) return
             const status = item.status
@@ -533,34 +535,42 @@ export function Sidebar({ compact, profiles, activeProfileId, switchingProfileId
   )
 }
 
-function FolderHeader({ item, profileScope, collapsed, canMoveUp, canMoveDown, onDismissKeyboard, onToggle, onMove }: {
+function FolderHeader({ item, profileScope, collapsed, canMoveUp, canMoveDown, onDismissKeyboard, onNewChat, onToggle, onMove }: {
   item: Extract<Row, { kind: 'header' }>
   profileScope: ProfileScope
   collapsed: boolean
   canMoveUp: boolean
   canMoveDown: boolean
   onDismissKeyboard: () => void
+  onNewChat: () => void
   onToggle: () => void
   onMove: (direction: 'up' | 'down') => void
 }) {
   const colors = usePalette()
-  const movable = !item.status && !['Pinned', 'General', 'Archived'].includes(item.folder)
+  const menu = useRef<MenuComponentRef>(null)
+  const regular = !item.status && item.folder !== 'Pinned' && item.folder !== 'Archived'
+  const movable = regular && item.folder !== 'General'
   const displayTitle = item.status || !movable ? t(item.title) : item.title
-  const openMoveSheet = () => {
-    if (!profileScopeIsCurrent(profileScope)) return
+  const actions: MenuAction[] = [{ id: 'new-chat', title: t('New chat in this folder'), image: 'plus' }]
+  if (movable && canMoveUp) actions.push({ id: 'move-up', title: t('Move Folder Up'), image: 'arrow.up' })
+  if (movable && canMoveDown) actions.push({ id: 'move-down', title: t('Move Folder Down'), image: 'arrow.down' })
+  const runAction = (id: string) => {
+    if (!regular || !profileScopeIsCurrent(profileScope)) return
+    if (id === 'new-chat') onNewChat()
+    if (id === 'move-up' && movable && canMoveUp) onMove('up')
+    if (id === 'move-down' && movable && canMoveDown) onMove('down')
+  }
+  const openFolderActions = () => {
+    if (!regular || !profileScopeIsCurrent(profileScope)) return
     onDismissKeyboard()
-    const available = [
-      ...(canMoveUp ? [{ title: 'Move Folder Up', direction: 'up' as const }] : []),
-      ...(canMoveDown ? [{ title: 'Move Folder Down', direction: 'down' as const }] : []),
-    ]
-    const cancelButtonIndex = available.length
+    if (Platform.OS !== 'ios') return menu.current?.show()
     ActionSheetIOS.showActionSheetWithOptions({
-      title: item.title,
-      options: [...available.map(action => t(action.title)), t('Cancel')],
-      cancelButtonIndex,
+      title: displayTitle,
+      options: [...actions.map(action => action.title), t('Cancel')],
+      cancelButtonIndex: actions.length,
     }, index => {
-      const action = available[index]
-      if (action && profileScopeIsCurrent(profileScope)) onMove(action.direction)
+      const id = actions[index]?.id
+      if (id) runAction(id)
     })
   }
   const header = <Pressable
@@ -568,11 +578,11 @@ function FolderHeader({ item, profileScope, collapsed, canMoveUp, canMoveDown, o
     accessibilityRole="button"
     accessibilityLabel={`${t(collapsed ? 'Expand' : 'Collapse')} ${displayTitle}`}
     accessibilityState={{ expanded: !collapsed }}
-    accessibilityHint={movable && Platform.OS === 'ios' ? 'Long press to reorder this folder.' : undefined}
+    accessibilityHint={regular ? t('Long press for folder actions.') : undefined}
     onPress={() => { onDismissKeyboard(); onToggle() }}
-    onLongPress={movable && Platform.OS === 'ios' ? openMoveSheet : undefined}
+    onLongPress={regular ? openFolderActions : undefined}
     delayLongPress={350}
-    style={[styles.header, movable && Platform.OS !== 'ios' && styles.headerInShell]}
+    style={[styles.header, regular && Platform.OS !== 'ios' && styles.headerInShell]}
   >
     {item.status ? <View style={[styles.statusGroupDot, { backgroundColor: item.status === 'running' ? colors.green : item.attentionLevel === 'emergency' ? colors.red : item.attentionLevel === 'important' ? colors.pink : colors.blue }]} /> : null}
     <Text style={[styles.headerText, { color: colors.muted }]}>{displayTitle}</Text>
@@ -581,15 +591,9 @@ function FolderHeader({ item, profileScope, collapsed, canMoveUp, canMoveDown, o
       {collapsed ? <ChevronRight size={13} color={colors.muted} /> : <ChevronDown size={13} color={colors.muted} />}
     </View>
   </Pressable>
-  if (!movable || Platform.OS === 'ios') return header
-  return <View style={styles.folderHeaderShell}>{header}<AndroidMoreMenu testID={`folder-actions-${item.folder}`} label={`${item.title} folder actions`} title={item.title} color={colors.muted} actions={[
-    { id: 'move-up', title: t('Move Folder Up'), image: 'arrow.up', attributes: { disabled: !canMoveUp } },
-    { id: 'move-down', title: t('Move Folder Down'), image: 'arrow.down', attributes: { disabled: !canMoveDown } },
-  ]} onAction={action => {
-    if (!profileScopeIsCurrent(profileScope)) return
-    if (action === 'move-up') onMove('up')
-    if (action === 'move-down') onMove('down')
-  }} /></View>
+  if (!regular || Platform.OS === 'ios') return header
+  return <View style={styles.folderHeaderShell}>{header}<AndroidMoreMenu menu={menu} testID={`folder-actions-${item.folder}`}
+    label={`${displayTitle} folder actions`} title={displayTitle} color={colors.muted} actions={actions} onAction={runAction} /></View>
 }
 
 function SessionRow({ session, profileScope, running, searchSnippet, opening, folders, canMoveUp, canMoveDown, onMoveUp, onMoveDown, onDismissKeyboard, onPress, promptText }: {
@@ -623,11 +627,38 @@ function SessionRow({ session, profileScope, running, searchSnippet, opening, fo
   const fork = useAppStore(state => state.forkSession)
   const remove = useAppStore(state => state.deleteSession)
   const folderSheetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const menu = useRef<MenuComponentRef>(null)
 
   useEffect(() => () => {
     if (folderSheetTimer.current) clearTimeout(folderSheetTimer.current)
     folderSheetTimer.current = null
   }, [profileScope.activeProfileId, profileScope.profileGeneration, session.id])
+  const afterSheet = (action: () => void) => {
+    if (folderSheetTimer.current) clearTimeout(folderSheetTimer.current)
+    folderSheetTimer.current = setTimeout(() => {
+      folderSheetTimer.current = null
+      if (sessionScopeIsCurrent(profileScope, session.id)) action()
+    }, 180)
+  }
+  const moveToFolder = async (folder: string, create = false) => {
+    if (!folder || !sessionScopeIsCurrent(profileScope, session.id)) return
+    if (folder === 'Pinned' || folder === 'Archived') return Alert.alert(t('Choose a different folder name.'))
+    const state = useAppStore.getState()
+    const current = state.sessions.find(value => value.id === session.id)
+    if (!current || current.archived || current.folder !== session.folder || current.pinned !== session.pinned) return
+    if (!current.pinned && (current.folder?.trim() || 'General') === folder) return
+    const newFolder = create && !chatFolders(state.folderOrder, state.sessions).includes(folder)
+    const moved = await update(session.id, { folder, pinned: false }, profileScope.profileGeneration)
+    if (!moved || !newFolder || !sessionScopeIsCurrent(profileScope, session.id)) return
+    const latest = useAppStore.getState()
+    if (!latest.folderOrder.includes(folder)) latest.setFolderOrder([...latest.folderOrder, folder], profileScope.profileGeneration)
+  }
+  const requestNewFolder = () => {
+    if (!sessionScopeIsCurrent(profileScope, session.id)) return
+    onDismissKeyboard()
+    void promptText({ title: 'New folder', placeholder: 'Folder name', confirmLabel: 'Create and move' })
+      .then(value => { if (value?.trim()) void moveToFolder(value.trim(), true) })
+  }
   const requestRename = () => {
     const scope = profileScope
     if (!sessionScopeIsCurrent(scope, session.id)) return
@@ -664,13 +695,14 @@ function SessionRow({ session, profileScope, running, searchSnippet, opening, fo
     else if (id === 'pin') void update(session.id, { pinned: !session.pinned }, profileScope.profileGeneration)
     else if (id === 'archive') void update(session.id, { archived: !session.archived }, profileScope.profileGeneration)
     else if (id === 'delete') confirmDelete()
-    else if (id.startsWith('folder:')) void update(session.id, { folder: decodeURIComponent(id.slice(7)), pinned: false }, profileScope.profileGeneration)
+    else if (id === 'new-folder') requestNewFolder()
+    else if (id.startsWith('folder:')) void moveToFolder(decodeURIComponent(id.slice(7)))
   }
-  const folderActions: MenuAction[] = folders.map(folder => ({
+  const folderActions: MenuAction[] = [{ id: 'new-folder', title: t('New folder…'), image: 'folder.badge.plus' }, ...folders.map<MenuAction>(folder => ({
     id: `folder:${encodeURIComponent(folder)}`,
     title: folder,
     state: !session.pinned && (session.folder?.trim() || 'General') === folder ? 'on' : 'off',
-  }))
+  }))]
   const actions: MenuAction[] = [
     { id: 'read-state', title: t(unread ? 'Mark as Read' : 'Mark as Unread'), image: unread ? 'envelope.open' : 'envelope.badge' },
     { id: 'rename', title: t('Rename Chat'), image: 'pencil' },
@@ -690,23 +722,23 @@ function SessionRow({ session, profileScope, running, searchSnippet, opening, fo
     const scope = profileScope
     if (!sessionScopeIsCurrent(scope, session.id)) return
     onDismissKeyboard()
-    const cancelButtonIndex = folders.length
-    const currentFolder = session.folder?.trim() || 'General'
     ActionSheetIOS.showActionSheetWithOptions({
       title: t('Move to Folder'),
       message: session.title,
-      options: [...folders.map(folder => folder === currentFolder && !session.pinned ? `✓ ${folder}` : folder), t('Cancel')],
-      cancelButtonIndex,
+      options: [...folderActions.map(action => action.state === 'on' ? `✓ ${action.title}` : action.title), t('Cancel')],
+      cancelButtonIndex: folderActions.length,
     }, index => {
       if (!sessionScopeIsCurrent(scope, session.id)) return
-      const folder = folders[index]
-      if (folder) void update(session.id, { folder, pinned: false }, scope.profileGeneration)
+      const id = folderActions[index]?.id
+      if (id === 'new-folder') afterSheet(requestNewFolder)
+      else if (id) runAction(id)
     })
   }
   const openActionSheet = () => {
     const scope = profileScope
     if (!sessionScopeIsCurrent(scope, session.id)) return
     onDismissKeyboard()
+    if (Platform.OS !== 'ios') return menu.current?.show()
     const sheetActions: Array<{ id: string; title: string; destructive?: boolean }> = [
       { id: 'read-state', title: unread ? 'Mark as Read' : 'Mark as Unread' },
       { id: 'rename', title: 'Rename Chat' },
@@ -731,15 +763,7 @@ function SessionRow({ session, profileScope, running, searchSnippet, opening, fo
       if (!sessionScopeIsCurrent(scope, session.id)) return
       const action = sheetActions[index]
       if (!action) return
-      if (action.id === 'move-folder') {
-        if (folderSheetTimer.current) clearTimeout(folderSheetTimer.current)
-        folderSheetTimer.current = setTimeout(() => {
-          folderSheetTimer.current = null
-          if (!sessionScopeIsCurrent(scope, session.id)) return
-          openFolderSheet()
-        }, 180)
-        return
-      }
+      if (action.id === 'move-folder') return afterSheet(openFolderSheet)
       runAction(action.id)
     })
   }
@@ -748,11 +772,11 @@ function SessionRow({ session, profileScope, running, searchSnippet, opening, fo
       testID={`chat-row-${session.id}`}
       accessibilityRole="button"
       accessibilityLabel={session.title}
-      accessibilityHint={welcome ? 'Tap to open the local setup guide.' : Platform.OS === 'ios' ? 'Tap to open. Long press for chat actions.' : 'Tap to open. Use the adjacent More button for chat actions.'}
+      accessibilityHint={welcome ? 'Tap to open the local setup guide.' : 'Tap to open. Long press for chat actions.'}
       accessibilityState={{ disabled: opening }}
       disabled={opening}
       delayLongPress={350}
-      onLongPress={!welcome && Platform.OS === 'ios' ? openActionSheet : undefined}
+      onLongPress={!welcome ? openActionSheet : undefined}
       onPress={() => {
         if (!sessionScopeIsCurrent(profileScope, session.id)) return
         onPress()
@@ -790,14 +814,13 @@ function SessionRow({ session, profileScope, running, searchSnippet, opening, fo
   // hosts retain the touch after returning from a chat, making every row look
   // dead. Android actions live behind a separate 44pt More target instead.
   if (welcome || Platform.OS === 'ios') return pressableRow
-  return <View style={styles.sessionShell}>{pressableRow}<AndroidMoreMenu testID={`chat-actions-${session.id}`} label={`${session.title} chat actions`} title={session.title} color={colors.muted} actions={actions} onAction={action => {
+  return <View style={styles.sessionShell}>{pressableRow}<AndroidMoreMenu menu={menu} testID={`chat-actions-${session.id}`} label={`${session.title} chat actions`} title={session.title} color={colors.muted} actions={actions} onAction={action => {
     if (!sessionScopeIsCurrent(profileScope, session.id)) return
     runAction(action)
   }} /></View>
 }
 
-function AndroidMoreMenu({ testID, label, title, color, actions, onAction }: { testID: string; label: string; title: string; color: string; actions: MenuAction[]; onAction: (action: string) => void }) {
-  const menu = useRef<MenuComponentRef>(null)
+function AndroidMoreMenu({ menu, testID, label, title, color, actions, onAction }: { menu: RefObject<MenuComponentRef | null>; testID: string; label: string; title: string; color: string; actions: MenuAction[]; onAction: (action: string) => void }) {
   return <MenuView ref={menu} title={title} actions={actions} onPressAction={event => onAction(event.nativeEvent.event)} style={styles.moreMenuTrigger}><Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={() => menu.current?.show()} style={styles.moreButton}><MoreHorizontal size={18} color={color} /></Pressable></MenuView>
 }
 

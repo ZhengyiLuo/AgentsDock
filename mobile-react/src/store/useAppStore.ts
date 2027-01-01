@@ -711,8 +711,8 @@ interface AppState extends SidebarGroupingPreferences {
   removeFailedUpload(fileUri: string, expectedGeneration?: number, expectedSessionId?: string): void
   updateSession(sessionId: string, patch: Partial<Pick<Session, 'title' | 'folder' | 'cwd' | 'backend' | 'codex_provider' | 'provider_connection' | 'model' | 'effort' | 'system_prompt' | 'codex_approval_policy' | 'codex_sandbox_mode' | 'codex_permission_profile' | 'codex_approvals_reviewer' | 'claude_permission_mode' | 'cursor_permission_mode' | 'opencode_permission_mode' | 'gemini_permission_mode' | 'provider_jobs_access' | 'pinned' | 'archived'>>, expectedGeneration?: number): Promise<boolean>
   reloadProvider(sessionId: string, expectedGeneration?: number): Promise<ProviderReloadResult | null>
-  createSession(input: CreateSessionInput, expectedGeneration?: number, recoveryAttempts?: readonly ChatBackendChoice[]): Promise<boolean>
-  quickCreateSession(expectedGeneration?: number): Promise<boolean>
+  createSession(input: CreateSessionInput, expectedGeneration?: number, quick?: { attempts: readonly ChatBackendChoice[]; preserveDefaults: boolean }): Promise<boolean>
+  quickCreateSession(expectedGeneration?: number, folder?: string): Promise<boolean>
   setChatDefaults(patch: Partial<ChatDefaults>): void
   forkSession(sessionId: string, expectedGeneration?: number): Promise<void>
   deleteSession(sessionId: string, expectedGeneration?: number): Promise<void>
@@ -3037,7 +3037,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       providerReloadInFlight.delete(inFlightKey)
     }
   },
-  async createSession(input, expectedGeneration, recoveryAttempts) {
+  async createSession(input, expectedGeneration, quick) {
     const selectionError = providerSelectionError(get().health, get().runtime, input, true)
     if (selectionError) {
       set({ error: selectionError })
@@ -3058,7 +3058,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       set(state => ({
         sessions: [...state.sessions, session],
-        chatDefaults: {
+        // Folder actions are a one-off destination. Reveal the new row after
+        // the server accepts it and keep the user's saved preferences intact.
+        collapsedFolders: quick?.preserveDefaults ? state.collapsedFolders.filter(folder => folder !== input.folder) : state.collapsedFolders,
+        chatDefaults: quick?.preserveDefaults ? state.chatDefaults : {
           backend: input.backend,
           ...(input.provider_account_id ? { provider_account_id: input.provider_account_id } : {}),
           ...(input.codex_provider === 'custom' ? { codex_provider: 'custom' as const } : {}),
@@ -3080,19 +3083,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       })
       return true
     } catch (error) {
-      if (recoveryAttempts && connectionIsCurrent(scope) && error instanceof ServerError) {
-        const attempted = [...recoveryAttempts, chatBackendChoice(input)]
+      if (quick && connectionIsCurrent(scope) && error instanceof ServerError) {
+        const attempted = [...quick.attempts, chatBackendChoice(input)]
         const fallback = newChatRecoveryInput(input, get().health, get().runtime, error.status, error.message, attempted)
-        if (fallback) return get().createSession(fallback, scope.generation, attempted)
+        if (fallback) return get().createSession(fallback, scope.generation, { ...quick, attempts: attempted })
       }
       if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) })
       return false
     }
   },
-  quickCreateSession(expectedGeneration) {
+  quickCreateSession(expectedGeneration, folder) {
     const scope = validatedConnectionOrReport(get, set, expectedGeneration)
     if (!scope) return Promise.resolve(false)
     if (quickCreateSessionInFlight?.scope === scope) return quickCreateSessionInFlight.promise
+    const destination = folder?.trim()
+    if (destination === 'Pinned' || destination === 'Archived') return Promise.resolve(false)
     const state = get()
     // Capture the last open chat on this server before any asynchronous reads.
     const selected = state.sessions.find(session => session.id === state.selectedSessionId
@@ -3135,7 +3140,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : {}
       return get().createSession({
         title: 'New chat',
-        folder: selected ? selected.folder?.trim() || 'General' : state.chatDefaults.folder.trim() || 'General',
+        folder: destination || (selected ? selected.folder?.trim() : state.chatDefaults.folder.trim()) || 'General',
         cwd: choice !== preferred ? defaultCwd : selected ? selected.cwd?.trim() || defaultCwd : state.chatDefaults.cwd.trim() || defaultCwd,
         ...(isCustomProvider(selection) || selection.provider_account_id ? selection : { backend: selection.backend }),
         model,
@@ -3143,7 +3148,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...permissions,
         ...(source && choice === preferred && source.provider_jobs_access != null
           ? { provider_jobs_access: source.provider_jobs_access } : {}),
-      }, scope.generation, [])
+      }, scope.generation, { attempts: [], preserveDefaults: Boolean(destination) })
     })().catch(error => {
       if (!isStaleConnectionError(error, scope)) set({ error: errorMessage(error) })
       return false

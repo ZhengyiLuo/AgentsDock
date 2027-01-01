@@ -80,6 +80,27 @@ try {
   }, 'successful quick creation remembers the effective defaults')
   assert.equal(useAppStore.getState().selectedSessionId, 'created-1')
 
+  for (const folder of ['General', 'Empty folder', 'Research / Notes']) {
+    resetCreation({ collapsedFolders: ['Other', folder] })
+    const oldDefaults = useAppStore.getState().chatDefaults
+    assert.equal(await useAppStore.getState().quickCreateSession(0, `  ${folder}  `), true)
+    assert.deepEqual(requests, [{
+      title: 'New chat', folder, cwd: selected.cwd, backend: selected.backend,
+      model: selected.model, effort: selected.effort, codex_approval_policy: 'on-request',
+      codex_sandbox_mode: 'read-only', codex_permission_profile: null, codex_approvals_reviewer: 'user',
+    }], 'a folder action overrides only the destination, without creating then moving the chat')
+    assert.equal(useAppStore.getState().chatDefaults, oldDefaults, 'a folder action leaves saved defaults intact')
+    assert.deepEqual(useAppStore.getState().collapsedFolders, ['Other'])
+  }
+  resetCreation({ selectedSessionId: null, sessions: [], collapsedFolders: ['Empty folder'] })
+  for (const reserved of ['Pinned', 'Archived']) assert.equal(await useAppStore.getState().quickCreateSession(0, reserved), false)
+  assert.equal(await useAppStore.getState().quickCreateSession(-1, 'Empty folder'), false)
+  assert.equal(requests.length, 0, 'reserved sections and stale profiles must not create chats')
+  assert.equal(await useAppStore.getState().quickCreateSession(0, 'Empty folder'), true)
+  assert.equal(requests[0].backend, defaults.backend)
+  assert.equal(requests[0].folder, 'Empty folder')
+  assert.deepEqual(useAppStore.getState().chatDefaults, defaults)
+
   for (const permissionMode of ['default', 'acceptEdits', 'bypassPermissions', 'plan'] as const) {
     resetCreation({
       chatDefaults: { ...defaults, backend: 'codex' },
@@ -231,6 +252,10 @@ try {
   resetCreation({ sessions: [{ ...selected, provider_account_id: named.id }], runtime: accountCatalog })
   assert.equal(await useAppStore.getState().quickCreateSession(0), true)
   assert.equal(requests[0].provider_account_id, named.id, 'the previous chat retains its own account')
+  resetCreation({ sessions: [{ ...selected, provider_account_id: named.id }], runtime: accountCatalog })
+  assert.equal(await useAppStore.getState().quickCreateSession(0, 'Another'), true)
+  assert.equal(requests[0].provider_account_id, named.id, 'the folder cannot change the selected provider account')
+  assert.deepEqual(useAppStore.getState().chatDefaults, defaults)
   resetCreation({ selectedSessionId: null, runtime: { ...accountCatalog, provider_accounts: [] },
     chatDefaults: { ...defaults, backend: 'codex', provider_account_id: named.id } })
   assert.equal(await useAppStore.getState().quickCreateSession(0), false)

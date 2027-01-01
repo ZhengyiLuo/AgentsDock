@@ -34,7 +34,7 @@ test('Android storage writes are restricted to pre-MediaStore devices, without l
   assert.ok(manifest.manifest['uses-permission'].some(item => item.$['android:name'].endsWith('INTERNET')))
 })
 
-test('composed Expo plugins retain QR camera and add-only media permissions without microphone access', () => {
+test('chat voice has its own permissions alongside the QR camera and add-only media permissions', () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const generated = JSON.parse(execFileSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--type', 'introspect', '--json'], {
     cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 60_000,
@@ -46,7 +46,14 @@ test('composed Expo plugins retain QR camera and add-only media permissions with
   const camera = permissions.find(item => item.$['android:name'] === 'android.permission.CAMERA')
   assert.ok(camera, 'QR scanning requires an Android camera permission declaration')
   assert.notEqual(camera.$['tools:node'], 'remove')
-  assert.equal(permissions.find(item => item.$['android:name'] === 'android.permission.RECORD_AUDIO').$['tools:node'], 'remove')
+  for (const name of ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS']) {
+    const declarations = permissions.filter(item => item.$['android:name'] === 'android.permission.' + name)
+    assert.equal(declarations.length, 1)
+    assert.notEqual(declarations[0].$['tools:node'], 'remove')
+  }
+  const plist = generated._internal.modResults.ios.infoPlist
+  assert.match(plist.NSMicrophoneUsageDescription, /dictate a draft/)
+  assert.match(plist.NSSpeechRecognitionUsageDescription, /editable text/)
   assert.equal(permissions.find(item => item.$['android:name'].endsWith('WRITE_EXTERNAL_STORAGE')).$['android:maxSdkVersion'], '28')
   for (const name of ['READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED']) {
     assert.equal(permissions.find(item => item.$['android:name'] === `android.permission.${name}`).$['tools:node'], 'remove')

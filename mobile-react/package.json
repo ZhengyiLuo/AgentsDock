@@ -15,6 +15,7 @@
     "agentsdock-android-updater": "file:modules/agentsdock-android-updater",
     "agentsdock-native-terminal": "file:modules/agentsdock-native-terminal",
     "agentsdock-native-video": "file:modules/agentsdock-native-video",
+    "base64-js": "1.5.1",
     "expo": "57.0.23",
     "expo-blur": "~57.0.0",
     "expo-build-properties": "57.0.20",
@@ -47,6 +48,7 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "4.25.2",
     "react-native-svg": "15.15.4",
+    "react-native-webrtc": "155.0.2",
     "react-native-webview": "13.16.1",
     "zustand": "^5.0.14"
   },

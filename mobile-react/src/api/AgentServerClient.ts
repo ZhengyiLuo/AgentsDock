@@ -1,4 +1,6 @@
 import { parseWorkspaceSnapshot, type WorkspaceDocument, type WorkspaceSnapshot } from '../lib/chat-workspaces'
+import { fromByteArray } from 'base64-js'
+import { openVoiceSocket } from './voice-socket'
 import { parseChatInboxDelete, parseChatInboxPage } from '../lib/chat-inbox'
 import type {
   AgentFile,
@@ -1234,6 +1236,22 @@ export class AgentServerClient {
     this.transportStops.add(stop)
     connect()
     return stop
+  }
+
+  voiceSocket(sessionId: string, open = openVoiceSocket) {
+    const { configuration } = this.captureScope()
+    const endpoint = new URL(buildURL(configuration.baseURL, `/api/sessions/${encodeURIComponent(sessionId)}/voice/ws`))
+    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
+    const protocols = ['agentsdock.voice.v1']
+    if (!configuration.token) throw new Error('Voice requires an authenticated connection.')
+    const encoded = fromByteArray(new TextEncoder().encode(configuration.token))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    protocols.push('agentsdock-token.' + encoded)
+    const socket = open(endpoint.toString(), protocols)
+    const stop = () => socket.close()
+    this.transportStops.add(stop)
+    socket.onClosed(() => { this.transportStops.delete(stop) })
+    return socket
   }
 
   terminal(

@@ -101,6 +101,8 @@ test('Expo keeps Chinese privacy descriptions on iOS without undefined Android s
   assert.deepEqual(ios.localesMap['zh-CN'], {
     NSLocalNetworkUsageDescription: 'AgentsDock 需要连接同一局域网或 Tailscale 网络中的 Agent 服务器。',
     NSCameraUsageDescription: '允许 AgentsDock 扫描服务器连接二维码。',
+    NSMicrophoneUsageDescription: '使用麦克风听写草稿或进行你发起的语音通话。',
+    NSSpeechRecognitionUsageDescription: '将语音转换为可编辑的文字。设备端语音识别不可用时，Apple 可能会在线处理你的语音。',
     NSPhotoLibraryUsageDescription: '允许 AgentsDock 访问你选择发送给 Agent 的照片和视频。',
     NSPhotoLibraryAddUsageDescription: '允许 AgentsDock 将你选择的图片和视频保存到相册。',
   })

@@ -1344,6 +1344,7 @@ export interface SideQuestionsCapability {
 }
 
 export interface HealthCapabilities {
+  gemini_voice_v1?: { available?: boolean; version?: number }
   provider_accounts_v1?: { available?: boolean; version?: number; modes?: Partial<Record<Backend, string[]>> }
   claude_turn_followup_v1?: { available: boolean; version?: number }
   codex_turn_steer_v1?: { available: boolean; version?: number }

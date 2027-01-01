@@ -1,5 +1,17 @@
 # Public development log
 
+## 2027-01-01 — Mobile folders and voice controls
+
+- Long-press a folder header to start a new chat in that folder. To move an
+  existing chat, long-press its row or pick a folder in Chat Details.
+  Both places let you create a folder as part of the move.
+- In Claude and Gemini chats, the microphone puts speech into the editable
+  draft. Review the text before sending. Speech recognition uses the device’s
+  system service, which may process speech online.
+- On servers that advertise Gemini Live, chats configured for the Google
+  Gemini API can start a separate audio call with captions, mute and end
+  controls. The provider key stays on the server.
+
 ## 2026-12-31 — Choose a provider account for a mobile chat
 
 - iPhone and iPad build **0.1.5 (238)** is available to **Zenith Tester**. Apple completed processing without warnings or errors. [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/5cc7b74e1fed30d4afce243f92ccfdd4f698c4d7)

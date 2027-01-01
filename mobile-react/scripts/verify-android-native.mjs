@@ -62,7 +62,6 @@ for (const permission of [
   'android.permission.READ_MEDIA_VIDEO',
   'android.permission.READ_MEDIA_AUDIO',
   'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
-  'android.permission.RECORD_AUDIO',
 ]) {
   const declaration = permissionDeclaration(permission)
   if (!declaration.includes('tools:node="remove"')) fail(`${permission} is not explicitly removed`)
@@ -71,6 +70,10 @@ const storageWrite = permissionDeclaration('android.permission.WRITE_EXTERNAL_ST
 if (!storageWrite.includes('android:maxSdkVersion="28"') || storageWrite.includes('tools:node="remove"')) fail('media-save storage writes must remain limited to Android 9 and earlier')
 if (application.includes('android:requestLegacyExternalStorage')) fail('legacy external storage mode must remain disabled')
 const camera = permissionDeclaration('android.permission.CAMERA')
+for (const name of ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS']) {
+  const declaration = permissionDeclaration('android.permission.' + name)
+  if (!declaration || declaration.includes('tools:node="remove"')) fail('Chat voice requires ' + name)
+}
 if (!camera || camera.includes('tools:node="remove"')) fail('QR scanning requires Android camera permission')
 
 const mainApplication = path.join('android', 'app', 'src', 'main', 'java', ...android.package.split('.'), 'MainApplication.kt')

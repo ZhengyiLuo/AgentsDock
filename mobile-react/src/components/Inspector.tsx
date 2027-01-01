@@ -15,6 +15,7 @@ import { radius, typography, usePalette } from '../theme'
 import type { ProviderJobsAccess, RuntimeOption } from '../types'
 import { Text, TextInput } from './AppText'
 import { ModelDropdown } from './ModelDropdown'
+import { ChatFolderPicker } from './ChatFolderPicker'
 import { t } from '../i18n'
 import { useLanguageStore } from '../store/useLanguageStore'
 import { MediaGrid } from './MediaGrid'
@@ -89,7 +90,6 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
   const deleteJob = useAppStore(state => state.deleteJob)
   const refreshFiles = useAppStore(state => state.refreshFiles)
   const [title, setTitle] = useState(session?.title ?? '')
-  const [folder, setFolder] = useState(session?.folder ?? 'General')
   const [cwd, setCwd] = useState(session?.cwd ?? '')
   const [systemPrompt, setSystemPrompt] = useState(session?.system_prompt ?? '')
   const [mediaOpen, setMediaOpen] = useState(false)
@@ -179,10 +179,9 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
   }
   useEffect(() => {
     setTitle(session?.title ?? '')
-    setFolder(session?.folder ?? 'General')
     setCwd(session?.cwd ?? '')
     setSystemPrompt(session?.system_prompt ?? '')
-  }, [session?.cwd, session?.folder, session?.system_prompt, session?.title])
+  }, [session?.cwd, session?.system_prompt, session?.title])
   useEffect(() => {
     for (const job of jobs) {
       if (jobRunFeedback[job.id]?.phase === 'deferred' && job.manual_run_pending === false) {
@@ -220,7 +219,8 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
       <Field label="Agent jobs"><ChoiceField title="Agent jobs" disabled={!jobsAccess.available} value={jobsAccess.effective} options={jobsAccessOptions} onChange={value => { if (scopeIsCurrent() && jobsAccess.available) void update(sessionId, { provider_jobs_access: value as ProviderJobsAccess }, profileGeneration) }} /></Field>
       <Text style={[styles.hint, { color: colors.muted }]}>{jobsAccess.available ? `${providerJobsAccessLabel(jobsAccess.effective)}${jobsAccess.inheritedDefault ? ' (server default)' : ''}. ${providerJobsAccessDescription(jobsAccess.effective)}` : 'Update AgentsServer to set Read-only or Blocked. Human job controls remain available.'}</Text>
       <Field label="System prompt"><TextInput value={systemPrompt} onChangeText={setSystemPrompt} onBlur={() => { const clean = systemPrompt.trim(); if (scopeIsCurrent() && clean !== (session.system_prompt ?? '')) void update(sessionId, { system_prompt: clean || null }, profileGeneration) }} multiline maxLength={12_000} placeholder="Optional per-chat instructions" placeholderTextColor={colors.muted} style={[styles.multilineInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]} /></Field>
-      <Field label="Folder"><TextInput value={folder} onChangeText={setFolder} onBlur={() => { if (scopeIsCurrent()) void update(sessionId, { folder: folder.trim() || 'General' }, profileGeneration) }} style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]} /></Field>
+      <Field label="Folder" alignTop><ChatFolderPicker key={JSON.stringify([activeProfileId, profileGeneration, sessionId])}
+        sessionId={sessionId} value={session.folder ?? 'General'} enabled={connected && !workspaceAdopting} isCurrent={scopeIsCurrent} /></Field>
       <Field label="Working directory"><TextInput value={cwd} onChangeText={setCwd} onBlur={() => { if (scopeIsCurrent()) void update(sessionId, { cwd: cwd.trim() }, profileGeneration) }} autoCapitalize="none" autoCorrect={false} style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]} /></Field>
     </View>
 

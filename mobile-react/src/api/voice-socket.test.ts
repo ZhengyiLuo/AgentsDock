@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { openVoiceSocket, type SocketModule } from './voice-socket'
+
+const protocols = ['agentsdock.voice.v1', 'agentsdock-token.Zml4dHVyZQ']
+for (const protocol of [protocols[0], '', 'unrelated']) {
+  test('native voice signaling checks negotiated protocol ' + JSON.stringify(protocol), async () => {
+    const actions: string[] = []
+    let id = ''
+    let notify!: Parameters<SocketModule['addListener']>[1]
+    const socket = openVoiceSocket('wss://server/api/sessions/example/voice/ws', protocols, {
+      async open(owner, _, offered) { id = owner; assert.deepEqual(offered, protocols) },
+      async send(owner, text) { assert.equal(owner, id); actions.push(text) },
+      async close(owner) { assert.equal(owner, id); actions.push('closed') },
+      addListener(_, callback) { notify = callback; return { remove() { actions.push('released') } } },
+    })
+    socket.onopen = () => actions.push('open')
+    socket.onmessage = event => actions.push(event.data)
+    socket.onerror = () => actions.push('error')
+    socket.onClosed(() => actions.push('unregistered'))
+    notify({ id: 'other', state: 'open', protocol })
+    assert.deepEqual(actions, [])
+    notify({ id, state: 'open', protocol })
+    if (protocol === protocols[0]) {
+      socket.send('start')
+      notify({ id, state: 'message', data: 'answer' })
+      socket.send('stop')
+      socket.close()
+      assert.deepEqual(actions, ['open', 'start', 'answer', 'stop', 'released', 'unregistered', 'closed'])
+    } else assert.deepEqual(actions, ['released', 'unregistered', 'closed', 'error'])
+    socket.close()
+    notify({ id, state: 'message', data: 'stale' })
+    assert.equal(socket.readyState, 3)
+    assert.equal(actions.filter(tag => tag === 'closed').length, 1)
+    assert.ok(!actions.includes('stale'))
+  })
+}

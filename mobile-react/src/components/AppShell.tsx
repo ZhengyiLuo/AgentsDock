@@ -296,11 +296,11 @@ function AppShellContent() {
     setMcpSessionId(sessionId)
     requestAnimationFrame(dismissAppKeyboard)
   }, [])
-  const quickNewChat = useCallback(async () => {
+  const quickNewChat = useCallback(async (folder?: string) => {
     if (quickChatInFlight.current) return
     quickChatInFlight.current = true
     try {
-      const created = await useAppStore.getState().quickCreateSession(profileGeneration)
+      const created = await useAppStore.getState().quickCreateSession(profileGeneration, folder)
       if (created) {
         trackEvent('chat_created')
         if (compact) setMobileChatOpen(true)
@@ -506,7 +506,7 @@ function AppShellContent() {
 
   const connectionKey = `${activeProfileId ?? 'none'}:${profileGeneration}`
   const sidebar = <>
-    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onEmptyWorkspaces={() => openWorkspacePage({ kind: 'list' })} onNewChat={() => void quickNewChat()} onOpenChat={() => { chatWorkspaces.setPage(null); trackEvent('chat_opened'); openMobileChat() }} />
+    <Sidebar key={`sidebar:${connectionKey}`} compact={compact} profiles={serverProfileItems} activeProfileId={activeProfileId} switchingProfileId={switchingProfileId} onAddServer={() => openServers('add')} onManageServers={() => openServers('manage')} onSettings={openSettings} onEmptyWorkspaces={() => openWorkspacePage({ kind: 'list' })} onNewChat={quickNewChat} onOpenChat={() => { chatWorkspaces.setPage(null); trackEvent('chat_opened'); openMobileChat() }} />
     {sidebarLimits && showSidebar && selected ? <WorkspaceDivider testID="workspace-sidebar-divider" label="Resize chat list"
       edge="right" width={sidebarWidth} minWidth={sidebarLimits.min} maxWidth={sidebarLimits.max}
       onWidthChange={setPreferredSidebarWidth} /> : null}
