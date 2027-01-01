@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, Menu, powerMonitor, protocol, se
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
-import { registerIpc } from './ipc'
+import { isAppRendererURL, registerIpc } from './ipc'
 import { appLog } from './logger'
 import { reportStorageError } from './storage-health'
 import { AppService } from './service'
@@ -167,8 +167,15 @@ if (!app.requestSingleInstanceLock()) {
         }
       })
       appLog('main', 'IPC registered')
-      session.defaultSession.setPermissionCheckHandler(() => false)
-      session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+      const isMainRenderer = (contents: Electron.WebContents | null, details: { isMainFrame: boolean; requestingUrl?: string }) =>
+        Boolean(contents && mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents
+          && details.isMainFrame && isAppRendererURL(details.requestingUrl || contents.getURL()))
+      session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+        permission === 'media' && details.mediaType === 'audio' && isMainRenderer(contents, details))
+      session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+        callback(permission === 'media' && 'mediaTypes' in details && details.mediaTypes?.length === 1
+          && details.mediaTypes[0] === 'audio' && isMainRenderer(contents, details))
+      })
       session.defaultSession.protocol.handle('agentsdock-media', async request => {
         const resource = parseMediaURL(request.url)
         if (!service || !resource) return mediaNotFoundResponse()

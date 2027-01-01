@@ -28,6 +28,17 @@ async function stageNativeFiles(files: File[]): Promise<Array<import('../shared/
 }
 
 const api: AgentsDockAPI = {
+  voice: {
+    settings: (scope, sessionId) => ipcRenderer.invoke('voice:settings', scope, sessionId),
+    select: (scope, sessionId, voice) => ipcRenderer.invoke('voice:select', scope, sessionId, voice),
+    connect: (scope, sessionId, connectionId, start) => ipcRenderer.invoke('voice:connect', scope, sessionId, connectionId, start),
+    disconnect: (scope, sessionId, connectionId) => ipcRenderer.invoke('voice:disconnect', scope, sessionId, connectionId),
+    onEvent: listener => {
+      const receive = (_event: Electron.IpcRendererEvent, event: import('../shared/voice').VoiceEvent): void => listener(event)
+      ipcRenderer.on('voice:event', receive)
+      return () => ipcRenderer.removeListener('voice:event', receive)
+    }
+  },
   intelligence: {
     read: (scope, sessionId, path) => ipcRenderer.invoke('intelligence:read', scope, sessionId, path),
     files: (scope, sessionId, query, limit) => ipcRenderer.invoke('intelligence:files', scope, sessionId, query, limit),
