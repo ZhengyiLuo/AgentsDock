@@ -943,7 +943,6 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     value={providerChoice}
     choices={backendChoices}
     voice={voice.settings}
-    timing={voice.timing}
     effort={effortChoices.length ? {
       value: effort ?? '',
       choices: effortChoices,

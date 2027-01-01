@@ -3,7 +3,6 @@ import { startVoiceCall } from '../api/voice-call'
 import { liveVoiceProfile, supportsDictation, voiceBinding, type Caption } from '../lib/chat-voice'
 import { requestedSessionRuntime } from '../lib/provider-selection'
 import { geminiVoiceKey, readGeminiVoice } from '../lib/gemini-voice'
-import { voiceStartup, type VoiceTiming } from '../lib/voice-timing'
 import { client, useAppStore } from './useAppStore'
 
 // A call belongs to the original server, account and session. The selected
@@ -46,22 +45,17 @@ interface ActiveCall {
   toggleMute: () => void
 }
 interface CallState {
-  timing: VoiceTiming | null
   active: ActiveCall | null
   connected: boolean
   muted: boolean
   captions: Caption[]
   error: { scope: string; message: string } | null
 }
-const idle: CallState = { active: null, connected: false, muted: false, captions: [], error: null, timing: null }
+const idle: CallState = { active: null, connected: false, muted: false, captions: [], error: null }
 
 // Deliberately transient. Captions shouldn't invalidate unrelated chat UI or
 // be written into the local workspace cache on every speech fragment.
 export const useLiveVoiceCall = create<CallState>(() => idle)
-
-// Only retain the most recent attempt, in memory. Never attach diagnostic
-// data to a transcript, an analytics event, or the chat's persisted state.
-export const useLastVoiceTiming = create<{ owner: string; timing: VoiceTiming } | null>(() => null)
 
 // System surfaces carry no chat, account, or server identifiers. Resolve
 // their return action only against the live, in-memory owner.
@@ -80,11 +74,6 @@ export function beginLiveVoiceCall(sessionId: string, scope: string) {
   const origin = useAppStore.getState().health
   const owner = target.owner
   const profile = target.call
-  const timing = voiceStartup(result => {
-    if (!current()) return
-    useLiveVoiceCall.setState({ timing: result })
-    if (!result.waiting) useLastVoiceTiming.setState({ owner, timing: result }, true)
-  })
   let transport: ReturnType<typeof startVoiceCall> | undefined
   function current() {
     const state = useAppStore.getState()
@@ -124,7 +113,7 @@ export function beginLiveVoiceCall(sessionId: string, scope: string) {
       else if (event.state === 'connected') useLiveVoiceCall.setState({ connected: true })
       else finish(event.error === 'permission' ? 'Allow microphone access in Settings to start a call.'
         : event.error ? 'Voice call unavailable. Check your connection and provider account.' : undefined)
-    }, undefined, timing)
+    })
   }
   const key = profile.channel === 'events' ? selectedGeminiKey(sessionId) : null
   if (key) void readGeminiVoice(key).then(connect, () => connect())

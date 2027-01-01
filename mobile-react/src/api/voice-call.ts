@@ -3,7 +3,6 @@ import type { AgentServerClient } from './AgentServerClient'
 import type { VoiceSocket } from './voice-socket'
 import { geminiHistory, mergeCaption, type Caption, type LiveVoiceProfile, type VoicePacket } from '../lib/chat-voice'
 import { isGeminiVoice } from '../lib/gemini-voice'
-import type { voiceStartup } from '../lib/voice-timing'
 
 export type CallUpdate = { state: 'connected' } | { state: 'captions'; captions: Caption[] }
   | { state: 'ended'; error?: 'permission' | 'connection' }
@@ -24,7 +23,6 @@ export function startVoiceCall(
   isCurrent: () => boolean,
   update: (event: CallUpdate) => void,
   loadRTC = () => import('react-native-webrtc'),
-  timing?: ReturnType<typeof voiceStartup>,
 ) {
   let peer: RTCPeerConnection | undefined
   let channel: ReturnType<RTCPeerConnection['createDataChannel']> | undefined
@@ -49,7 +47,6 @@ export function startVoiceCall(
   function finish(error?: 'permission' | 'connection') {
     if (closed) return
     closed = true
-    timing?.finish()
     clearTimeout(timeout)
     clearTimeout(iceTimeout)
     signal.removeEventListener('abort', abort)
@@ -123,7 +120,6 @@ export function startVoiceCall(
   async function connect() {
     const rtc = await loadRTC()
     if (!current()) return
-    timing?.ready()
     let media: MediaStream
     try {
       media = await rtc.mediaDevices.getUserMedia({ audio: true, video: false })
@@ -133,7 +129,6 @@ export function startVoiceCall(
       return
     }
     if (!current()) { releaseMedia(media); return }
-    timing?.microphone()
     stream = media
     const track = media.getAudioTracks()[0]
     if (!track) { failed(); return }
@@ -152,7 +147,6 @@ export function startVoiceCall(
           if (!answered || connected) return
           connected = true
           clearTimeout(timeout)
-          timing?.finish()
           socket?.callConnected?.()
           update({ state: 'connected' })
           break
@@ -172,7 +166,6 @@ export function startVoiceCall(
       if (parsed.type !== 'answer') { receive(parsed); return }
       if (answered || !offered || typeof parsed.sdp !== 'string' || !parsed.sdp) { failed(); return }
       answered = true
-      timing?.answered()
       if (profile.channel === 'events' && parsed.transcript_history === true) {
         const signaling = socket
         history = geminiHistory(line => {
@@ -190,7 +183,6 @@ export function startVoiceCall(
       if (!signalingReady || !offerReady || offered || !current() || !connection.localDescription?.sdp || socket?.readyState !== 1) return
       offered = true
       clearTimeout(iceTimeout)
-      timing?.sent()
       const voice = profile.channel === 'events' && isGeminiVoice(profile.voice) ? profile.voice : undefined
       try { socket.send(JSON.stringify({ type: 'start', sdp: connection.localDescription.sdp, voice })) } catch { failed() }
     }
@@ -198,7 +190,6 @@ export function startVoiceCall(
       if (!current()) { finish(); return }
       if (socket?.protocol !== 'agentsdock.voice.v1') { failed(); return }
       signalingReady = true
-      timing?.server()
       sendOffer()
     }
     const offer = await connection.createOffer()
@@ -208,7 +199,6 @@ export function startVoiceCall(
     const gathered = () => {
       if (offerReady || !current()) return
       offerReady = true
-      timing?.offer()
       sendOffer()
     }
     connection.onicegatheringstatechange = () => {

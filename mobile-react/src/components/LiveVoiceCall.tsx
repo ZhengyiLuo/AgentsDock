@@ -1,7 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
 import { Mic, MicOff, Phone, PhoneOff } from 'lucide-react-native'
 import { t } from '../i18n'
-import { voiceStages } from '../lib/voice-timing'
 import { useLiveVoiceCall } from '../store/liveVoiceCall'
 import { useAppStore } from '../store/useAppStore'
 import { radius, spacing, typography, usePalette } from '../theme'
@@ -27,8 +26,7 @@ function CallControls({ prefix }: { prefix: string }) {
 function useStatus() {
   const connected = useLiveVoiceCall(state => state.connected)
   const muted = useLiveVoiceCall(state => state.muted)
-  const waiting = useLiveVoiceCall(state => state.timing?.waiting)
-  return t(!connected ? waiting ? voiceStages[waiting] : 'Connecting…' : muted ? 'Muted' : 'Live')
+  return t(!connected ? 'Connecting…' : muted ? 'Muted' : 'Live')
 }
 
 export function LiveVoicePanel() {

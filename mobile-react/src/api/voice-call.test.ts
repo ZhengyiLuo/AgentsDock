@@ -5,7 +5,6 @@ import { AgentServerClient, AgentServerClientDisposedError, AgentServerClientUnv
 import { liveVoiceProfile, type Caption } from '../lib/chat-voice'
 import { startVoiceCall, type CallUpdate } from './voice-call'
 import type { VoiceSocket } from './voice-socket'
-import { voiceStartup, type VoiceTiming } from '../lib/voice-timing'
 
 const token = 'fixture-🎙/录音'
 const profile = liveVoiceProfile({
@@ -81,7 +80,7 @@ test('the validated client scopes voice to its lifetime and sends UTF-8 credenti
   assert.throws(() => voiceSocket('three'), AgentServerClientDisposedError)
 })
 
-async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}, voice = profile, timing?: ReturnType<typeof voiceStartup>) {
+async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}, voice = profile) {
   const { client, sockets, voiceSocket } = transport(t)
   client.markValidated()
   let current = true
@@ -119,7 +118,7 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
     mediaDevices: { async getUserMedia(request: unknown) { requests.push(request); await permission(); return media } },
     RTCPeerConnection: function () { return peer },
   } as unknown as typeof import('react-native-webrtc'))
-  const call = startVoiceCall({ voiceLifetimeSignal: client.voiceLifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC, timing)
+  const call = startVoiceCall({ voiceLifetimeSignal: client.voiceLifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC)
   t.after(() => call.end())
   await flush()
   assert.deepEqual(requests, [{ audio: true, video: false }])
@@ -145,49 +144,23 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
   return { client, sockets, updates, track, media, peer, channel, call, offer, released, changeAccount: () => { current = false } }
 }
 
-test('startup timing counts parallel work once and announces audio only on the first connection', async t => {
-  let ms = 0
-  const reports: VoiceTiming[] = []
-  const clock = voiceStartup(event => reports.push(event), () => ms)
-  ms = 15
-  const { peer, sockets, call, updates } = await fixture(t, async () => { ms += 50 }, profile, clock)
-  ms += 40
-  sockets[0].open()
-  assert.equal(reports.at(-1)?.waiting, 'offer')
-  ms += 60
-  peer.iceGatheringState = 'complete'
-  peer.onicegatheringstatechange?.()
-  assert.equal(reports.at(-1)?.waiting, 'answer')
-  ms += 820
-  sockets[0].receive({ type: 'answer', sdp: 'remote' })
-  assert.equal(reports.at(-1)?.waiting, 'media')
-  ms += 70
+test('only the first audio connection announces Live', async t => {
+  const { peer, offer, call, updates } = await fixture(t)
+  const socket = await offer()
+  socket.receive({ type: 'answer', sdp: 'remote' })
   peer.connectionState = 'connected'
   peer.onconnectionstatechange?.()
-  const last = reports.at(-1)
-  assert.deepEqual(last, {
-    total: 1055, slowest: 'answer', waiting: undefined,
-    durations: { setup: 15, microphone: 50, server: 40, offer: 100, answer: 820, media: 70 },
-  })
-  ms += 9000
   peer.onconnectionstatechange?.()
-  assert.equal(sockets[0].connectedCalls, 1)
+  assert.equal(socket.connectedCalls, 1)
   assert.deepEqual(updates, [{ state: 'connected' }])
   call.end()
-  assert.equal(reports.at(-1), last)
 })
 
-test('failed connection retains the measured wait without sounding the connected cue', async t => {
-  let ms = 0
-  const reports: VoiceTiming[] = []
-  const { offer } = await fixture(t, undefined, profile, voiceStartup(r => reports.push(r), () => ms))
+test('failed connections stay silent', async t => {
+  const { offer } = await fixture(t)
   const socket = await offer()
-  ms += 4800
   socket.onerror?.()
   assert.equal(socket.connectedCalls, 0)
-  assert.equal(reports.at(-1)?.slowest, 'answer')
-  assert.equal(reports.at(-1)?.durations.answer, 4800)
-  assert.equal(reports.at(-1)?.waiting, undefined)
 })
 
 test('ICE gathering overlaps signaling without sending before the socket is authenticated', async t => {

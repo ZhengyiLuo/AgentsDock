@@ -5,11 +5,11 @@
 - With message previews enabled, an incomplete cached reply now triggers a lookup for that exact event. Incoming cross-chat mail can show its public preview when the server confirms the recipient and unread message. Delivery status changes use short labels.
 - Tests covered opening a chat or disabling previews while a lookup is pending, mismatched events, unavailable content and private metadata. Actual notification display on a phone remains unverified.
 
-## Unreleased — Live call feedback, startup timing and voice selection
+## Unreleased — Live call feedback and voice selection
 
-- Live shows the current connection step. A short cue plays once when audio connects, and the iPhone Live Activity starts at that point. The mute and hangup controls remain separate from the running chat's Stop action.
-- Tap the agent in the composer to change a supported Codex account's voice or a Gemini voice on this device. Open **Live connection time** to see the longest step in the most recent attempt. The [mobile guide](../mobile-react/README.md#diagnosing-a-slow-live-connection) explains how to interpret the measurements.
-- A simulator test with controlled delays identified the slowest step, requested one cue per connected call and none after early cancellation. A separate server test used a simulated provider to check Codex account preferences. Headphone routing, background audio and provider latency on a physical phone remain unverified.
+- A short cue plays once when audio connects, and the iPhone Live Activity starts at that point. The mute and hangup controls remain separate from the running chat's Stop action.
+- Tap the agent in the composer to change a supported Codex account's voice or a Gemini voice on this device.
+- A simulator test requested one cue per connected call and none after early cancellation. A separate server test used a simulated provider to check Codex account preferences. Headphone routing, background audio and provider latency on a physical phone remain unverified.
 
 ## Unreleased — Choose a mobile chat model and reasoning effort
 

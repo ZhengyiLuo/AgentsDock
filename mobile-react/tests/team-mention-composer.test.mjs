@@ -16,9 +16,9 @@ const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyb
 globalThis.__teamComposerFixture = fixture
 const mocks = {
   '@react-native-async-storage/async-storage': `const prefs = new Map(); export default {getItem: async k => prefs.get(k),setItem: async (k,v) => prefs.set(k,v)}`,
-  '../api/voice-call': `export function startVoiceCall(_client, chat, profile, current, update, _load, timing) {
+  '../api/voice-call': `export function startVoiceCall(_client, chat, profile, current, update) {
     const f = globalThis.__teamComposerFixture
-    f.callProfile = profile; f.timing = timing
+    f.callProfile = profile
     f.callEnds = 0; f.owner = chat; f.callCurrent = current; f.callUpdate = update; f.callMutes = []
     update({ state: 'connected' })
     return { end() { f.callEnds++ }, mute(muted) { f.callMutes.push(muted) } }
@@ -1880,7 +1880,7 @@ test('the composer only reads account voices on request and rejects stale switch
   } finally { await act(async () => renderer.unmount()) }
 })
 
-test('Gemini saves the chosen voice locally, and Live timings follow only the original call owner', async () => {
+test('Gemini keeps voice selection local to the account and shows no diagnostics after hangup', async () => {
   const session = {id:'chat',backend:'gemini',provider_connection:'custom',provider_account_id:'personal',
     provider_connection_catalog:{configured:true,available:true,base_url:'https://generativelanguage.googleapis.com'}}
   reset({ sessions:[session], health:{...health(),capabilities:{gemini_voice_v1:{available:true}}} })
@@ -1893,15 +1893,10 @@ test('Gemini saves the chosen voice locally, and Live timings follow only the or
     await click(renderer, 'chat-call')
     assert.equal(fixture.callProfile.voice, 'Kore')
     assert.equal(byID(renderer, 'chat-live-indicator').length, 1)
-    await act(async () => {
-      const clock = fixture.timing
-      clock.ready(); clock.microphone(); clock.server(); clock.offer(); clock.sent(); clock.answered(); clock.finish()
-    })
     await click(renderer, 'chat-call-end')
     await click(renderer, 'chat-runtime-menu')
-    await click(renderer, 'agent-picker-timing')
-    assert.match(texts(renderer), /Longest step/)
-    await click(renderer, 'agent-picker-back')
+    assert.equal(byID(renderer, 'agent-picker-timing').length, 0)
+    assert.doesNotMatch(texts(renderer), /Live connection time|Longest step/)
     await act(async () => store.setState({ sessions:[{...session,provider_account_id:'work'}] }))
     assert.equal(byID(renderer, 'agent-picker-timing').length, 0)
     await click(renderer, 'agent-picker-voice')

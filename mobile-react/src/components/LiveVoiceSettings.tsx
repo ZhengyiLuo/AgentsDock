@@ -4,7 +4,6 @@ import { Check } from 'lucide-react-native'
 import type { VoiceSettings } from '../api/AgentServerClient'
 import { t } from '../i18n'
 import { GEMINI_VOICES, readGeminiVoice, saveGeminiVoice } from '../lib/gemini-voice'
-import { voiceStages, type VoiceStage, type VoiceTiming } from '../lib/voice-timing'
 import { selectedGeminiKey, selectedVoiceTarget, useLiveVoiceCall } from '../store/liveVoiceCall'
 import { client } from '../store/useAppStore'
 import { spacing, typography, usePalette } from '../theme'
@@ -80,26 +79,6 @@ export function LiveVoiceSettings({ sessionId, scope, provider }: {
         {saving === id ? <ActivityIndicator color={colors.blue} /> : selected ? <Check size={20} color={colors.blue} /> : null}
       </Pressable>
     })}
-  </>
-}
-
-export function formatDuration(ms: number) {
-  return ms < 1000 ? t('{value} ms', { value: ms }) : t('{value} s', { value: (ms / 1000).toFixed(2) })
-}
-
-export function LiveConnectionDetails({ timing }: { timing: VoiceTiming }) {
-  const colors = usePalette()
-  return <>
-    <Text style={[styles.note, { color: colors.muted }]}>{t('Longest step · {step}', { step: t(voiceStages[timing.slowest]) })}</Text>
-    {(Object.keys(voiceStages) as VoiceStage[]).map(stage => {
-      const duration = timing.durations[stage]
-      if (duration === undefined) return null
-      return <View key={stage} style={styles.line}>
-        <Text style={[styles.name, { color: colors.text }]}>{t(voiceStages[stage])}</Text>
-        <Text style={[typography.body, { color: stage === timing.slowest ? colors.blue : colors.muted }]}>{formatDuration(duration)}</Text>
-      </View>
-    })}
-    <Text style={[styles.note, { color: colors.muted }]} localize>Server connection and audio setup run at the same time.</Text>
   </>
 }
 

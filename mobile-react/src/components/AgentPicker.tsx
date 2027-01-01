@@ -74,7 +74,7 @@ function EffortControl({ effort, onSelect }: { effort: RuntimePicker; onSelect: 
   </View>
 }
 
-export function AgentPicker({ value, choices, onChange, onReload, models, effort, voice, timing, children, label, testID, style }: {
+export function AgentPicker({ value, choices, onChange, onReload, models, effort, voice, children, label, testID, style }: {
   value: ChatBackendChoice
   choices: ChatBackendChoice[]
   onChange: (value: ChatBackendChoice) => void
@@ -82,7 +82,6 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
   models?: ModelPicker
   effort?: RuntimePicker
   voice?: ReactNode
-  timing?: { label: string; details: ReactNode } | null
   children: ReactNode
   label: string
   testID: string
@@ -90,8 +89,8 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
 }) {
   const colors = usePalette()
   const { width, height } = useWindowDimensions()
-  const [requestedPage, setPage] = useState<'summary' | 'models' | 'agents' | 'voice' | 'timing'>(models ? 'summary' : 'agents')
-  const page = (requestedPage === 'voice' && !voice) || (requestedPage === 'timing' && !timing)
+  const [requestedPage, setPage] = useState<'summary' | 'models' | 'agents' | 'voice'>(models ? 'summary' : 'agents')
+  const page = (requestedPage === 'voice' && !voice)
     || (requestedPage === 'agents' && models && !choices.length) ? 'summary' : requestedPage
   const [open, setOpen] = useState(false)
   const afterDismiss = useRef<(() => void) | null>(null)
@@ -115,7 +114,7 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
   }
   const agent = chatBackendLabel(value)
   const header = { summary: agent, models: t('{agent} models', { agent }), agents: t('Choose agent'),
-    voice: t('Voice'), timing: t('Live connection time') }[page]
+    voice: t('Voice') }[page]
   const canChangeAgent = models && page === 'summary' && choices.some(choice => choice !== value)
   const back = () => setPage('summary')
   const hasBack = !!models && page !== 'summary'
@@ -182,7 +181,7 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
               </Pressable>
             }}
           /> : <ScrollView key={page} style={styles.body} keyboardShouldPersistTaps="always" contentContainerStyle={styles.options}>
-            {page === 'voice' ? open && voice : page === 'timing' ? timing?.details : models && page === 'summary' ? <>
+            {page === 'voice' ? open && voice : models && page === 'summary' ? <>
               <Pressable testID="agent-picker-models" accessibilityRole="button" accessibilityLabel={t('Model')}
                 accessibilityValue={{ text: modelLabel }} onPress={() => setPage('models')}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
@@ -199,12 +198,6 @@ export function AgentPicker({ value, choices, onChange, onReload, models, effort
                 onPress={() => setPage('voice')} style={({ pressed }) => [styles.row, styles.topRule, { borderColor: colors.border }, pressed && styles.pressed]}>
                 <Phone size={20} color={colors.muted} />
                 <Text style={[styles.name, { color: colors.text }]} localize>Voice</Text>
-                <ChevronRight size={18} color={colors.subtle} />
-              </Pressable> : null}
-              {timing ? <Pressable testID="agent-picker-timing" accessibilityRole="button"
-                onPress={() => setPage('timing')} style={({ pressed }) => [styles.row, styles.topRule, { borderColor: colors.border }, pressed && styles.pressed]}>
-                <Text style={[styles.name, { color: colors.text }]} localize>Live connection time</Text>
-                <Text style={[typography.body, { color: colors.muted }]}>{timing.label}</Text>
                 <ChevronRight size={18} color={colors.subtle} />
               </Pressable> : null}
             </> : choices.map(choice => {

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, PermissionsAndroid, Platform, StyleSheet, View } from 'react-native'
 import { requireOptionalNativeModule } from 'expo-modules-core'
 import { Check, Mic, Phone, X } from 'lucide-react-native'
-import { beginLiveVoiceCall, selectedVoiceTarget, useLastVoiceTiming, useLiveVoiceCall } from '../store/liveVoiceCall'
-import { formatDuration, LiveConnectionDetails, LiveVoiceSettings } from './LiveVoiceSettings'
+import { beginLiveVoiceCall, selectedVoiceTarget, useLiveVoiceCall } from '../store/liveVoiceCall'
+import { LiveVoiceSettings } from './LiveVoiceSettings'
 import { LiveVoicePanel } from './LiveVoiceCall'
 import { t } from '../i18n'
 import { insertDictation } from '../lib/chat-voice'
@@ -51,7 +51,6 @@ export function useComposerVoice(sessionId: string, disabled: boolean, offline: 
   const colors = usePalette()
   const scope = selectedVoiceTarget(sessionId)
   const activeCall = useLiveVoiceCall(state => state.active)
-  const last = useLastVoiceTiming(state => state?.owner === scope?.owner ? state?.timing : null)
   const callError = useLiveVoiceCall(state => state.error)
   const owner = useRef<Activity | null>(null)
   const [phase, setPhase] = useState<'waiting' | 'listening' | 'finishing' | null>(null)
@@ -179,7 +178,6 @@ export function useComposerVoice(sessionId: string, disabled: boolean, offline: 
   return { buttons, panel, dictating, preview, placeholder, edit, acceptPreview,
     settings: idle && showCall && scope?.voiceSettings
       ? <LiveVoiceSettings key={scope.key} sessionId={sessionId} scope={scope.key} provider={scope.voiceSettings} /> : null,
-    timing: last ? { label: formatDuration(last.total), details: <LiveConnectionDetails timing={last} /> } : null,
     inset: dictating ? 94 : idle ? (Number(showDictation) + Number(showCall)) * 44 + 6 : 0 }
 }
 
