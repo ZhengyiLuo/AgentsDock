@@ -34,10 +34,11 @@ function authFailure(reason: unknown): AuthFailure {
   return 'readFailed'
 }
 
-export function CodexAuthSettings({ connected, profileId, profileGeneration, serverTitle, onAPIStatus, onNativeStatus, expanded }: {
+export function CodexAuthSettings({ connected, profileId, profileGeneration, serverTitle, providerAccountId, onAPIStatus, onNativeStatus, expanded }: {
   connected: boolean
   profileId: string | null
   profileGeneration: number
+  providerAccountId?: string
   serverTitle?: string
   onAPIStatus?: (value: boolean) => void
   onNativeStatus?: (value: boolean) => void
@@ -45,6 +46,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
 }) {
   useLocale()
   const fieldId = useId()
+  const draftProfile = providerAccountId ? JSON.stringify([profileId, providerAccountId]) : profileId
   const [status, setStatus] = useState<CodexAuthStatus | null>(null)
   const [statusScope, setStatusScope] = useState<CodexServerSettingsScope | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -71,10 +73,10 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
   const keyInputRef = useRef<HTMLInputElement | null>(null)
   const endpointInputRef = useRef<HTMLInputElement | null>(null)
   useEffect(() => {
-    const flush = () => flushEndpointDraft(profileId, 'codex')
+    const flush = () => flushEndpointDraft(draftProfile, 'codex')
     window.addEventListener('pagehide', flush)
     return () => { window.removeEventListener('pagehide', flush); flush() }
-  }, [profileId])
+  }, [draftProfile])
 
   // Keep credentials out of React state and clear even a detached input when the
   // form, selected server, or settings dialog closes.
@@ -123,11 +125,11 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
     providerRequestRef.current += 1
     invalidateTest()
     const read = window.agentsDock.codex?.auth
-    setLoading(connected && Boolean(profileId) && typeof read === 'function')
+    setLoading(!providerAccountId && connected && Boolean(profileId) && typeof read === 'function')
     if (connected && profileId) {
-      const scope = { profileId, profileGeneration }
-      if (typeof read !== 'function') setError('update')
-      else void read(scope).then(next => {
+      const scope = { profileId, profileGeneration, providerAccountId }
+      if (!providerAccountId && typeof read !== 'function') setError('update')
+      else if (!providerAccountId && read) void read(scope).then(next => {
         if (!ownsRequest(request, scope)) return
         setStatus(next)
         setStatusScope(scope)
@@ -147,7 +149,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
       providerRequestRef.current += 1
       testRequestRef.current += 1
     }
-  }, [connected, profileId, profileGeneration, reload])
+  }, [connected, profileId, profileGeneration, providerAccountId, reload])
 
   useEffect(() => {
     if (formOpen && !providerLoading) endpointInputRef.current?.focus()
@@ -163,7 +165,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
       setReload(value => value + 1)
       return
     }
-    const scope = { profileId, profileGeneration }
+    const scope = { profileId, profileGeneration, providerAccountId }
     const request = ++requestRef.current
     setLoading(true)
     setError(null)
@@ -197,7 +199,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
     invalidateTest()
     setProviderLoading(true)
     setProviderReadFailed(false)
-    const scope = { profileId, profileGeneration }
+    const scope = { profileId, profileGeneration, providerAccountId }
     const request = ++providerRequestRef.current
     try {
       const read = window.agentsDock.codex?.provider
@@ -206,7 +208,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
       if (request !== providerRequestRef.current || !ownsScope(scope)) return
       setProvider(next)
       setProviderScope(scope)
-      setBaseURL(readEndpointDraft(profileId, 'codex')?.baseURL ?? next.base_url ?? 'https://api.openai.com/v1')
+      setBaseURL(readEndpointDraft(draftProfile, 'codex')?.baseURL ?? next.base_url ?? 'https://api.openai.com/v1')
     } catch (reason) {
       if (request === providerRequestRef.current && ownsScope(scope)) {
         const failure = providerFailure(reason)
@@ -220,7 +222,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
 
   async function testConnection() {
     if (!providerEditable || !providerDraftComplete || testing || !profileId || !keyInputRef.current) return
-    const scope = { profileId, profileGeneration }
+    const scope = { profileId, profileGeneration, providerAccountId }
     const request = ++testRequestRef.current
     const revision = draftRevisionRef.current
     let apiKey = keyInputRef.current.value.trim()
@@ -246,7 +248,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
 
   async function saveProvider() {
     if (!providerEditable || !currentProvider?.connection_check_available || !providerDraftComplete || !profileId || !keyInputRef.current) return
-    const scope = { profileId, profileGeneration }
+    const scope = { profileId, profileGeneration, providerAccountId }
     const request = ++providerRequestRef.current
     let apiKey = keyInputRef.current.value.trim()
     invalidateTest()
@@ -274,7 +276,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
 
   async function resetProvider() {
     if (!canResetProvider || !profileId) return
-    const scope = { profileId, profileGeneration }
+    const scope = { profileId, profileGeneration, providerAccountId }
     const request = ++providerRequestRef.current
     clearKey()
     invalidateTest()
@@ -298,7 +300,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
   }
 
   function cancelForm() {
-    flushEndpointDraft(profileId, 'codex')
+    flushEndpointDraft(draftProfile, 'codex')
     clearKey()
     invalidateTest()
     providerRequestRef.current += 1
@@ -317,7 +319,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
   const apiVerified = !providerLoading && !saving && !testing && !showForm && !providerError && !providerReadFailed
     && currentProvider?.configured === true && currentProvider.connection_verified === true
   useEffect(() => { onAPIStatus?.(apiVerified); onNativeStatus?.(nativeSignedIn) }, [apiVerified, nativeSignedIn, onAPIStatus, onNativeStatus])
-  return <><section className={`codex-auth-settings ${nativeSignedIn ? 'connection-connected' : 'connection-unconfirmed'}`} aria-label={t('codexAuth.title')} aria-busy={loading}>
+  return <>{!providerAccountId && <section className={`codex-auth-settings ${nativeSignedIn ? 'connection-connected' : 'connection-unconfirmed'}`} aria-label={t('codexAuth.title')} aria-busy={loading}>
     <span className="codex-auth-settings-icon">{nativeSignedIn ? <CheckCircle2 size={18} /> : <KeyRound size={17} />}</span>
     <div className="codex-auth-settings-copy">
       <div className="codex-auth-settings-heading">
@@ -335,7 +337,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
       {currentStatus?.login_reload_available && <small>{t(currentStatus.login_reload_pending ? 'codexAuth.reloadPending' : 'codexAuth.reloadHelp')}</small>}
       {error && <small className="codex-auth-settings-error" role="alert">{t(`codexAuth.${error}`)}</small>}
     </div>
-  </section>
+  </section>}
   <section className={`codex-auth-settings provider-connection ${apiVerified ? 'connection-connected' : 'connection-unconfirmed'}`} aria-label={t('connections.title', { provider: 'Codex' })} aria-busy={saving || providerLoading || testing}>
     <span className="codex-auth-settings-icon">{apiVerified ? <CheckCircle2 size={18} /> : <KeyRound size={17} />}</span>
     <div className="codex-auth-settings-copy">
@@ -356,7 +358,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
       </small>
       {currentProvider?.configured && !showForm && <small>{currentProvider.base_url}</small>}
       {currentProvider?.configured && !showForm && !apiVerified && <button type="button" className="quiet-button" disabled={!canOpenSettings} onClick={() => { clearKey(); invalidateTest(); setFormOpen(true) }}>{t('connections.configure')}</button>}
-      <CustomModelSettings backend="codex" active={expanded === true && apiVerified} onSaved={() => setReload(value => value + 1)} />
+      <CustomModelSettings providerAccountId={providerAccountId} backend="codex" active={expanded === true && apiVerified} onSaved={() => setReload(value => value + 1)} />
       {showForm && <form className="codex-auth-settings-form" onSubmit={event => { event.preventDefault(); void saveProvider() }}>
         {providerLoading && <small>{t('codexAuth.providerLoading')}</small>}
         <small>{t('connections.draftHelp')}</small>
@@ -366,7 +368,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
           <input ref={endpointInputRef} id={`${fieldId}-endpoint`} aria-label={t('codexAuth.baseURL')} required type="url" value={baseURL} disabled={!providerEditable} autoComplete="off" spellCheck={false}
             onChange={event => {
               setBaseURL(event.currentTarget.value); invalidateTest()
-              queueEndpointDraft(profileId, 'codex', { baseURL: event.currentTarget.value, model: '', protocol: 'responses', authHeader: 'bearer' })
+              queueEndpointDraft(draftProfile, 'codex', { baseURL: event.currentTarget.value, model: '', protocol: 'responses', authHeader: 'bearer' })
             }} />
         </div>
         <div className="provider-connection-field"><label htmlFor={`${fieldId}-protocol`}>{t('connections.protocol')}</label>
@@ -395,7 +397,7 @@ export function CodexAuthSettings({ connected, profileId, profileGeneration, ser
       </form>}
       {showForm && providerEditable && currentProvider?.configured && !hasKey && baseURL === currentProvider.base_url && profileId && <details className="provider-connection-advanced"><summary>{t('codexProvider.check')}</summary><CodexModelCompatibilityCheck
         key={`${profileId}:${profileGeneration}:${currentProvider.credential_id ?? currentProvider.base_url}`}
-        scope={{ profileId, profileGeneration }} credentialId={currentProvider.credential_id} /></details>}
+        scope={{ profileId, profileGeneration, providerAccountId }} credentialId={currentProvider.credential_id} /></details>}
       {providerError && <small className="codex-auth-settings-error" role="alert">{t(`codexAuth.${providerError}`)}</small>}
       {providerNotice && providerScopeMatches && <small role="status">{t(`codexAuth.${providerNotice}`)}</small>}
     </div>

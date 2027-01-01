@@ -605,3 +605,18 @@ describe('auth-scoped retired model selections', () => {
     expect(runtimeCatalogOptions(retired, 'codex', 'models', 'gpt-5.5', 'custom').map(o => o.value)).toContain('gpt-5.5')
   })
 })
+
+it('round-trips two named accounts without relying on the default login', () => {
+  const north = { backend: 'codex', mode: 'native', name: 'North', id: 'a'.repeat(32) } as const
+  const south = { ...north, mode: 'custom', name: 'South', id: 'b'.repeat(32) } as const
+  const catalog: RuntimeCatalog = { backends: {}, provider_accounts: [north, south] }
+  const health: Health = { ok: true, capabilities: { provider_accounts_v1: { version: 1, available: true, modes: { codex: ['native', 'custom'] } } } }
+  const choices = selectableChatBackendChoices(health, catalog)
+  expect(choices).toEqual([`codex@native@${north.id}`, `codex@custom@${south.id}`])
+  for (const [index, choice] of choices.entries()) {
+    const binding = chatBackendSelection(choice)
+    expect(binding).toEqual({ backend: 'codex', codex_provider: index ? 'custom' : 'default', provider_connection: 'default', provider_account_id: index ? south.id : north.id })
+    expect(chatBackendChoice(binding)).toBe(choice)
+  }
+  expect(selectableChatBackendChoices({ ok: true }, catalog)).toEqual([])
+})

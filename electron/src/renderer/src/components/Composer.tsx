@@ -24,6 +24,7 @@ import { messageAnalyticsProps } from '../lib/session-analytics'
 import { COMPOSER_DRAFT_APPEND_EVENT, type ComposerDraftAppendDetail } from '../lib/composer-draft-append'
 import { modelCommandArgument, resolveModelCommand, sessionModelPatch } from '../lib/model-command'
 import { backendLabel, formatBytes, runtimeLabel } from '../lib/format'
+import { useAccountCatalog } from '../lib/account-catalog'
 import { CodexModelDiscovery } from './CodexModelDiscovery'
 import { cancelComposerEditorLayout, composerTextCanUseMirror, observeComposerEditorWidth, scheduleComposerEditorLayout, syncComposerEditorMirror } from '../lib/composer-editor-layout'
 import { awaitAllClaudePermissionUpdates, awaitClaudePermissionUpdates } from '../lib/claude-permission-updates'
@@ -546,7 +547,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
   const pendingSubmission = useAppStore(state => selectedId ? state.pendingTurnSubmissions[selectedId] : undefined)
   const pendingSubmissionMode = pendingSubmission?.mode
   const stopping = useAppStore(state => selectedId ? state.stoppingSessionIds.has(selectedId) : false)
-  const catalog = useAppStore(state => state.runtimeCatalog)
+  const catalog = useAccountCatalog(session?.provider_account_id)
   const healthRevision = useAppStore(state => composerHealthContractRevision(state.health))
   const health = useMemo(() => useAppStore.getState().health, [healthRevision])
   const codexFollowUp = useCodexFollowUpMode()
@@ -1298,7 +1299,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
         setRuntimeMenuOpen(true)
         return
       }
-      const options = runtimeCatalogOptions(liveState.runtimeCatalog, liveSession.backend, 'models', liveSession.model,
+      const options = runtimeCatalogOptions(liveSession.provider_account_id ? catalog : liveState.runtimeCatalog, liveSession.backend, 'models', liveSession.model,
         liveSession.provider_connection === 'custom' ? 'custom' : liveSession.codex_provider,
         liveSession.provider_connection_catalog ?? liveSession.codex_provider_catalog)
       const option = resolveModelCommand(modelArgument, options)
@@ -1307,7 +1308,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
       modelCommandPendingRef.current = modelCommandKey
       try {
         let saved = false
-        await liveState.updateSession(liveSession.id, sessionModelPatch(liveSession, liveState.runtimeCatalog, option.value), {
+        await liveState.updateSession(liveSession.id, sessionModelPatch(liveSession, liveSession.provider_account_id ? catalog : liveState.runtimeCatalog, option.value), {
           // A cleared model may be resolved to the API connection's concrete
           // default (for example Cursor's "auto") by the server.
           onConfirmed: updated => { saved = option.value === '' || (updated.model ?? '') === option.value }
@@ -3494,7 +3495,7 @@ function RuntimeMenu({
   focusSection?: 'model' | 'reasoning' | null
 }) {
   useLocale()
-  const catalog = useAppStore(state => state.runtimeCatalog)
+  const catalog = useAccountCatalog(activeSession.provider_account_id)
   const codexRuntime = useCodexRuntime()
   const claudeRuntime = useClaudeRuntime()
   const session = sessionRuntimeForNextTurn(activeSession)
@@ -3575,7 +3576,7 @@ function RuntimeMenu({
           {models.map(option => <DropdownMenu.CheckboxItem data-runtime-section="model" key={option.value || 'default'} className="menu-item" disabled={option.locked} title={option.locked ? option.locked_reason ?? undefined : undefined} checked={(session.model ?? '') === option.value} onCheckedChange={() => selectModel(option.value)}>{option.label}{option.locked && !isCustomCodex ? <span className="menu-item-locked-hint">{" "}{t("ui.Composer.upgrade_required_838a00a")}</span> : null}</DropdownMenu.CheckboxItem>)}
           {isCustomAPI && <>
             <DropdownMenu.Item className="menu-item" onSelect={() => { setManualModel(session.model ?? ''); setManualModelOpen(true) }}>{t('codexProvider.manualModel')}</DropdownMenu.Item>
-            {session.backend !== 'cursor' && <CodexModelDiscovery backend={session.backend} menu sessionId={session.id} />}
+            {session.backend !== 'cursor' && <CodexModelDiscovery providerAccountId={session.provider_account_id ?? undefined} backend={session.backend} menu sessionId={session.id} />}
           </>}
           {session.backend !== 'cursor' && session.backend !== 'opencode' && efforts.some(option => Boolean(option.value)) && <>
             <DropdownMenu.Separator className="menu-separator" />
@@ -3711,7 +3712,7 @@ function BackendMenu({ session: activeSession, running, admitting, pendingChange
   const providerLocked = isBackendLocked(session)
   // Both endpoint choices use the same native Codex conversation. The server
   // saves changes made during a turn and applies them at its idle boundary.
-  const codexEndpointOnly = session.backend === 'codex' && (providerLocked || running || admitting)
+  const codexEndpointOnly = !session.provider_account_id && session.backend === 'codex' && (providerLocked || running || admitting)
   const backends = codexEndpointOnly
     ? ['codex', 'codex-custom'] as const
     : selectableChatBackendChoices(health, catalog)
@@ -3726,20 +3727,23 @@ function BackendMenu({ session: activeSession, running, admitting, pendingChange
         ? 'Wait for the message to be accepted before changing backend'
         : t('ui.composer.changeAgent')
   const activeProvider = session.provider_connection === 'custom' ? 'custom' : (activeSession.codex_provider_control?.active_provider ?? activeSession.codex_provider)
-  const providerLabel = backendLabel(session.backend, activeProvider)
-  const compactLabel = session.backend === 'codex' && activeProvider === 'custom'
+  const boundAccount = catalog?.provider_accounts?.find(item => item.id === session.provider_account_id)
+  const providerLabel = [backendLabel(session.backend, activeProvider), session.provider_account_id ? boundAccount?.name ?? t('accounts.unavailable') : null].filter(Boolean).join(' · ')
+  const compactLabel = !session.provider_account_id && session.backend === 'codex' && activeProvider === 'custom'
     ? t('codexProvider.compactLabel')
     : providerLabel
   const selectedChoice = chatBackendChoice(session)
   const chip = <button className="backend-chip" title={title} aria-label={providerLabel} disabled={disabled}><BackendMark backend={session.backend} size={17} /><span>{compactLabel}</span>{pendingChange && <span title={pendingChange} aria-label={pendingChange}> · {t('codexProvider.saved')}</span>}{!disabled && <ChevronDown size={12} />}</button>
   if (disabled) return chip
   return <Tooltip.Provider delayDuration={250}><DropdownMenu.Root><DropdownMenu.Trigger asChild>{chip}</DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu-content" side="top" align="start">{backends.map(choice => {
-    const { backend, codex_provider, provider_connection } = chatBackendSelection(choice)
+    const selection = chatBackendSelection(choice)
+    const { backend, codex_provider, provider_connection } = selection
+    const account = catalog?.provider_accounts?.find(item => item.id === selection.provider_account_id)
     if (choice === 'codex-custom' && !codexCustomProviderAvailable(health, catalog)) return <DropdownMenu.Item key={choice} className="menu-item" onSelect={() => {
       window.dispatchEvent(new CustomEvent('agentsdock:app-settings-section', { detail: 'providers' }))
       useAppStore.getState().setModal('appSettings', true)
     }}><BackendMark backend="codex" size={15} />{t('codexProvider.label')}{' '}<span className="menu-item-locked-hint">{t('codexProvider.configure')}</span></DropdownMenu.Item>
-    const unavailable = backend === 'cursor' && provider_connection !== 'custom' && !cursorAvailable || backend === 'opencode' && provider_connection !== 'custom' && !openCodeAvailable
+    const unavailable = !account && (backend === 'cursor' && provider_connection !== 'custom' && !cursorAvailable || backend === 'opencode' && provider_connection !== 'custom' && !openCodeAvailable)
     const unavailableReason = (backend === 'opencode' ? openCodeUnavailableReason : cursorUnavailableReason) || t('ui.Composer.agentUnavailableFallback')
     if (unavailable) return <Tooltip.Root key={backend}>
       <Tooltip.Trigger asChild>
@@ -3753,9 +3757,9 @@ function BackendMenu({ session: activeSession, running, admitting, pendingChange
       <Tooltip.Portal><Tooltip.Content className="shortcut-tooltip backend-unavailable-tooltip" side="right" sideOffset={7}><span>{unavailableReason}</span><Tooltip.Arrow className="shortcut-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal>
     </Tooltip.Root>
     return <DropdownMenu.CheckboxItem key={choice} className="menu-item" checked={selectedChoice === choice} onCheckedChange={() => {
-      if (selectedChoice !== choice) void useAppStore.getState().updateSession(session.id, { backend, codex_provider, provider_connection, model: null, effort: null })
+      if (selectedChoice !== choice) void useAppStore.getState().updateSession(session.id, { ...selection, ...(session.provider_account_id && !account ? { provider_account_id: null } : {}), model: null, effort: null })
       else if (pendingChange) void useAppStore.getState().updateSession(session.id, { backend, codex_provider, provider_connection })
-    }}><BackendMark backend={backend} size={15} />{backendLabel(backend, provider_connection === 'custom' ? 'custom' : codex_provider)}</DropdownMenu.CheckboxItem>
+    }}><BackendMark backend={backend} size={15} />{backendLabel(backend, provider_connection === 'custom' ? 'custom' : codex_provider)}{account ? ` · ${account.name}` : ''}</DropdownMenu.CheckboxItem>
   })}<DropdownMenu.Separator className="menu-separator" /><DropdownMenu.Item className="menu-item" onSelect={() => openAIProviderSettings()}><Plus size={15} />{t('connections.addAgent')}</DropdownMenu.Item></DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></Tooltip.Provider>
 }
 
@@ -4858,6 +4862,7 @@ function queuedTurnRuntimeAdmissionError(
   catalog: Parameters<typeof runtimeSelectionError>[1]
 ): string | null {
   if (!sourceSession) return t("ui.Composer.queuedTurnRuntimeAdmissionError.the_source_chat_is_no_longer_available_0704bd1")
+  if (sourceSession.provider_account_id) return sessionRuntimeAdmissionError(sourceSession, health, null)
   const backend = turn.backend ?? sourceSession.backend
   const model = turn.model ?? (backend === sourceSession.backend ? sourceSession.model : null)
   return runtimeSelectionError(health, catalog, backend, model, backend === sourceSession.backend ? (sourceSession.provider_connection === 'custom' ? 'custom' : sourceSession.codex_provider) : undefined, (sourceSession.provider_connection_catalog ?? sourceSession.codex_provider_catalog))

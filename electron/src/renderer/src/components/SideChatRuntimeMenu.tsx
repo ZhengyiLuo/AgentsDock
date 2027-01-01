@@ -1,17 +1,17 @@
+import { useAccountCatalog } from '../lib/account-catalog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown } from 'lucide-react'
 import { t } from '@shared/i18n'
 import { runtimeBackendCatalogFor, runtimeCatalogOptions, runtimeEffortAfterModelChange, runtimeEffortOptions } from '@shared/runtime-catalog'
 import type { Session } from '@shared/types'
 import { runtimeLabel } from '../lib/format'
-import { useAppStore } from '../store/app-store'
 
 /** The ordinary Codex model/effort choices, scoped to the side conversation. */
 export function SideChatRuntimeMenu({ session, model, effort, onChange }: {
   session: Session; model?: string; effort?: string
   onChange: (settings: { model?: string; effort: string }) => void
 }) {
-  const catalog = useAppStore(state => state.runtimeCatalog)
+  const catalog = useAccountCatalog(session.provider_account_id)
   const backend = runtimeBackendCatalogFor(catalog, session.backend, session.codex_provider, session.codex_provider_catalog)
   const models = runtimeCatalogOptions(catalog, session.backend, 'models', model, session.codex_provider, session.codex_provider_catalog)
     .filter(option => option.value || backend?.default_model)

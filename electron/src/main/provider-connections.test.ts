@@ -186,3 +186,21 @@ describe('settings-only provider connection native transport', () => {
       .toEqual({ ok: false, status: 'authentication_failed' })
   })
 })
+
+it('reads a named account on its native-only path and excludes undeclared fields', async () => {
+  const id = '1'.repeat(32)
+  const account = { id, backend: 'codex', mode: 'native', name: 'Work' }
+  const server = createServer((request, response) => {
+    expect(request.url).toBe('/api/admin/provider-accounts/by-id/' + id)
+    expect(request.headers.origin).toBeUndefined()
+    expect(request.headers['sec-fetch-mode']).toBeUndefined()
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify({ account: { ...account, extra: 'private' }, login_command: 'fixture login', unexpected: 'private' }))
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const client = new AgentServerClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, 'synthetic-admin')
+  try {
+    await expect(client.manageNamedProviderAccount({ action: 'read', id })).resolves.toEqual({ account, login_command: 'fixture login' })
+    await expect(client.manageNamedProviderAccount({ action: 'delete', id: '../codex/auth' })).rejects.toThrow()
+  } finally { client.dispose(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
+})

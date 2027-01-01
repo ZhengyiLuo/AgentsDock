@@ -1,3 +1,4 @@
+import { useAccountCatalog } from '../lib/account-catalog'
 // Localized display strings use semantic catalog keys.
 import { t, getLocale } from '@shared/i18n'
 import { useLocale } from '../lib/i18n'
@@ -37,7 +38,7 @@ export function CursorPermissionMenu({
   const saveEpoch = useRef(0)
   const mounted = useRef(true)
   const health = useAppStore(state => state.health)
-  const catalog = useAppStore(state => state.runtimeCatalog)
+  const catalog = useAccountCatalog(session.provider_account_id)
   const permissionModes = supportedCursorPermissionModes(health?.capabilities?.cursor_backend?.permission_modes)
   const available = cursorBackendAvailable(health, catalog) && permissionModes.length > 0
   const unavailableReason = cursorBackendUnavailableReason(health, catalog)
