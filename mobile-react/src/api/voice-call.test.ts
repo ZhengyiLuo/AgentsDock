@@ -24,7 +24,12 @@ class Socket implements VoiceSocket {
   constructor(public url: string, public protocols: string[]) {}
   onClosed(callback: () => void) { this.unregister = callback }
   open() { this.readyState = 1; this.onopen?.() }
-  send(data: string) { this.sent.push(JSON.parse(data)) }
+  acknowledge = true
+  send(data: string) {
+    const packet = JSON.parse(data)
+    this.sent.push(packet)
+    if (this.acknowledge && packet.type === 'stop') this.receive({ type: 'closed' })
+  }
   receive(packet: unknown) { this.onmessage?.({ data: JSON.stringify(packet) }) }
   close() {
     if (this.readyState === 3) return
@@ -87,12 +92,15 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
     release() { this.releases++ },
   }
   const channel = {
+    readyState: 'connecting', sent: [] as string[],
+    send(data: string) { this.sent.push(data) },
     label: '', closes: 0, close() { this.closes++; this.onclose?.() },
     onclose: undefined as undefined | (() => void),
     onmessage: undefined as undefined | ((event: { data: string }) => void),
     receive(packet: unknown) { this.onmessage?.({ data: JSON.stringify(packet) }) },
   }
   const peer = {
+    getReceivers: () => [],
     connectionState: 'new', iceGatheringState: 'gathering', closes: 0,
     remote: [] as unknown[], localDescription: undefined as undefined | { sdp: string },
     onconnectionstatechange: undefined as undefined | (() => void),
@@ -258,3 +266,29 @@ for (const failure of ['protocol', 'premature answer', 'repeated answer', 'malfo
     released()
   })
 }
+
+test('ending a Gemini call releases the mic and drains its completion event', async t => {
+  const { channel, call, peer, track, offer } = await fixture(t)
+  const socket = await offer()
+  socket.acknowledge = false
+  channel.readyState = 'open'
+  call.end()
+  assert.equal(track.stops, 1)
+  assert.deepEqual(channel.sent.map(value => JSON.parse(value)), [{ event_type: 'interaction.complete' }])
+  assert.equal(peer.closes, 0)
+  channel.receive({ event_type: 'interaction.completed' })
+  assert.equal(peer.closes, 1)
+  assert.equal(channel.closes, 1)
+  assert.equal(socket.readyState, 1)
+  socket.receive({ type: 'closed' })
+  assert.equal(socket.readyState, 3)
+})
+
+test('provider completion ends an active interaction without sending it twice', async t => {
+  const { channel, offer, released } = await fixture(t)
+  await offer()
+  channel.readyState = 'open'
+  channel.receive({ event_type: 'interaction.completed' })
+  released()
+  assert.equal(channel.sent.length, 0)
+})

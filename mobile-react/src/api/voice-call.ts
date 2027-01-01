@@ -7,6 +7,7 @@ export type CallUpdate = { state: 'connected' } | { state: 'captions'; captions:
   | { state: 'ended'; error?: 'permission' | 'connection' }
 
 function packet(data: unknown): VoicePacket | null {
+  if (data instanceof ArrayBuffer && data.byteLength <= 256_000) data = new TextDecoder().decode(data)
   if (typeof data !== 'string' || data.length > 256_000) return null
   try {
     const parsed = JSON.parse(data)
@@ -29,6 +30,7 @@ export function startVoiceCall(
   let closed = false
   let offered = false
   let answered = false
+  let completed = false
   let captions: Caption[] = []
   let timeout: ReturnType<typeof setTimeout> | undefined
   let iceTimeout: ReturnType<typeof setTimeout> | undefined
@@ -48,18 +50,56 @@ export function startVoiceCall(
     captions = []
     // Release the microphone even if signaling is already disconnected.
     releaseMedia(stream)
-    channel?.close()
-    peer?.close()
-    try {
-      if (offered && socket?.readyState === 1) socket.send(JSON.stringify({ type: 'stop' }))
-    } catch { /* socket is closing */ }
-    socket?.close()
+    if (profile.channel === 'events' && channel?.readyState === 'open' && !completed) {
+      // Stop live media immediately. Let the provider acknowledge completion
+      // before dropping the data channel so this interaction can't linger.
+      const data = channel
+      const connection = peer
+      for (const receiver of connection?.getReceivers() ?? []) {
+        if (receiver.track) receiver.track.enabled = false
+      }
+      const closePeer = () => {
+        clearTimeout(drain)
+        data.onmessage = null
+        data.onclose = null
+        data.close()
+        connection?.close()
+      }
+      const drain = setTimeout(closePeer, 1500)
+      data.onmessage = event => {
+        const type = packet('data' in event ? event.data : null)?.event_type
+        if (type === 'interaction.completed' || type === 'interaction.failed' || type === 'error') closePeer()
+      }
+      data.onclose = closePeer
+      try { data.send(JSON.stringify({ event_type: 'interaction.complete' })) } catch { closePeer() }
+    } else {
+      channel?.close()
+      peer?.close()
+    }
+    if (offered && socket?.readyState === 1) {
+      // URLSession cancels queued writes on immediate close. Media has
+      // stopped above. Wait only for the server's acknowledgement.
+      const signaling = socket
+      const deadline = setTimeout(() => signaling.close(), 1500)
+      signaling.onclose = () => clearTimeout(deadline)
+      signaling.onerror = () => signaling.close()
+      signaling.onmessage = event => {
+        const type = packet(event.data)?.type
+        if (type === 'closed' || type === 'error') signaling.close()
+      }
+      try { signaling.send(JSON.stringify({ type: 'stop' })) } catch { signaling.close() }
+    } else socket?.close()
     if (isCurrent()) update({ state: 'ended', error })
   }
   const abort = () => finish()
   const failed = () => finish('connection')
   function receive(event: VoicePacket) {
     if (!current()) return
+    if (event.event_type === 'interaction.completed' || event.event_type === 'interaction.failed') {
+      completed = true
+      finish(event.event_type === 'interaction.failed' ? 'connection' : undefined)
+      return
+    }
     if (event.event_type === 'error' || event.type === 'error') { failed(); return }
     if (event.type === 'closed') { finish(); return }
     const change = profile.parse(event)

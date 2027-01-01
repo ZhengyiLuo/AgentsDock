@@ -206,7 +206,7 @@ export function Inspector({ sessionId, onDigest, onJob, onTerminal, onProcesses,
   const selectionError = providerSelectionError(health, runtime, session)
   const jobsAccess = providerJobsAccessState(session, health)
   const jobsAccessOptions = PROVIDER_JOBS_ACCESS_MODES.map(value => ({ value, label: providerJobsAccessLabel(value) }))
-  return <ScrollView pointerEvents={workspaceAdopting ? 'none' : 'auto'} style={[styles.root, { backgroundColor: colors.surface, borderColor: colors.border, opacity: workspaceAdopting ? 0.55 : 1 }]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <ScrollView pointerEvents={workspaceAdopting ? 'none' : 'auto'} style={[styles.root, { backgroundColor: colors.surface, borderColor: colors.border, opacity: workspaceAdopting ? 0.55 : 1 }]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
     <View style={[styles.card, { backgroundColor: colors.raised }]}>
       <SectionHeader title="Session" />
       <Text style={[typography.label, { color: colors.muted }]}>{[chatBackendLabel(chatBackendChoice(session)), accountName].filter(Boolean).join(' · ')}</Text>
