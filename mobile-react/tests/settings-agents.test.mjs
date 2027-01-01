@@ -18,9 +18,10 @@ const initial = {
 const store = globalThis.__myAgentsStore = create(() => initial)
 const mocks = {
   'react-native': `export const ActivityIndicator='Spinner',Pressable='Button',View='View'; export const StyleSheet={create:x=>x,hairlineWidth:1}; export const useColorScheme=()=> 'light';`,
-  'lucide-react-native': ['Circle', 'CircleCheck', 'Code2', 'RefreshCw', 'Sparkles'].map(name => `export const ${name}='${name}';`).join(''),
+  'lucide-react-native': ['Circle', 'CircleCheck', 'Code2', 'MessageSquarePlus', 'RefreshCw', 'Sparkles'].map(name => `export const ${name}='${name}';`).join(''),
   '../store/useAppStore': `export const useAppStore=globalThis.__myAgentsStore;`,
   './store/useAppearanceStore': `export const useAppearanceStore=selector=>selector({preference:'light'});`,
+  '../i18n': `export const t=(text,params={})=>text.replace('{account}',params.account ?? '');`,
   './AppText': `export const Text='Text';`,
   './BackendMark': `export const BackendMark='BackendMark';`,
 }
@@ -142,5 +143,25 @@ test('transport failure is a short retry hint, while switching servers discards 
     await act(async () => finish())
     assert.equal(tree.root.findAllByType('CircleCheck').length, 0)
     assert.doesNotMatch(JSON.stringify(tree.toJSON()), /Could not check agents/)
+  })
+})
+
+test('My agents starts a new chat with the tapped account on the selected server', async () => {
+  const account = { id: 'c'.repeat(32), name: 'Research', backend: 'claude', mode: 'custom' }
+  let received
+  store.setState({
+    chatDefaults: { folder: 'Projects', cwd: '/workspace' },
+    runtime: { backends: {}, provider_accounts: [account] },
+    createSession: async (input, generation) => { received = { input, generation }; return true },
+  })
+  await render(async tree => {
+    const button = tree.root.findByProps({ testID: 'new-chat-account-' + account.id })
+    assert.equal(button.props.accessibilityLabel, 'New chat with Research')
+    await act(async () => button.props.onPress())
+    assert.equal(received.input.provider_account_id, account.id)
+    assert.equal(received.input.backend, 'claude')
+    assert.equal(received.input.provider_connection, 'custom')
+    assert.equal(received.input.folder, 'Projects')
+    assert.equal(received.generation, 1)
   })
 })

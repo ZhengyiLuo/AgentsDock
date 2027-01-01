@@ -1,9 +1,9 @@
-import type { Backend, Health, RuntimeCatalog, Session } from '../types'
+import type { Backend, Health, NamedProviderAccount, RuntimeCatalog, Session } from '../types'
 import { runtimeDiagnosticFor } from './runtime'
 import { isBackendLocked, runtimeCatalogOptions, runtimeEffortOptions, runtimeModelLockReason, runtimeSelectionError, selectableChatBackends } from './runtime-catalog'
 
 export type ChatBackendChoice = Backend | `${Backend}-custom`
-type ProviderSelection = Pick<Session, 'backend' | 'codex_provider' | 'provider_connection'>
+type ProviderSelection = Pick<Session, 'backend' | 'codex_provider' | 'provider_connection' | 'provider_account_id'>
 type CatalogSelection = ProviderSelection & Partial<Session>
 
 /** A pending Codex endpoint owns the next turn's model and reasoning settings. */
@@ -29,12 +29,23 @@ export function chatBackendChoice(selection: ProviderSelection): ChatBackendChoi
   return isCustomProvider(selection) ? `${selection.backend}-custom` as ChatBackendChoice : selection.backend
 }
 
-export function chatBackendSelection(choice: ChatBackendChoice): Required<ProviderSelection> {
+export function chatBackendSelection(choice: ChatBackendChoice): Required<Omit<ProviderSelection, 'provider_account_id'>> {
   return {
     backend: choice.replace(/-custom$/, '') as Backend,
     codex_provider: choice === 'codex-custom' ? 'custom' : 'default',
     provider_connection: choice !== 'codex-custom' && choice.endsWith('-custom') ? 'custom' : 'default',
   }
+}
+
+export function providerAccountSelection(account: NamedProviderAccount) {
+  return {
+    ...chatBackendSelection(account.mode === 'custom' ? `${account.backend}-custom` : account.backend),
+    provider_account_id: account.id,
+  }
+}
+
+function accountCatalog(catalog: RuntimeCatalog | null, selection: ProviderSelection): RuntimeCatalog | null {
+  return selection.provider_account_id ? catalog?.account_catalogs?.[selection.provider_account_id] ?? null : catalog
 }
 
 export function chatBackendLabel(choice: ChatBackendChoice): string {
@@ -83,6 +94,7 @@ export function selectableChatBackendChoices(health: Health | null, catalog: Run
 
 /** Once a chat has started, only Codex can change the connection within its native thread. */
 export function sessionAgentChoices(health: Health | null, catalog: RuntimeCatalog | null, session: CatalogSelection, busy: boolean): ChatBackendChoice[] {
+  if (session.provider_account_id) return []
   const choices = selectableChatBackendChoices(health, catalog)
   if (!busy && !isBackendLocked(session)) return choices
   if (session.backend !== 'codex' || !customProviderSupported(health, 'codex') || health?.capabilities?.codex_provider_v1?.available === false) return []
@@ -96,17 +108,17 @@ export function boundModelCatalog(session: CatalogSelection) {
 export function sameModelBinding(left: CatalogSelection, right: CatalogSelection): boolean {
   const a = boundModelCatalog(left)
   const b = boundModelCatalog(right)
-  return chatBackendChoice(left) === chatBackendChoice(right) && a?.credential_id === b?.credential_id && a?.base_url === b?.base_url
+  return (left.provider_account_id ?? null) === (right.provider_account_id ?? null) && chatBackendChoice(left) === chatBackendChoice(right) && a?.credential_id === b?.credential_id && a?.base_url === b?.base_url
 }
 
 function customCatalogForSelection(catalog: RuntimeCatalog | null, selection: CatalogSelection) {
   const bound = boundModelCatalog(selection)
-  return bound ?? (!isBackendLocked(selection) ? catalog?.backends[selection.backend]?.custom_provider : undefined)
+  return bound ?? (!isBackendLocked(selection) ? accountCatalog(catalog, selection)?.backends[selection.backend]?.custom_provider : undefined)
 }
 
 /** Custom chats never inherit a native account's model catalog or a different saved binding. */
 export function providerRuntimeCatalog(catalog: RuntimeCatalog | null, selection: CatalogSelection): RuntimeCatalog | null {
-  if (!isCustomProvider(selection)) return catalog
+  if (!isCustomProvider(selection)) return accountCatalog(catalog, selection)
   const custom = customCatalogForSelection(catalog, selection)
   return { backends: { [selection.backend]: {
     models: (custom?.models ?? []).map(option => custom?.model_capabilities?.[option.value]?.compatibility === 'unsupported'
@@ -122,7 +134,7 @@ export function providerRuntimeCatalog(catalog: RuntimeCatalog | null, selection
 
 export function sessionModelChoices(health: Health | null, catalog: RuntimeCatalog | null, session: CatalogSelection) {
   const custom = isCustomProvider(session)
-  const inventory = custom ? customCatalogForSelection(catalog, session) : catalog?.backends[session.backend]
+  const inventory = custom ? customCatalogForSelection(catalog, session) : accountCatalog(catalog, session)?.backends[session.backend]
   // Summary-only custom catalogs omit models. A synthesized default or an old
   // saved model cannot stand in for the missing, endpoint-specific inventory.
   if (!inventory || inventory.available === false || !inventory.models?.length || providerSelectionError(health, catalog, { ...session, model: null })) return []
@@ -134,7 +146,7 @@ export function sessionEffortChoices(health: Health | null, catalog: RuntimeCata
   const { backend } = session
   if (backend === 'cursor' || backend === 'opencode') return []
   const custom = isCustomProvider(session)
-  const inventory = custom ? customCatalogForSelection(catalog, session) : catalog?.backends[backend]
+  const inventory = custom ? customCatalogForSelection(catalog, session) : accountCatalog(catalog, session)?.backends[backend]
   if (!inventory || inventory.available === false) return []
   const scoped = providerRuntimeCatalog(catalog, session)
   const model = session.model?.trim() || scoped?.backends[backend]?.default_model?.trim()
@@ -153,6 +165,20 @@ export function sessionEffortChoices(health: Health | null, catalog: RuntimeCata
 
 export function providerSelectionError(health: Health | null, catalog: RuntimeCatalog | null, selection: CatalogSelection, changingProvider = false): string | null {
   if ((selection.backend === 'opencode' || selection.backend === 'gemini') && !selectableChatBackends(health).includes(selection.backend)) return 'Update AgentsServer to use this agent.'
+  if (selection.provider_account_id) {
+    const account = catalog?.provider_accounts?.find(item => item.id === selection.provider_account_id)
+    if (changingProvider && (!account || health?.capabilities?.provider_accounts_v1?.available === false)) {
+      return 'The selected account is unavailable on this server.'
+    }
+    if (account && (account.backend !== selection.backend || (account.mode === 'custom') !== isCustomProvider(selection))) {
+      return 'The selected account does not match this agent and connection.'
+    }
+    const scoped = accountCatalog(catalog, selection)
+    if (changingProvider && scoped && isCustomProvider(selection) && !customProviderAvailable(health, scoped, selection.backend)) {
+      return 'This Custom API is unavailable. Check its configuration on the server machine.'
+    }
+    return runtimeModelLockReason(providerRuntimeCatalog(catalog, selection), selection.backend, selection.model)
+  }
   if (!isCustomProvider(selection)) return runtimeSelectionError(health, catalog, selection.backend, selection.model)
   if (changingProvider) {
     if (!customProviderSupported(health, selection.backend)) return 'Update AgentsServer to select Custom API chats.'

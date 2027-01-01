@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Health, RuntimeCatalog, Session } from '../types'
-import { chatBackendChoice, chatBackendLabel, chatBackendSelection, customProviderAvailable, nativeProviderAvailable, providerRuntimeCatalog, providerSelectionError, selectableChatBackendChoices, sessionEffortChoices } from './provider-selection'
+import { providerAccountSelection, sameModelBinding, sessionModelChoices, chatBackendChoice, chatBackendLabel, chatBackendSelection, customProviderAvailable, nativeProviderAvailable, providerRuntimeCatalog, providerSelectionError, selectableChatBackendChoices, sessionEffortChoices } from './provider-selection'
 import { normalizeWorkspacePreferences } from './server-profiles'
 
 const health: Health = { ok: true, capabilities: {
@@ -158,3 +158,20 @@ test('optional agents require server contracts; OpenCode free models do not requ
   assert.deepEqual(selectableChatBackendChoices({ ok: true }, catalog), ['claude', 'codex'])
   assert.equal(selectableChatBackendChoices(current, null).includes('opencode'), false)
 })
+
+{
+  const first = { id: 'a'.repeat(32), backend: 'codex' as const, name: 'Personal', mode: 'native' as const }
+  const second = { id: 'b'.repeat(32), backend: 'codex' as const, name: 'Work', mode: 'native' as const }
+  const makeCatalog = (model: string) => ({ backends: { codex: { available: true, models: [{ value: model, label: model }], efforts: [] } } })
+  const catalog = { ...makeCatalog('global-only'), provider_accounts: [first, second],
+    account_catalogs: { [first.id]: makeCatalog('personal-only'), [second.id]: makeCatalog('work-only') } }
+  const selection = providerAccountSelection(second)
+  assert.equal(selection.codex_provider, 'default')
+  assert.equal(providerRuntimeCatalog(catalog, selection)?.backends.codex.models[0].value, 'work-only')
+  assert.deepEqual(sessionModelChoices(null, catalog, selection).map(option => option.value), ['', 'work-only'])
+  assert.equal(sameModelBinding(selection, providerAccountSelection(first)), false)
+  assert.equal(providerRuntimeCatalog({ ...catalog, account_catalogs: undefined }, selection), null)
+  assert.equal(providerSelectionError(null, { ...catalog, provider_accounts: [first] }, selection, true),
+    'The selected account is unavailable on this server.')
+  assert.equal(normalizeWorkspacePreferences({ chatDefaults: selection }).chatDefaults?.provider_account_id, second.id)
+}

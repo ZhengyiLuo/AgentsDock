@@ -49,6 +49,21 @@ test('the picker reads the bound custom model inventory and keeps it across summ
     assert.deepEqual(useAppStore.getState().runtime, catalog)
     assert.equal(useAppStore.getState().runtimeCatalogError, null)
     assert.equal(useAppStore.getState().runtimeCatalogLoading, false)
+    const account = { id: 'a'.repeat(32), name: 'Work', backend: 'codex' as const, mode: 'native' as const }
+    row = { ...row, provider_account_id: account.id }
+    useAppStore.setState({ sessions: [row], runtime: { ...catalog, provider_accounts: [account] } })
+    const previous = client.providerAccountCatalog
+    try {
+      client.providerAccountCatalog = async id => {
+        assert.equal(id, account.id)
+        return { backends: { codex: { models: [{ value: 'scoped', label: 'Scoped' }], efforts: [] } } }
+      }
+      assert.equal(await useAppStore.getState().refreshSessionModels(row.id, 0), true)
+      assert.equal(useAppStore.getState().runtime?.account_catalogs?.[account.id]?.backends.codex.models[0].value, 'scoped')
+      assert.equal(useAppStore.getState().runtime?.backends.codex.models[0].value, 'native')
+    } finally {
+      client.providerAccountCatalog = previous
+    }
   } finally {
     client.health = original.health
     client.sessions = original.sessions

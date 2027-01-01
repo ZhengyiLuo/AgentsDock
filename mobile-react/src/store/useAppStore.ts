@@ -256,6 +256,7 @@ interface ConnectionScope {
   sessionListRevision: number
   reorderInFlight?: Promise<void>
   modelRequest?: symbol
+  accountReads?: Map<string, symbol>
   runtimeRead?: symbol
   readonly client: AgentServerClient
 }
@@ -681,6 +682,7 @@ interface AppState extends SidebarGroupingPreferences {
   retryConnection(): Promise<void>
   cancelPendingServerUpdate(expectedGeneration?: number): Promise<boolean>
   refreshRuntime(): Promise<void>
+  refreshProviderAccountCatalog(accountId: string, refresh?: boolean): Promise<boolean>
   refreshSessionModels(sessionId: string, expectedGeneration: number, force?: boolean): Promise<boolean>
   refreshSessions(expectedGeneration?: number): Promise<void>
   selectSession(sessionId: string, expectedGeneration?: number): Promise<void>
@@ -1340,6 +1342,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  async refreshProviderAccountCatalog(accountId, refresh = false) {
+    const scope = captureConnection()
+    if (!get().connected || !validatedRevisionIsCurrent(scope, scope.client.validationRevision) || NativeAppState.currentState !== 'active') return false
+    try {
+      return await readAccountModels(scope, accountId, refresh, set, get)
+    } catch {
+      return false
+    }
+  },
+
   async refreshSessionModels(sessionId, expectedGeneration, force = false) {
     const state = get()
     const scope = captureConnection()
@@ -1360,6 +1372,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const detail = requestedSessionRuntime(page.session)
         const current = get().sessions.find(item => item.id === sessionId)
         if (!current || !sameModelBinding(requested, requestedSessionRuntime(current)) || chatBackendChoice(requested) !== chatBackendChoice(detail)
+          || (requested.provider_account_id ?? null) !== (detail.provider_account_id ?? null)
           || (boundModelCatalog(requested) && !sameModelBinding(requested, detail))) return false
         const catalog = boundModelCatalog(detail)
         if (!catalog) throw new Error('The server did not return the catalog for this chat’s connection.')
@@ -1368,6 +1381,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (item.codex_provider_control?.pending) return { ...item, codex_provider_control: { ...item.codex_provider_control, requested_catalog: catalog } }
           return item.backend === 'codex' ? { ...item, codex_provider_catalog: catalog } : { ...item, provider_connection_catalog: catalog }
         }) }))
+      } else if (requested.provider_account_id) {
+        if (!await readAccountModels(scope, requested.provider_account_id, force, set, get)) return false
       } else if (force || !state.runtime?.backends[requested.backend]?.models?.length) {
         await readRuntimeModels(scope, force, set)
       }
@@ -3033,6 +3048,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const session = await scope.client.createSession(input)
       if (!connectionIsCurrent(scope)) return false
+      if ((session.provider_account_id ?? null) !== (input.provider_account_id ?? null)) {
+        set({ error: 'The server returned a different account for this chat. Refresh before continuing.' })
+        return false
+      }
       if (isCustomProvider(input) && chatBackendChoice(session) !== chatBackendChoice(input)) {
         set({ error: 'The server did not preserve the Custom API selection. Update AgentsServer before using this mode.' })
         return false
@@ -3041,6 +3060,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: [...state.sessions, session],
         chatDefaults: {
           backend: input.backend,
+          ...(input.provider_account_id ? { provider_account_id: input.provider_account_id } : {}),
           ...(input.codex_provider === 'custom' ? { codex_provider: 'custom' as const } : {}),
           ...(input.provider_connection === 'custom' ? { provider_connection: 'custom' as const } : {}),
           model: input.model ?? '',
@@ -3082,24 +3102,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       let source = selected
       // Summary list rows omit permissions. Resolve them before creating so a
       // fast Home -> New chat tap cannot silently reset a restrictive policy.
-      if (source && selectableChatBackendChoices(get().health, get().runtime).includes(chatBackendChoice(source))
+      if (source && (source.provider_account_id || selectableChatBackendChoices(get().health, get().runtime).includes(chatBackendChoice(source)))
         && CHAT_PERMISSION_FIELDS[source.backend]?.some(field => source![field] === undefined)) {
         const read = sessionMutations.captureRead()
         const page = await scope.client.sessionPage(source.id, { limit: 1, tail: true, visible: true })
         if (!connectionIsCurrent(scope)) return false
-        if (page.session.id !== source.id) throw new Error('The server returned a different chat. Try again.')
+        if (page.session.id !== source.id || (source.provider_account_id ?? null) !== (page.session.provider_account_id ?? null)) {
+          throw new Error('The server returned a different chat or account. Try again.')
+        }
         const current = get().sessions.find(session => session.id === source!.id) ?? source
         source = sessionMutations.reconcileIncoming(current, page.session, read)
       }
       const defaults = source ?? state.chatDefaults
       const choices = selectableChatBackendChoices(get().health, get().runtime)
       const preferred = chatBackendChoice(defaults)
-      const choice = chooseNewChatBackend(choices, preferred)
+      const choice = defaults.provider_account_id ? preferred : chooseNewChatBackend(choices, preferred)
       if (!choice) {
         set({ error: 'No available agent. Check My agents or configure an account on the server machine.' })
         return false
       }
-      const selection = chatBackendSelection(choice)
+      const selection = { ...chatBackendSelection(choice), ...(defaults.provider_account_id ? { provider_account_id: defaults.provider_account_id } : {}) }
       let model = defaults.model ?? ''
       let effort = defaults.effort ?? ''
       if (choice !== preferred || providerSelectionError(get().health, get().runtime, { ...selection, model: model || null })) {
@@ -3115,7 +3137,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         title: 'New chat',
         folder: selected ? selected.folder?.trim() || 'General' : state.chatDefaults.folder.trim() || 'General',
         cwd: choice !== preferred ? defaultCwd : selected ? selected.cwd?.trim() || defaultCwd : state.chatDefaults.cwd.trim() || defaultCwd,
-        ...(isCustomProvider(selection) ? selection : { backend: selection.backend }),
+        ...(isCustomProvider(selection) || selection.provider_account_id ? selection : { backend: selection.backend }),
         model,
         effort,
         ...permissions,
@@ -3132,7 +3154,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     return operation
   },
   setChatDefaults(patch) {
-    set(state => ({ chatDefaults: { ...state.chatDefaults, ...patch } }))
+    set(state => ({ chatDefaults: {
+      ...state.chatDefaults,
+      ...('backend' in patch && !('provider_account_id' in patch) ? { provider_account_id: null } : {}),
+      ...patch,
+    } }))
     scheduleCurrentWorkspaceSave(get)
   },
   async forkSession(sessionId, expectedGeneration) {
@@ -3806,7 +3832,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const selectedBackend = input.context_mode === 'chat' || !input.context_mode ? source?.backend ?? input.backend : input.backend ?? source?.backend
     const selectedModel = selectedBackend === source?.backend ? input.model ?? source?.model : input.model
     if (input.enabled && selectedBackend) {
-      const runtimeError = runtimeSelectionError(get().health, get().runtime, selectedBackend, selectedModel)
+      const runtimeError = source?.provider_account_id && selectedBackend === source.backend
+        ? providerSelectionError(get().health, get().runtime, { ...source, model: selectedModel })
+        : runtimeSelectionError(get().health, get().runtime, selectedBackend, selectedModel)
       if (runtimeError) { set({ error: runtimeError }); return false }
     }
     const scope = validatedConnectionOrReport(get, set, expectedGeneration)
@@ -3829,7 +3857,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const selectedBackend = contextMode === 'chat' ? source?.backend : patch.backend ?? existing?.backend ?? source?.backend
     const selectedModel = selectedBackend === source?.backend ? source?.model : existing?.model
     if ((patch.enabled ?? existing?.enabled ?? true) && selectedBackend) {
-      const runtimeError = runtimeSelectionError(get().health, get().runtime, selectedBackend, selectedModel)
+      const runtimeError = source?.provider_account_id && selectedBackend === source.backend
+        ? providerSelectionError(get().health, get().runtime, { ...source, model: selectedModel })
+        : runtimeSelectionError(get().health, get().runtime, selectedBackend, selectedModel)
       if (runtimeError) { set({ error: runtimeError }); return false }
     }
     const scope = validatedConnectionOrReport(get, set, expectedGeneration)
@@ -5443,7 +5473,35 @@ async function readRuntimeModels(scope: ConnectionScope, force: boolean, set: (v
   const revision = scope.client.validationRevision
   const read = scope.runtimeRead = Symbol()
   const runtime = await scope.client.runtimeCatalog(force)
-  if (NativeAppState.currentState === 'active' && validatedRevisionIsCurrent(scope, revision) && scope.runtimeRead === read) set({ runtime })
+  if (NativeAppState.currentState !== 'active' || !validatedRevisionIsCurrent(scope, revision) || scope.runtimeRead !== read) return
+  const retained: Record<string, RuntimeCatalog> = {}
+  const previous = useAppStore.getState().runtime?.account_catalogs
+  for (const account of runtime.provider_accounts ?? []) {
+    if (previous?.[account.id]) retained[account.id] = previous[account.id]
+  }
+  set({ runtime: Object.keys(retained).length ? { ...runtime, account_catalogs: retained } : runtime })
+}
+
+async function readAccountModels(scope: ConnectionScope, accountId: string, refresh: boolean,
+  set: (state: Partial<AppState>) => void, get: () => AppState): Promise<boolean> {
+  const registered = () => get().runtime?.provider_accounts?.find(item => item.id === accountId)
+  const account = registered()
+  if (!account) return false
+  if (!refresh && get().runtime?.account_catalogs?.[accountId]) return true
+  const revision = scope.client.validationRevision
+  const reads = scope.accountReads ??= new Map()
+  const request = Symbol()
+  reads.set(accountId, request)
+  try {
+    const catalog = await scope.client.providerAccountCatalog(accountId, refresh)
+    const current = get().runtime
+    if (!current || !registered() || reads.get(accountId) !== request || NativeAppState.currentState !== 'active'
+      || !validatedRevisionIsCurrent(scope, revision) || !catalog.backends?.[account.backend]) return false
+    set({ runtime: { ...current, account_catalogs: { ...current.account_catalogs, [accountId]: catalog } } })
+    return true
+  } finally {
+    if (reads.get(accountId) === request) reads.delete(accountId)
+  }
 }
 
 // Server summaries omit model arrays. Keep details only for the same binding.

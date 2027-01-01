@@ -16,7 +16,7 @@ import { APP_FONT_SCALE_MAX, APP_FONT_SCALE_MIN, APP_FONT_SCALE_STEP } from '../
 import { tailscaleServerHost } from '../lib/settings-agents'
 import { orderedSessionSections } from '../lib/session-order'
 import { runtimeCatalogOptions, runtimeEffortAfterModelChange, runtimeSelectionError, selectableChatBackends, runtimeInventoryNotice, runtimeOptionLabel } from '../lib/runtime-catalog'
-import { chatBackendChoice, chatBackendLabel, chatBackendSelection, isCustomProvider, providerRuntimeCatalog, selectableChatBackendChoices } from '../lib/provider-selection'
+import { chatBackendChoice, chatBackendLabel, chatBackendSelection, isCustomProvider, providerRuntimeCatalog, providerAccountSelection, selectableChatBackendChoices } from '../lib/provider-selection'
 import { chatMentionTrigger, insertChatReference, parseStoredChatReferences, reconcileChatReferences, supportedCrossChatTargetBackends, type ChatMentionTrigger } from '../lib/chat-references'
 import { MAX_SCHEDULED_CHAT_REFERENCES, normalizeScheduledJobChatReferences, scheduledJobChatReferencesForWrite, scheduledJobRouteHintsAvailable } from '../lib/scheduled-job-chat-references'
 import { client, useAppStore } from '../store/useAppStore'
@@ -131,6 +131,13 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
   const defaultServerCwd = health?.default_cwd?.trim() ?? ''
   const chatDefaultBackendOptions = selectableChatBackendChoices(health, runtime)
   const defaultChoice = chatBackendChoice(chatDefaults)
+  const accounts = runtime?.provider_accounts ?? []
+  const refreshAccountCatalog = useAppStore(state => state.refreshProviderAccountCatalog)
+  useEffect(() => {
+    if (visible && page === 'chats' && chatDefaults.provider_account_id && connected) {
+      void refreshAccountCatalog(chatDefaults.provider_account_id)
+    }
+  }, [visible, page, chatDefaults.provider_account_id, connected, profileGeneration, refreshAccountCatalog])
   const defaultCatalog = providerRuntimeCatalog(runtime, chatDefaults)
   const chatDefaultModelOptions = runtimeCatalogOptions(defaultCatalog, chatDefaults.backend, 'models', chatDefaults.model, isCustomProvider(chatDefaults))
   const inventoryNotice = runtimeInventoryNotice(defaultCatalog, chatDefaults.backend)
@@ -202,14 +209,27 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
     </View> : null}
     {page === 'chats' ? <>
     <Label text="New chat defaults" />
-    <AgentPicker testID="settings-default-agent" label={chatBackendLabel(defaultChoice)} value={defaultChoice} choices={chatDefaultBackendOptions} onChange={value => { if (chatDefaultBackendOptions.includes(value)) setChatDefaults({ ...chatBackendSelection(value), model: '', effort: '' }) }} style={[styles.select, { gap: spacing.sm, backgroundColor: colors.raised, borderColor: colors.border }]}>
+    <AgentPicker testID="settings-default-agent" label={chatBackendLabel(defaultChoice)} value={defaultChoice} choices={chatDefaultBackendOptions} onChange={value => { if (chatDefaultBackendOptions.includes(value)) setChatDefaults({ ...chatBackendSelection(value), provider_account_id: null, model: '', effort: '' }) }} style={[styles.select, { gap: spacing.sm, backgroundColor: colors.raised, borderColor: colors.border }]}>
       <BackendMark backend={chatDefaults.backend} size={22} />
       <Text style={[typography.body, { color: colors.text, flex: 1 }]} numberOfLines={1}>{chatBackendLabel(defaultChoice)}</Text>
       <ChevronDown size={15} color={colors.muted} />
     </AgentPicker>
-    {!chatDefaultBackendOptions.includes(defaultChoice) ? <Text style={[styles.help, { color: colors.muted }]} localize>This agent is unavailable. Check My agents.</Text> : null}
+    {accounts.length > 0 || chatDefaults.provider_account_id ? <>
+      <Label text="Provider account" />
+      <Select testID="settings-default-account" title={t('Provider account')} value={chatDefaults.provider_account_id || ''}
+        valueLabel={t('Account unavailable')}
+        options={[{ value: '', label: t('Server default account') }, ...accounts.map(account => ({
+          value: account.id, label: `${chatBackendLabel(chatBackendChoice(providerAccountSelection(account)))} · ${account.name}`,
+        }))]}
+        onChange={id => {
+          const account = accounts.find(item => item.id === id)
+          if (account) setChatDefaults({ ...providerAccountSelection(account), model: '', effort: '' })
+          else if (!id) setChatDefaults({ provider_account_id: null, model: '', effort: '' })
+        }} />
+    </> : null}
+    {!chatDefaults.provider_account_id && !chatDefaultBackendOptions.includes(defaultChoice) ? <Text style={[styles.help, { color: colors.muted }]} localize>This agent is unavailable. Check My agents.</Text> : null}
     {inventoryNotice ? <Text style={[typography.caption, { color: colors.muted }]} localize>{inventoryNotice}</Text> : null}
-    <Label text="Model" /><ModelDropdown key={`${profileGeneration}:${defaultChoice}`} testID="settings-default-model" value={chatDefaults.model} options={chatDefaultModelOptions} onChange={next => setChatDefaults({ model: next, effort: runtimeEffortAfterModelChange(defaultCatalog, chatDefaults.backend, next, chatDefaults.effort) ?? '' })} />
+    <Label text="Model" /><ModelDropdown key={`${profileGeneration}:${defaultChoice}:${chatDefaults.provider_account_id ?? ""}`} testID="settings-default-model" value={chatDefaults.model} options={chatDefaultModelOptions} onChange={next => setChatDefaults({ model: next, effort: runtimeEffortAfterModelChange(defaultCatalog, chatDefaults.backend, next, chatDefaults.effort) ?? '' })} />
     {isCustomProvider(chatDefaults) ? <><Label text="Model ID (optional)" /><TextInput testID="settings-default-api-model" value={chatDefaults.model} onChangeText={model => setChatDefaults({ model, effort: '' })} autoCapitalize="none" autoCorrect={false} placeholder="default" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.raised }]} /></> : null}
     <Label text="Folder" /><TextInput testID="settings-default-folder" accessibilityLabel="Default folder" value={defaultFolder} onChangeText={setDefaultFolder} onBlur={() => setChatDefaults({ folder: defaultFolder.trim() || 'General' })} style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.raised }]} />
     <Label text="Working directory" /><TextInput
@@ -225,7 +245,7 @@ export function SettingsDialog({ visible, onClose, onOpenServers, onDidDismiss }
       style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.raised }]}
     />
     </> : null}
-    {page === 'agents' ? <MyAgentsSettings /> : null}
+    {page === 'agents' ? <MyAgentsSettings onChatCreated={close} /> : null}
     {page === 'updates' && Platform.OS === 'android' ? <AndroidUpdateSettings /> : null}
     {page === 'updates' && Platform.OS === 'ios' ? <AppleUpdateSettings /> : null}
     {page === 'analytics' && Platform.OS === 'android' ? <AnalyticsSettings visible={visible} /> : null}

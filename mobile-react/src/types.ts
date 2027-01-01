@@ -342,6 +342,7 @@ export interface StoredProfileSettings {
 
 export interface ChatDefaults {
   backend: Backend
+  provider_account_id?: string | null
   codex_provider?: ProviderMode
   provider_connection?: ProviderMode
   model: string
@@ -394,6 +395,7 @@ export interface Session {
   folder?: string | null
   cwd?: string | null
   backend: Backend
+  provider_account_id?: string | null
   codex_provider?: ProviderMode
   provider_connection?: ProviderMode
   codex_provider_catalog?: CustomProviderCatalog
@@ -532,7 +534,19 @@ export interface RuntimeBackendCatalog {
   diagnostic?: RuntimeDiagnostic | null
   discovery_status?: ModelDiscoveryStatus
 }
-export interface RuntimeCatalog { backends: Record<string, RuntimeBackendCatalog>; generated_at?: string | null }
+export interface NamedProviderAccount {
+  id: string
+  backend: Backend
+  name: string
+  mode: 'native' | 'custom'
+}
+export interface RuntimeCatalog {
+  backends: Record<string, RuntimeBackendCatalog>
+  generated_at?: string | null
+  provider_accounts?: NamedProviderAccount[]
+  /** Client cache for the current server. Global inventory always stays in backends. */
+  account_catalogs?: Record<string, RuntimeCatalog>
+}
 
 export interface AgentFile {
   id: string
@@ -1330,6 +1344,7 @@ export interface SideQuestionsCapability {
 }
 
 export interface HealthCapabilities {
+  provider_accounts_v1?: { available?: boolean; version?: number; modes?: Partial<Record<Backend, string[]>> }
   claude_turn_followup_v1?: { available: boolean; version?: number }
   codex_turn_steer_v1?: { available: boolean; version?: number }
   side_questions?: SideQuestionsCapability
@@ -1483,6 +1498,7 @@ export interface CreateSessionInput {
   folder: string
   cwd: string
   backend: Backend
+  provider_account_id?: string | null
   codex_provider?: ProviderMode
   provider_connection?: ProviderMode
   model?: string | null

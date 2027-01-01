@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native'
-import { Circle, CircleCheck, RefreshCw } from 'lucide-react-native'
+import { Circle, CircleCheck, MessageSquarePlus, RefreshCw } from 'lucide-react-native'
 import { SETTINGS_AGENTS, settingsAgentAvailable } from '../lib/settings-agents'
-import { customProviderAvailable, customProviderSupported } from '../lib/provider-selection'
+import { customProviderAvailable, customProviderSupported, providerAccountSelection } from '../lib/provider-selection'
 import { useAppStore } from '../store/useAppStore'
 import { fontWeight, radius, spacing, typography, usePalette } from '../theme'
 import { Text } from './AppText'
 import { BackendMark } from './BackendMark'
 
-export function MyAgentsSettings() {
+import { t } from '../i18n'
+import type { NamedProviderAccount } from '../types'
+
+export function MyAgentsSettings({ onChatCreated }: { onChatCreated?: () => void }) {
   const profileId = useAppStore(state => state.activeProfileId)
   const generation = useAppStore(state => state.profileGeneration)
-  return <ScopedMyAgentsSettings key={`${profileId}:${generation}`} />
+  return <ScopedMyAgentsSettings key={`${profileId}:${generation}`} onChatCreated={onChatCreated} />
 }
 
-function ScopedMyAgentsSettings() {
+function ScopedMyAgentsSettings({ onChatCreated }: { onChatCreated?: () => void }) {
   const colors = usePalette()
   const health = useAppStore(state => state.health)
   const runtime = useAppStore(state => state.runtime)
@@ -23,6 +26,32 @@ function ScopedMyAgentsSettings() {
   const refresh = useAppStore(state => state.refreshRuntime)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [creating, setCreating] = useState<string | null>(null)
+  const serverGeneration = useAppStore(state => state.profileGeneration)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const creatingRef = useRef(false)
+  const createChat = async (account: NamedProviderAccount) => {
+    if (creatingRef.current) return
+    creatingRef.current = true
+    setCreating(account.id)
+    setCreateError(null)
+    try {
+      const state = useAppStore.getState()
+      const created = await state.createSession({
+        title: 'New chat', folder: state.chatDefaults.folder || 'General',
+        cwd: state.chatDefaults.cwd || state.health?.default_cwd || '',
+        ...providerAccountSelection(account),
+      }, serverGeneration)
+      if (!mounted.current) return
+      if (created) onChatCreated?.()
+      else setCreateError(useAppStore.getState().error || t('Could not start chat'))
+    } catch (error) {
+      if (mounted.current) setCreateError(error instanceof Error ? error.message : t('Could not start chat'))
+    } finally {
+      creatingRef.current = false
+      if (mounted.current) setCreating(null)
+    }
+  }
   const inFlight = useRef(false)
   const mounted = useRef(false)
   useEffect(() => {
@@ -56,6 +85,7 @@ function ScopedMyAgentsSettings() {
       const available = connected && !failed && settingsAgentAvailable(health, runtime, agent.id)
       const configured = runtime?.backends[agent.id]?.custom_provider?.configured === true
       const apiAvailable = connected && !failed && customProviderAvailable(health, runtime, agent.id)
+      const accounts = runtime?.provider_accounts?.filter(account => account.backend === agent.id) ?? []
       return <View key={agent.id} testID={`settings-agent-${agent.id}`} style={[styles.row, { borderColor: colors.border }]}>
         <View style={styles.agentHeader}>
           <View style={[styles.mark, !available && !apiAvailable && { opacity: 0.4 }]}><BackendMark backend={agent.id} size={22} /></View>
@@ -63,8 +93,16 @@ function ScopedMyAgentsSettings() {
         </View>
         {agent.id !== 'gemini' ? <ConnectionStatus testID={`settings-agent-${agent.id}-native`} name="Native" available={available} /> : null}
         {configured ? <ConnectionStatus testID={`settings-agent-${agent.id}-custom`} name="Custom API" available={apiAvailable} /> : null}
+        {accounts.map(account => <Pressable key={account.id} testID={`new-chat-account-${account.id}`}
+          accessibilityRole="button" accessibilityLabel={t('New chat with {account}', { account: account.name })}
+          disabled={!connected || Boolean(creating)} onPress={() => void createChat(account)}
+          style={({ pressed }) => [styles.account, { backgroundColor: pressed ? colors.raised : 'transparent' }]}>
+          <Text style={[typography.body, styles.name, { color: colors.text }]}>{account.name}</Text>
+          {creating === account.id ? <ActivityIndicator color={colors.blue} /> : <MessageSquarePlus size={18} color={colors.blue} />}
+        </Pressable>)}
       </View>
     })}</View>
+    {createError && connected ? <Text accessibilityRole="alert" style={[typography.caption, { color: colors.red }]}>{createError}</Text> : null}
     {!connected || failed ? <Text accessibilityRole="text" style={[typography.caption, { color: colors.muted }]} localize>{!connected ? 'Server offline' : 'Could not check agents. Try again.'}</Text> : null}
     {connected && !customProviderSupported(health, 'codex') && !customProviderSupported(health, 'claude') ? <Text style={[typography.caption, { color: colors.muted }]} localize>Update AgentsServer to see Custom API connections.</Text> : null}
     <Text style={[typography.caption, { color: colors.muted }]} localize>Manage accounts and APIs on your server machine.</Text>
@@ -87,6 +125,7 @@ const styles = StyleSheet.create({
   row: { gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.md },
   agentHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   connection: { minHeight: 28, paddingLeft: 36, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  account: { minHeight: 44, paddingLeft: 36, paddingRight: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   mark: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   name: { ...typography.body, flex: 1 },
 })

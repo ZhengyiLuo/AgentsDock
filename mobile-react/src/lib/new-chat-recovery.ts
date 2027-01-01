@@ -10,6 +10,7 @@ export function chooseNewChatBackend(choices: readonly ChatBackendChoice[], pref
 /** Retry only known pre-creation validation failures, never ambiguous writes. */
 export function newChatRecoveryInput(input: CreateSessionInput, health: Health | null, runtime: RuntimeCatalog | null,
   status: number, message: string, attempted: readonly ChatBackendChoice[] = []): CreateSessionInput | null {
+  if (input.provider_account_id) return null
   const cwd = health?.default_cwd?.trim() || ''
   const invalidWorkspace = status === 400 && input.backend === 'gemini'
     && message === 'Gemini requires an existing workspace directory.'

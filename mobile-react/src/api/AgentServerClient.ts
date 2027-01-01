@@ -481,6 +481,9 @@ export class AgentServerClient {
   runtimeCatalog(refresh = false): Promise<RuntimeCatalog> {
     return this.get(`/api/runtime/catalog${refresh ? '?refresh=true' : ''}`)
   }
+  providerAccountCatalog(accountId: string, refresh = false): Promise<RuntimeCatalog> {
+    return this.get(`/api/provider-accounts/${encodeURIComponent(accountId)}/catalog${refresh ? '?refresh=true' : ''}`)
+  }
   teamNetworkGet<T>(basePath: string, path: string): Promise<T> {
     return this.request(teamNetworkRequestPath(basePath, path), { redirect: 'error' }, 30_000, false, 'team-network')
   }
@@ -544,6 +547,7 @@ export class AgentServerClient {
       folder: input.folder,
       cwd: input.cwd,
       backend: input.backend,
+      ...(input.provider_account_id ? { provider_account_id: input.provider_account_id } : {}),
       ...(input.codex_provider ? { codex_provider: input.codex_provider } : {}),
       ...(input.provider_connection ? { provider_connection: input.provider_connection } : {}),
       model: input.model || null,
