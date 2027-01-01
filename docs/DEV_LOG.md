@@ -1,19 +1,44 @@
 # Public development log
 
+## 2027-01-01 — Codex calls and dictation for all five mobile providers
+
+- Apple made [TestFlight 0.1.5 (240)](https://github.com/ZhengyiLuo/AgentsDock/commit/ef299ed9388a8519de093b8266bf5b60bd3f8f1a)
+  available to **Zenith Tester** on iPhone and iPad. Processing finished without
+  errors or warnings.
+- In a native Codex chat on a server with voice support, tap the phone icon
+  to start a call in that thread. You can follow captions, mute or end the call.
+  Gemini Live calls still use a Google Gemini API connection.
+- Use the microphone in Codex, Claude, Gemini, Cursor or OpenCode to dictate
+  an editable draft. This also works with custom Codex endpoints. Review the
+  text before sending. System speech recognition may process speech online.
+- All 736 mobile tests passed. An iOS 27 iPhone simulator ran the same release
+  JavaScript as the signed distribution package against an isolated
+  AgentsServer 1.0.15-beta.5 with simulated provider discovery. Denying
+  microphone access in all seven flows preserved the draft and sent no
+  message. Folder creation, moving chats and reopening them also passed.
+- The simulator checks did not exercise physical microphones, audio playback
+  or live provider calls.
+
 ## 2027-01-01 — Mobile folders and voice controls
 
+- Apple made [TestFlight 0.1.5 (239)](https://github.com/ZhengyiLuo/AgentsDock/commit/105b5884961bed66e6128d00df7ab19504d9d84f) available to **Zenith Tester**. Processing completed without errors or warnings.
 - Long-press a folder header to start a new chat in that folder. To move an
-  existing chat, long-press its row or pick a folder in Chat Details.
-  Both places let you create a folder as part of the move.
-- For every chat provider, the microphone puts speech into the editable
+  existing chat, long-press its row and select **Move to Folder…** or use
+  **Chat Details → Folder**. Both menus let you pick an existing folder
+  or create one. Moving a pinned chat unpins it.
+- In Claude and Gemini chats, the microphone puts speech into the editable
   draft. Review the text before sending. Speech recognition uses the device’s
   system service, which may process speech online.
-- A supported native Codex chat now has a voice call button. Speak to the
-  current thread, read live captions, mute the microphone or end the call.
-  Custom Codex endpoints still support editable dictation.
 - On servers that advertise Gemini Live, chats configured for the Google
   Gemini API can start a separate audio call with captions, mute and end
   controls. The provider key stays on the server.
+- All 736 mobile tests passed. On an iOS 27 iPhone simulator connected to an isolated
+  AgentsServer, we checked both menus, keyboard clearance, creation inside a folder,
+  and saved chat locations after relaunch. The simulator and signed device package
+  used identical release JavaScript.
+- Denying microphone access preserved the draft and sent no messages. Voice
+  signaling tests used simulated provider responses. Physical-device recording,
+  playback, and live Google calls remain unverified.
 
 ## 2026-12-31 — Choose a provider account for a mobile chat
 
