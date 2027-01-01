@@ -6,13 +6,14 @@ export interface LiveVoiceProfile {
   parse: (message: VoicePacket) => CaptionChange | undefined
 }
 
-type VoiceSelection = Pick<Session, 'backend' | 'provider_account_id' | 'provider_connection' | 'provider_connection_catalog' | 'codex_provider' | 'codex_provider_catalog'>
+type VoiceSelection = Pick<Session, 'backend' | 'provider_account_id' | 'provider_connection' | 'provider_connection_catalog' | 'codex_provider' | 'codex_provider_catalog' | 'codex_provider_control'>
 export type VoicePacket = Record<string, unknown>
 type CaptionChange = { id: string; role?: 'user' | 'assistant'; kind: 'start' | 'delta' | 'interim' | 'final'; text?: string }
 export type Caption = { id: string; role: 'user' | 'assistant'; text: string; preview: string; final: boolean }
 
 export function supportsDictation(backend?: Backend) {
-  return backend === 'claude' || backend === 'gemini'
+  return backend === 'codex' || backend === 'claude' || backend === 'gemini'
+    || backend === 'cursor' || backend === 'opencode'
 }
 
 function geminiBinding(session: VoiceSelection, runtime?: RuntimeCatalog | null) {
@@ -21,6 +22,11 @@ function geminiBinding(session: VoiceSelection, runtime?: RuntimeCatalog | null)
 }
 
 export function liveVoiceProfile(session: VoiceSelection, health?: Health | null, runtime?: RuntimeCatalog | null): LiveVoiceProfile | null {
+  if (session.backend === 'codex') {
+    if (health?.capabilities?.codex_voice_v1?.available !== true || session.codex_provider_control?.pending
+      || session.codex_provider === 'custom' || session.provider_connection === 'custom') return null
+    return { label: 'Codex', channel: 'oai-events', parse: codexCaption }
+  }
   if (session.backend !== 'gemini' || session.provider_connection !== 'custom'
     || health?.capabilities?.gemini_voice_v1?.available !== true) return null
   const binding = geminiBinding(session, runtime)
@@ -46,6 +52,15 @@ export function insertDictation(draft: string, selection: { start: number; end: 
   const right = /[\p{Script=Latin}\p{N}.!?]$/u.test(spoken) && /^[\p{Script=Latin}\p{N}]/u.test(after) ? ' ' : ''
   const prefix = before + left + spoken
   return { text: prefix + right + after, caret: prefix.length }
+}
+
+// The server normalizes the native caption stream. Only use these events,
+// even if the WebRTC channel also delivers transcripts for the same item.
+function codexCaption(event: VoicePacket): CaptionChange | undefined {
+  if (event.type !== 'transcript' || typeof event.item_id !== 'string' || !event.item_id
+    || (event.role !== 'user' && event.role !== 'assistant')
+    || typeof event.text !== 'string' || typeof event.final !== 'boolean') return
+  return { id: event.item_id, role: event.role, text: event.text, kind: event.final ? 'final' : 'delta' }
 }
 
 function geminiCaption(event: VoicePacket): CaptionChange | undefined {

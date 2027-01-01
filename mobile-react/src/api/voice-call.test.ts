@@ -78,7 +78,7 @@ test('the validated client scopes voice to its lifetime and sends UTF-8 credenti
   assert.throws(() => voiceSocket('three'), AgentServerClientDisposedError)
 })
 
-async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}) {
+async function fixture(t: TestContext, permission: () => Promise<void> = async () => {}, voice = profile) {
   const { client, sockets, voiceSocket } = transport(t)
   client.markValidated()
   let current = true
@@ -116,7 +116,7 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
     mediaDevices: { async getUserMedia(request: unknown) { requests.push(request); await permission(); return media } },
     RTCPeerConnection: function () { return peer },
   } as unknown as typeof import('react-native-webrtc'))
-  const call = startVoiceCall({ lifetimeSignal: client.lifetimeSignal, voiceSocket }, 'voice-chat', profile, () => current, event => updates.push(event), loadRTC)
+  const call = startVoiceCall({ lifetimeSignal: client.lifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC)
   t.after(() => call.end())
   await flush()
   assert.deepEqual(requests, [{ audio: true, video: false }])
@@ -141,6 +141,30 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
   }
   return { client, sockets, updates, track, media, peer, channel, call, offer, released, changeAccount: () => { current = false } }
 }
+
+test('Codex joins the selected chat, consumes each caption once and releases the mic on disconnect', async t => {
+  const voice = liveVoiceProfile({ backend: 'codex', provider_account_id: 'research' },
+    { ok: true, capabilities: { codex_voice_v1: { available: true, version: 1 } } })!
+  const { channel, offer, updates, released, call } = await fixture(t, undefined, voice)
+  const socket = await offer()
+  assert.equal(channel.label, 'oai-events')
+  socket.receive({ type: 'answer', sdp: 'accepted' })
+  channel.receive({ type: 'response.output_audio_transcript.delta', delta: 'ignored' })
+  socket.receive({ type: 'transcript', role: 'system', item_id: 'a', text: 'ignored', final: true })
+  assert.equal(updates.length, 0)
+  const line = { type: 'transcript', role: 'assistant', item_id: 'a' }
+  socket.receive({ ...line, role: 'user', item_id: 'u', text: 'Hi', final: true })
+  socket.receive({ ...line, text: 'Hey', final: false })
+  socket.receive({ ...line, text: 'Hey there!', final: true })
+  socket.receive({ ...line, text: 'late', final: false })
+  assert.deepEqual(updates.at(-1), { state: 'captions', captions: [
+    { id: 'u', role: 'user', text: 'Hi', preview: '', final: true },
+    { id: 'a', role: 'assistant', text: 'Hey there!', preview: '', final: true },
+  ] })
+  call.end()
+  released()
+  assert.deepEqual(socket.sent.slice(1), [{ type: 'stop' }])
+})
 
 test('Gemini negotiates audio only, applies the answer, toggles the mic and sends one stop', async t => {
   const { call, peer, channel, track, updates, offer, released } = await fixture(t)

@@ -14,7 +14,22 @@ test('dictation respects a mid-message selection and uses the phone language', (
   assert.equal(insertDictation('Leave this', { start: 0, end: 10 }, '   ').text, 'Leave this')
   assert.equal(supportsDictation('claude'), true)
   assert.equal(supportsDictation('gemini'), true)
-  assert.equal(supportsDictation('cursor'), false)
+  assert.equal(supportsDictation('codex'), true)
+  assert.equal(supportsDictation('cursor'), true)
+  assert.equal(supportsDictation('opencode'), true)
+  assert.equal(supportsDictation(), false)
+})
+
+test('Codex calls follow native accounts and never activate for a custom endpoint or pending switch', () => {
+  const codex: Session = { id: 'native', title: 'Codex', backend: 'codex' }
+  const health = { ok: true, capabilities: { codex_voice_v1: { available: true, version: 1 } } }
+  assert.equal(liveVoiceProfile(codex, health)?.channel, 'oai-events')
+  assert.equal(liveVoiceProfile({ ...codex, provider_account_id: 'other' }, health)?.label, 'Codex')
+  assert.equal(liveVoiceProfile(codex, enabled), null)
+  assert.equal(liveVoiceProfile({ ...codex, codex_provider: 'custom' }, health), null)
+  assert.equal(liveVoiceProfile({ ...codex, provider_connection: 'custom' }, health), null)
+  assert.equal(liveVoiceProfile({ ...codex, codex_provider_control: { pending: true, requested_provider: 'default' } }, health), null)
+  assert.equal(liveVoiceProfile({ ...codex, backend: 'claude' }, health), null)
 })
 
 test('live Gemini requires a verified official connection on this chat and server', () => {

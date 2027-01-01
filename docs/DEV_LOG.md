@@ -5,9 +5,12 @@
 - Long-press a folder header to start a new chat in that folder. To move an
   existing chat, long-press its row or pick a folder in Chat Details.
   Both places let you create a folder as part of the move.
-- In Claude and Gemini chats, the microphone puts speech into the editable
+- For every chat provider, the microphone puts speech into the editable
   draft. Review the text before sending. Speech recognition uses the device’s
   system service, which may process speech online.
+- A supported native Codex chat now has a voice call button. Speak to the
+  current thread, read live captions, mute the microphone or end the call.
+  Custom Codex endpoints still support editable dictation.
 - On servers that advertise Gemini Live, chats configured for the Google
   Gemini API can start a separate audio call with captions, mute and end
   controls. The provider key stays on the server.
