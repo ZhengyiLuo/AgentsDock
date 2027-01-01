@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { AppState as NativeAppState } from 'react-native'
 import { SNAPSHOT_CACHE_VERSION } from '../lib/history'
 import { projectTimeline } from '../lib/timeline'
@@ -224,6 +225,41 @@ try {
   useAppStore.setState({ selectedSessionId: 'other' })
   await switching
   assert.equal(useAppStore.getState().snapshots[session.id], undefined, 'a retired selection cannot hydrate a different screen')
+
+  const read = AsyncStorage.getItem
+  let releaseDisk!: () => void
+  const heldRead = new Promise<void>(resolve => { releaseDisk = resolve })
+  let reading = false
+  AsyncStorage.getItem = async key => {
+    if (!key.endsWith('.' + session.id)) return read(key)
+    reading = true
+    await heldRead
+    return JSON.stringify({ ...cached, queuedTurns: [{ queued_id: 'stale', prompt: 'sent before', file_ids: [] }] })
+  }
+  try {
+    const before = subscriptions.length
+    pendingPage = Promise.resolve(tail)
+    useAppStore.setState({ drafts: { [session.id]: 'unsent' } })
+    const fastServer = useAppStore.getState().selectSession(session.id)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(reading)
+    assert.equal(subscriptions.length, before + 1, 'a fast server must connect without waiting for disk')
+    assert.equal(useAppStore.getState().syncStatus, 'live')
+    assert.equal(useAppStore.getState().drafts[session.id], 'unsent')
+    receiveEvent!(event(10_001))
+    const live = useAppStore.getState().snapshots[session.id]
+    const newer = { ...live, queuedTurns: [{ queued_id: 'new', prompt: 'queued during sync', file_ids: [] }] }
+    useAppStore.setState({ snapshots: { [session.id]: newer }, drafts: { [session.id]: 'still writing' } })
+    releaseDisk()
+    await fastServer
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(useAppStore.getState().snapshots[session.id], newer, 'a late disk read cannot replace a live event or the new queue')
+    assert.equal(useAppStore.getState().drafts[session.id], 'still writing')
+    assert.equal(useAppStore.getState().syncStatus, 'live')
+  } finally {
+    releaseDisk()
+    AsyncStorage.getItem = read
+  }
   console.log('mobile latest-first selection, foreground, fallback and stale-response tests passed')
 } finally {
   appState.__emitAppState('background')

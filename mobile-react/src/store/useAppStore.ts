@@ -1606,12 +1606,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       const queueRevision = queueState.revision
       const sessionRead = sessionMutations.captureRead()
       let existingAtStart: Snapshot | undefined = get().snapshots[sessionId]
-      // Full tails never use a cached cursor. Read both in parallel, painting
-      // the cache as it arrives. Keep it as the reconciliation baseline so
-      // disk rows cannot be mistaken for a concurrent send or queue change.
-      const restoring = reason === 'selection' && !existingAtStart
-        ? restoreSelectedSnapshot(scope, sessionId, epoch, get, set)
-        : undefined
+      // A full tail never needs a cached cursor. Only a cache that paints
+      // first becomes the baseline for detecting concurrent sends and edits.
+      if (reason === 'selection' && !existingAtStart) {
+        void restoreSelectedSnapshot(scope, sessionId, epoch, get, set, snapshot => {
+          existingAtStart = snapshot
+        })
+      }
       const supportsSemanticPaging = (get().health?.api_contract_version ?? 0) >= SEMANTIC_PAGING_API_CONTRACT
       const streamIsLive = get().liveConnected && hasSelectedStream(sessionId)
       // Open/recover at the latest page, not at a potentially ancient cached
@@ -1663,7 +1664,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         let page = fullTail
           ? await fetchFullTail()
           : await scope.client.sessionPage(sessionId, { after, limit: TAIL_LIMIT, tail: false, visible: true })
-        if (restoring) existingAtStart = await restoring
         if (NativeAppState.currentState !== 'active' || !connectionIsCurrent(scope) || epoch !== selectionEpoch || get().selectedSessionId !== sessionId) return
         let fetchedFullTail = fullTail
         if (!fullTail && ((page.events_omitted_after ?? 0) > 0 || (page.latest_seq ?? after) < after)) {
@@ -1746,7 +1746,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         else if (get().liveConnected) set({ syncStatus: 'live' })
         void get().markRead(sessionId)
       } catch (error) {
-        if (restoring) await restoring
         if (NativeAppState.currentState !== 'active') return
         if (!currentScope() || isStaleConnectionError(error, scope) || epoch !== selectionEpoch || get().selectedSessionId !== sessionId) return
         const message = errorMessage(error)
@@ -5457,17 +5456,19 @@ async function restoreSelectedSnapshot(
   epoch: number,
   get: () => AppState,
   set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
-): Promise<Snapshot | undefined> {
+  onRestore?: (snapshot: Snapshot) => void,
+): Promise<void> {
   const cached = await loadSnapshot(scope.namespace, sessionId)
+  // Selection, a send, or a faster HTTP response may have won while reading.
   if (!cached || !connectionIsCurrent(scope) || epoch !== selectionEpoch
     || get().selectedSessionId !== sessionId || get().snapshots[sessionId]) return
+  onRestore?.(cached)
   set(state => ({
     snapshots: snapshotMapWith(state.snapshots, sessionId, cached),
     syncSessionId: sessionId,
-    syncStatus: state.connected ? 'cached' : 'offline',
+    syncStatus: state.syncSessionId === sessionId && state.syncError ? state.syncStatus : state.connected ? 'cached' : 'offline',
     loadingSessionId: null,
   }))
-  return cached
 }
 
 async function repairSelectedSnapshotFromCache(
