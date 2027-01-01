@@ -1,0 +1,129 @@
+/* Keep text and voice on the same composer rail. Speech temporarily takes
+   over the editor's space, retaining the mounted draft and its selection. */
+.voice-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-circle);
+  color: var(--text);
+  background: var(--control-surface);
+}
+.voice-button:focus-visible, .voice-dictate:focus-visible { outline-offset: -2px; }
+.voice-button:hover:not(:disabled), .voice-button[aria-pressed="true"] { background: var(--interaction-pressed); }
+.voice-button:disabled { opacity: .5; }
+.voice-button.voice-start, .voice-button.voice-finish { color: var(--bg); background: var(--text); }
+.voice-button.voice-end { color: var(--text-on-accent); background: var(--danger-strong); }
+.voice-button:is(.voice-start, .voice-finish, .voice-end):hover:not(:disabled) { opacity: .86; }
+.voice-button.voice-end:hover { background: var(--danger-highlight); }
+.voice-button:active:not(:disabled) { opacity: .7; }
+.composer-actions:has(.voice-start:enabled, .voice-end) > .send-button:disabled,
+.composer-bar:has(.voice-controls) .composer-secondary-controls,
+.composer-actions:has(.voice-controls):not(:has(.voice-end)) > :is(.composer-icon, .send-button, .steering-pending),
+.composer-dock .composer .composer-draft-region:has(.voice-recording) > .composer-editor { display: none; }
+.composer-dock .composer .composer-draft-region:has(.voice-call) {
+  display: flex;
+  flex-direction: column;
+}
+.composer-voice-panel.voice-call {
+  order: -1;
+  border-bottom: 1px solid var(--border);
+}
+.composer-actions:has(.voice-controls), .voice-controls {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-3);
+}
+.voice-controls { justify-content: flex-end; }
+.voice-mode {
+  margin-inline: var(--space-3) auto;
+  color: var(--muted);
+  font-size: var(--text-size-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-voice-panel { padding-inline: var(--space-3); min-width: 0; }
+.composer-voice-status, .composer-voice-error {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text);
+  font-size: var(--text-size-label);
+}
+.composer-voice-status { font-weight: var(--text-weight-label); }
+.composer-voice-status time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.composer-voice-status > :is(svg.spin, time, .voice-dot) { flex: none; }
+.voice-dot { width: 8px; height: 8px; border-radius: var(--radius-circle); background: var(--danger); }
+.voice-dot.live { background: var(--green); }
+.voice-meter {
+  min-width: 0;
+  flex: 1 1 40px;
+  max-width: 365px;
+  height: 28px;
+  margin-inline: auto;
+  color: var(--muted);
+}
+.voice-dot.live ~ .voice-meter { color: var(--green); }
+.composer-voice-captions {
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+  max-height: min(18vh, 120px);
+  padding-top: var(--space-2);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: var(--text-size-ui);
+  color: var(--text);
+  gap: var(--space-2);
+}
+.composer-voice-status .voice-copy { margin-left: auto; flex: none; }
+.composer-voice-captions strong { margin-right: var(--space-3); color: var(--muted); font-size: var(--text-size-meta); }
+.composer-voice-error { color: var(--danger-text); padding-inline: var(--space-3); overflow-wrap: anywhere; }
+.composer-voice-error > span { max-height: 5lh; overflow-y: auto; user-select: text; }
+.composer-voice-error button { margin-left: auto; flex: none; }
+@container chat-workspace (max-height: 320px) {
+  .composer-voice-status { min-height: 32px; }
+  .composer-voice-captions { max-height: 2.9em; }
+}
+@container composer (max-width: 360px) {
+  .voice-mode { display: none; }
+  .voice-controls:has(.voice-end) .voice-mode { display: block; }
+}
+.voice-launch { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); }
+.voice-launch .voice-choose { width: 18px; }
+.voice-choose:focus-visible { outline-offset: -2px; }
+.voice-menu.menu-content { max-height: min(55vh, 380px); overflow-y: auto; }
+.voice-menu .menu-item { justify-content: space-between; }
+.voice-menu .menu-item span { display: inline-flex; }
+.voice-menu [role="alert"] { color: var(--danger-text); padding: var(--space-4); overflow-wrap: anywhere; }
+
+@container composer (max-width: 220px) {
+  .composer-actions:has(.voice-launch), .composer-actions:has(.voice-controls), .voice-controls { gap: var(--space-1); }
+  .composer-actions:has(.voice-launch) :is(.voice-start, .send-button, .stop-button) { width: 28px; height: 28px; }
+  .voice-launch .voice-choose { width: 16px; }
+  .voice-controls .voice-button { width: 26px; height: 26px; }
+  .composer-actions:has(.voice-controls) .voice-controls .voice-mode { display: none; }
+  .composer-voice-status { gap: var(--space-2); font-size: var(--text-size-meta); flex-wrap: wrap; }
+  .composer-voice-status > span[role="status"] { overflow-wrap: anywhere; }
+  .voice-meter { display: none; }
+}
+@container composer (max-width: 210px) {
+  .composer-bar:has(.voice-launch):has(.stop-button) .composer-secondary-controls { display: none; }
+}
+@container composer (max-width: 180px) {
+  .composer-dock .composer .composer-bar:has(.voice-launch, .voice-controls, .voice-dictate) {
+    height: auto; min-height: 32px;
+  }
+  .composer-actions:has(.voice-launch, .voice-controls, .voice-dictate) {
+    max-width: 100%; flex-wrap: wrap; justify-content: flex-end;
+  }
+  .composer-actions:has(.voice-controls) .voice-controls { flex: 0 0 auto; }
+}
