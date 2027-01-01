@@ -2,15 +2,24 @@
 
 ## 2027-01-01 — Mobile folders and voice controls
 
+- Apple made [TestFlight 0.1.5 (239)](https://github.com/ZhengyiLuo/AgentsDock/commit/105b5884961bed66e6128d00df7ab19504d9d84f) available to **Zenith Tester**. Processing completed without errors or warnings.
 - Long-press a folder header to start a new chat in that folder. To move an
-  existing chat, long-press its row or pick a folder in Chat Details.
-  Both places let you create a folder as part of the move.
+  existing chat, long-press its row and select **Move to Folder…** or use
+  **Chat Details → Folder**. Both menus let you pick an existing folder
+  or create one. Moving a pinned chat unpins it.
 - In Claude and Gemini chats, the microphone puts speech into the editable
   draft. Review the text before sending. Speech recognition uses the device’s
   system service, which may process speech online.
 - On servers that advertise Gemini Live, chats configured for the Google
   Gemini API can start a separate audio call with captions, mute and end
   controls. The provider key stays on the server.
+- All 736 mobile tests passed. On an iOS 27 iPhone simulator connected to an isolated
+  AgentsServer, we checked both menus, keyboard clearance, creation inside a folder,
+  and saved chat locations after relaunch. The simulator and signed device package
+  used identical release JavaScript.
+- Denying microphone access preserved the draft and sent no messages. Voice
+  signaling tests used simulated provider responses. Physical-device recording,
+  playback, and live Google calls remain unverified.
 
 ## 2026-12-31 — Choose a provider account for a mobile chat
 
