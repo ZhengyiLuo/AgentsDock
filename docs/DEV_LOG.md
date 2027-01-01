@@ -1,5 +1,10 @@
 # Public development log
 
+## 2027-01-01 — Prepare the desktop voice beta
+
+- AgentsDock 1.0.15-beta.5 adds on-device dictation in the composer. The paired AgentsServer adds support for voice in native Codex chats and separate Gemini Live calls using a supported Google Gemini account.
+- The upgrade tests pin published beta.4 desktop build 1290 and its signed server, stable 1.0.14 and the legacy updater.
+
 ## 2026-12-31 — Publish the provider accounts beta
 
 - AgentsDock and AgentsServer 1.0.15-beta.4, desktop build 1290, shipped from `d31b9990bdcace3310a6b4aedae7057631e162be`. An offscreen Electron session ran the signed Mac app’s code against the signed server. Concurrent Codex chats reached their assigned local API endpoints, and a rejected key stayed scoped to its account. Two Claude Code chats also used separate local API endpoints. Two named OpenCode profiles returned distinct expected answers from a free hosted model. Restarting the signed server restored three named chats and a default chat. Paid provider sign-ins remain unverified. [Desktop build](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/53083908255) · [Desktop release](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.15-beta.4)
