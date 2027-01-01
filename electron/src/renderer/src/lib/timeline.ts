@@ -755,7 +755,11 @@ export class TimelineProjector {
       // message. Genuine later corrections enter through the steer branch.
       const nativeGoalResume = event.backend === 'codex' && event.purpose === 'codex_goal_resume'
         && event.imported !== true && !hasProviderUserProvenance(event)
-      if (!nativeGoalResume && !isDigestDeliveryTurn(event) && !isNativeMailboxWakeInput(event)
+      // Codex can delegate work before the spoken request has a transcript.
+      // Keep the execution and its output without manufacturing a blank input.
+      const emptyVoiceStart = event.backend === 'codex' && event.purpose === 'codex_voice'
+        && !event.prompt?.trim() && !event.file_ids?.length
+      if (!nativeGoalResume && !emptyVoiceStart && !isDigestDeliveryTurn(event) && !isNativeMailboxWakeInput(event)
         && !isNativeBackgroundWakeInput(event) && !isServerUpdateContinuationInput(event)) this.activeTurn.user = event
       this.activeTurn.seq = Math.min(this.activeTurn.seq, event.seq)
       this.activeTurn.startedAt = event.ts
