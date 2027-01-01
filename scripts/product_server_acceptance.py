@@ -93,10 +93,12 @@ BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256 = "a4d8d44a346c9a3f9490636c15e6a5d5c
 # Stable 1.0.13 includes the reviewed post-release lock handoff fix (#203).
 # Preserve every historical installer pin; admit these new bytes only here.
 STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256 = "1bdb273aebcaf84316386f99e618f4c4bb0a79ec083b9a7d52295a5fbd185abd"
-NPM_BASELINE_VERSIONS = {"stable108": "1.0.8", "beta1085": "1.0.8-beta.5", "beta1101": "1.0.10-beta.1", "stable109": "1.0.9", "stable110": "1.0.10", "beta11112": "1.0.11-beta.12", "stable111": "1.0.11", "beta1121": "1.0.12-beta.1", "beta1122": "1.0.12-beta.2", "beta1124": "1.0.12-beta.4", "beta1126": "1.0.12-beta.6", "beta11212": "1.0.12-beta.12", "beta11213": "1.0.12-beta.13", "stable114": "1.0.14", "beta1151": "1.0.15-beta.1"}
+# The account-aware installer adds three runtime modules to the stage and import checks.
+BETA1154_ROOT_NORMALIZING_INSTALLER_SHA256 = "036ae1019bb77414950a6a3e58adf5c03793f878b36b2b8bdae9837577c7b470"
+NPM_BASELINE_VERSIONS = {"stable108": "1.0.8", "beta1085": "1.0.8-beta.5", "beta1101": "1.0.10-beta.1", "stable109": "1.0.9", "stable110": "1.0.10", "beta11112": "1.0.11-beta.12", "stable111": "1.0.11", "beta1121": "1.0.12-beta.1", "beta1122": "1.0.12-beta.2", "beta1124": "1.0.12-beta.4", "beta1126": "1.0.12-beta.6", "beta11212": "1.0.12-beta.12", "beta11213": "1.0.12-beta.13", "stable114": "1.0.14", "beta1151": "1.0.15-beta.1", "beta1153": "1.0.15-beta.3"}
 NPM_BASELINE_TARGETS = {"stable108": ("1.0.9",), "beta1085": ("1.0.9",),
                         "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-                        "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "stable114": ("1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3"), "beta1151": ("1.0.15-beta.2", "1.0.15-beta.3"), "beta11213": ("1.0.13", "1.0.14", "1.0.15-beta.1"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14")}
+                        "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "stable114": ("1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3", "1.0.15-beta.4"), "beta1153": ("1.0.15-beta.4",), "beta1151": ("1.0.15-beta.2", "1.0.15-beta.3"), "beta11213": ("1.0.13", "1.0.14", "1.0.15-beta.1"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14")}
 ROLLBACK_STAGES = {"preflight", "start-request", "observe-rollback", "rollback-proof", "preservation",
                    "retry-request", "retry-health", "retry-completion", "retry-verification"}
 
@@ -1485,7 +1487,8 @@ def root_normalization_contract(bundle: Path, receipt: dict) -> str:
                 installers.append(stream.read(2 * 1024 * 1024 + 1))
     # Bind each release to its reviewed whole installer; never relabel new
     # inventory bytes as a frozen historical beta or stable release.
-    expected_hash = (STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.13", "1.0.14", "1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3"}
+    expected_hash = (BETA1154_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.15-beta.4"
+                     else STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.13", "1.0.14", "1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3"}
                      else BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.12-beta.12", "1.0.12-beta.13"}
                      else BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256 if version == "1.0.12-beta.11"
                      else BETA1127_ROOT_NORMALIZING_INSTALLER_SHA256 if version in {"1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12"}
@@ -1514,7 +1517,7 @@ def native_root_state(fixture: dict) -> dict:
 
 
 def verify_root_normalization(before: dict, after: dict, installer_hash: str) -> dict:
-    need(installer_hash in {ROOT_NORMALIZING_INSTALLER_SHA256, STABLE109_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1101_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1111_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1121_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1122_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256, STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256},
+    need(installer_hash in {ROOT_NORMALIZING_INSTALLER_SHA256, STABLE109_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1101_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1111_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11112_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1121_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1122_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1123_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11211_ROOT_NORMALIZING_INSTALLER_SHA256, BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256, STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256, BETA1154_ROOT_NORMALIZING_INSTALLER_SHA256},
          "Root normalization requires the reviewed signed installer contract.")
     identity = before.get("rootIdentity")
     need(isinstance(identity, list) and len(identity) == 3

@@ -96,7 +96,7 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         self.assertEqual(MOD.NPM_BASELINE_TARGETS, {
             "stable108": ("1.0.9",), "beta1085": ("1.0.9",),
             "beta1101": ("1.0.10-beta.2", "1.0.10-beta.3", "1.0.10-beta.4", "1.0.10-beta.5", "1.0.10-beta.6", "1.0.10"),
-            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "stable114": ("1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3"), "beta1151": ("1.0.15-beta.2", "1.0.15-beta.3"), "beta11213": ("1.0.13", "1.0.14", "1.0.15-beta.1"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"),
+            "stable109": ("1.0.10",), "stable110": ("1.0.11",), "beta11112": ("1.0.11", "1.0.12-beta.1"), "stable111": ("1.0.12-beta.1", "1.0.12-beta.2", "1.0.12-beta.3", "1.0.12-beta.5", "1.0.12-beta.6", "1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"), "beta1121": ("1.0.12-beta.2",), "beta1122": ("1.0.12-beta.3",), "beta1124": ("1.0.12-beta.5", "1.0.12-beta.6"), "beta11212": ("1.0.12-beta.13",), "stable114": ("1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3", "1.0.15-beta.4"), "beta1153": ("1.0.15-beta.4",), "beta1151": ("1.0.15-beta.2", "1.0.15-beta.3"), "beta11213": ("1.0.13", "1.0.14", "1.0.15-beta.1"), "beta1126": ("1.0.12-beta.7", "1.0.12-beta.8", "1.0.12-beta.9", "1.0.12-beta.10", "1.0.12-beta.12", "1.0.12-beta.13", "1.0.12", "1.0.13", "1.0.14"),
         })
         args = argparse.Namespace(operation="bootstrap", kind="npm-baseline", candidate=True, candidate_server_linux=False,
                                   baseline_profile="beta1101", baseline_npm_directory=Path("/runner/baseline"),
@@ -1449,24 +1449,14 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                 else:
                     self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt), MOD.BETA11212_ROOT_NORMALIZING_INSTALLER_SHA256)
 
-    def test_stable113_installer_pin_matches_source_and_rejects_changed_bytes(self):
+    def test_account_installer_cannot_use_a_frozen_stable_or_beta_pin(self):
         self.assertEqual(MOD.STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256,
                          "1bdb273aebcaf84316386f99e618f4c4bb0a79ec083b9a7d52295a5fbd185abd")
-        for changed in (False, True):
-            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temporary:
-                installer = (Path(MOD.__file__).resolve().parents[1] / "server/install.sh").read_bytes()
-                if changed: installer += b"\n# changed candidate\n"
-                args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), "1.0.13",
-                                                        pin_fixture=False, installer_bytes=installer)
-                if changed:
-                    with self.assertRaisesRegex(RuntimeError, "not the reviewed exact implementation"):
-                        MOD.root_normalization_contract(args.bundle, receipt)
-                else:
-                    self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt),
-                                     MOD.STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256)
-                    before = {"rootMode": 0o755, "rootIdentity": [1, 2, os.getuid()]}
-                    self.assertTrue(MOD.verify_root_normalization(before, {**before, "rootMode": 0o700},
-                                    MOD.STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256)["installRootIdentityPreserved"])
+        for version in ("1.0.13", "1.0.14", "1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                args, _, receipt, *_ = self.staging_case(Path(temporary).resolve(), version, pin_fixture=False)
+                with self.assertRaisesRegex(RuntimeError, "not the reviewed exact implementation"):
+                    MOD.root_normalization_contract(args.bundle, receipt)
 
     def test_root_normalization_never_relaxes_mode_inode_owner_or_contract(self):
         before = {"rootMode": 0o755, "rootIdentity": [1, 2, os.getuid()]}
@@ -2267,10 +2257,11 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
         for target in ("1.0.12", "1.0.12-beta.13", "1.0.13-beta.1", "1.0.13+local", "1.0.15"):
             with self.assertRaises(RuntimeError): MOD.verify_npm_baseline("beta11213", Path("/baseline"), target)
 
-    def test_stable114_and_beta115_installer_pin_matches_source_and_rejects_changed_bytes(self):
-        self.assertEqual(MOD.STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256,
-                         "1bdb273aebcaf84316386f99e618f4c4bb0a79ec083b9a7d52295a5fbd185abd")
-        for version, changed in itertools.product(("1.0.14", "1.0.15-beta.1", "1.0.15-beta.2", "1.0.15-beta.3"), (False, True)):
+    def test_beta1154_installer_pin_matches_source_and_rejects_changed_bytes(self):
+        self.assertEqual(MOD.BETA1154_ROOT_NORMALIZING_INSTALLER_SHA256,
+                         "036ae1019bb77414950a6a3e58adf5c03793f878b36b2b8bdae9837577c7b470")
+        version = "1.0.15-beta.4"
+        for changed in (False, True):
             with self.subTest(version=version, changed=changed), tempfile.TemporaryDirectory() as temporary:
                 installer = (Path(MOD.__file__).resolve().parents[1] / "server/install.sh").read_bytes()
                 if changed: installer += b"\n# changed candidate\n"
@@ -2281,10 +2272,10 @@ class NativeServerAcceptanceUnitTests(unittest.TestCase):
                         MOD.root_normalization_contract(args.bundle, receipt)
                 else:
                     self.assertEqual(MOD.root_normalization_contract(args.bundle, receipt),
-                                     MOD.STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256)
+                                     MOD.BETA1154_ROOT_NORMALIZING_INSTALLER_SHA256)
                     before = {"rootMode": 0o755, "rootIdentity": [1, 2, os.getuid()]}
                     self.assertTrue(MOD.verify_root_normalization(before, {**before, "rootMode": 0o700},
-                                    MOD.STABLE113_ROOT_NORMALIZING_INSTALLER_SHA256)["installRootIdentityPreserved"])
+                                    MOD.BETA1154_ROOT_NORMALIZING_INSTALLER_SHA256)["installRootIdentityPreserved"])
 
 
 if __name__ == "__main__":

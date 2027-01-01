@@ -1,5 +1,10 @@
 # Public development log
 
+## 2026-12-31 — Prepare the paired provider accounts beta
+
+- AgentsDock and AgentsServer 1.0.15-beta.4 add a per-chat provider account selection. The upgrade rehearsal pins the published 1.0.15-beta.3 desktop build 1289 and its signed server, the stable 1.0.14 pair and the legacy updater.
+- Separate Codex and Claude chats exercised concurrent requests against local API endpoints. Two named OpenCode profiles completed hosted model requests and each chat received its own expected answer. Paid provider sign-ins remain unverified.
+
 ## 2026-12-31 — Named provider accounts
 
 - My Agents can keep multiple sign-ins or API connections for the same provider on a server. A chat keeps its account across restarts and uses that account for model discovery and new turns. Existing chats retain the server default.

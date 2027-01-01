@@ -918,3 +918,13 @@ for (const candidate of ['1.0.15-beta.2', '1.0.15-beta.3']) {
     assert.throws(() => replayBaselineMetadata('1.0.15-beta.1', candidate, false))
   })
 }
+
+test('1.0.15-beta.4 replays legacy, stable 1.0.14 and the published beta.3', () => {
+  for (const baseline of ['1.0.6', '1.0.14', '1.0.15-beta.3']) {
+    assert.equal(replayBaselineMetadata(baseline, '1.0.15-beta.4', true).track, baseline.includes('-') ? 'beta' : 'stable')
+  }
+  for (const baseline of ['1.0.11', '1.0.15-beta.1', '1.0.15-beta.2']) {
+    assert.throws(() => replayBaselineMetadata(baseline, '1.0.15-beta.4', true))
+  }
+  assert.throws(() => replayBaselineMetadata('1.0.15-beta.3', '1.0.15-beta.4', false))
+})

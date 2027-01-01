@@ -83,7 +83,7 @@ export function desktopJourney(candidate, baseline, profile = 'legacy') {
     const expected = candidateBaselineProfile(profile, candidate)
     assert.equal(baseline, expected.desktop.version, 'Desktop baseline differs from its exact profile')
     const switchToBeta = ['1.0.12-beta.1', '1.0.12-beta.2', '1.0.12-beta.3', '1.0.12-beta.5', '1.0.12-beta.6', '1.0.12-beta.7', '1.0.12-beta.8', '1.0.12-beta.9', '1.0.12-beta.10', '1.0.12-beta.12', '1.0.12-beta.13'].includes(candidate) && profile === 'stable111'
-      || ['1.0.15-beta.1', '1.0.15-beta.2', '1.0.15-beta.3'].includes(candidate) && profile === 'stable114'
+      || ['1.0.15-beta.1', '1.0.15-beta.2', '1.0.15-beta.3', '1.0.15-beta.4'].includes(candidate) && profile === 'stable114'
     return { initialTrack: expected.subscription, installedTrack: switchToBeta ? 'beta' : expected.subscription, switchToBeta }
   }
   assert(!baseline.includes('-'), 'Legacy desktop journey requires its stable baseline')
@@ -95,7 +95,7 @@ export function requiresServerBeforeApp(candidate, baseline, profile) {
   desktopJourney(candidate, baseline, profile)
   // These exact pinned incumbents include prepareInstall. Older baselines
   // deliberately retain their app-first/offline-reconciliation acceptance.
-  return ['beta1124', 'beta1126', 'beta11212', 'beta11213', 'stable114', 'beta1151'].includes(profile)
+  return ['beta1124', 'beta1126', 'beta11212', 'beta11213', 'stable114', 'beta1151', 'beta1153'].includes(profile)
 }
 
 export function assertOfflineInstallRefusal(status, baseline, candidate, installedVersion, offline) {

@@ -801,6 +801,8 @@ test('1.0.15 betas exercise the subscribed tracks and server-first install for t
     ['1.0.15-beta.2', '1.0.15-beta.1', 'beta1151', 'beta'],
     ['1.0.15-beta.3', '1.0.14', 'stable114', 'stable'],
     ['1.0.15-beta.3', '1.0.15-beta.1', 'beta1151', 'beta'],
+    ['1.0.15-beta.4', '1.0.14', 'stable114', 'stable'],
+    ['1.0.15-beta.4', '1.0.15-beta.3', 'beta1153', 'beta'],
   ]) {
     assert.deepEqual(desktopJourney(candidate, baseline, profile), {
       initialTrack, installedTrack: 'beta', switchToBeta: initialTrack === 'stable',
