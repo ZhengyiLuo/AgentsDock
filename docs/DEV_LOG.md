@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-31 — Publish the provider accounts beta
+
+- AgentsDock and AgentsServer 1.0.15-beta.4, desktop build 1290, shipped from `d31b9990bdcace3310a6b4aedae7057631e162be`. An offscreen Electron session ran the signed Mac app’s code against the signed server. Concurrent Codex chats reached their assigned local API endpoints, and a rejected key stayed scoped to its account. Two Claude Code chats also used separate local API endpoints. Two named OpenCode profiles returned distinct expected answers from a free hosted model. Restarting the signed server restored three named chats and a default chat. Paid provider sign-ins remain unverified. [Desktop build](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/53083908255) · [Desktop release](https://github.com/ZhengyiLuo/AgentsDock/releases/tag/v1.0.15-beta.4)
+- The macOS updater exercised upgrades from stable 1.0.14, beta 1.0.15-beta.3 and the legacy updater. Recovery passed on macOS and Linux. The hosted fixtures used idle providers and empty native histories. Both npm beta packages, the legacy signed server and both desktop feeds served the verified release. Both npm latest tags and the desktop stable feeds selected 1.0.14. [macOS rehearsals](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/53086303618) · [Linux rollback](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/53085473751) · [npm publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/53088069728) · [Desktop publication](https://github.com/ZhengyiLuo/AgentsDock/actions/runs/53089419592)
+- Apple accepted iOS/iPadOS TestFlight 0.1.5 (238) and assigned the build to the Zenith Tester group. The simulator exercised per-chat account selection and relaunch. [Mobile change](https://github.com/ZhengyiLuo/AgentsDock/pull/210)
+
 ## 2026-12-31 — Prepare the paired provider accounts beta
 
 - AgentsDock and AgentsServer 1.0.15-beta.4 add a per-chat provider account selection. The upgrade rehearsal pins the published 1.0.15-beta.3 desktop build 1289 and its signed server, the stable 1.0.14 pair and the legacy updater.
