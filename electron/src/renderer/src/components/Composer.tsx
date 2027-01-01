@@ -26,6 +26,7 @@ import { modelCommandArgument, resolveModelCommand, sessionModelPatch } from '..
 import { backendLabel, formatBytes, runtimeLabel } from '../lib/format'
 import { useAccountCatalog } from '../lib/account-catalog'
 import { CodexModelDiscovery } from './CodexModelDiscovery'
+import { ComposerVoice, voiceProvider } from './ComposerVoice'
 import { cancelComposerEditorLayout, composerTextCanUseMirror, observeComposerEditorWidth, scheduleComposerEditorLayout, syncComposerEditorMirror } from '../lib/composer-editor-layout'
 import { awaitAllClaudePermissionUpdates, awaitClaudePermissionUpdates } from '../lib/claude-permission-updates'
 import { supportedClaudePermissionModes } from '../lib/claude-permission-copy'
@@ -193,6 +194,8 @@ function composerHealthContractRevisions(health: Health | null): ComposerHealthC
       capabilities?.agent_team_mail_v1 ?? null,
       capabilities?.codex_controls ?? null,
       capabilities?.codex_turn_steer_v1?.available === true,
+      capabilities?.codex_voice_v1?.available === true,
+      capabilities?.gemini_voice_v1?.available === true,
       capabilities?.claude_turn_followup_v1?.available === true,
       capabilities?.codex_provider_v1 ?? null,
       capabilities?.claude_controls ?? null,
@@ -602,6 +605,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
   const teamReferencesRef = useRef<TeamReference[]>(storedTeamReferences)
   const teamReferencesDirtyRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const voicePanelHost = useRef<HTMLDivElement | null>(null)
   const editorMirrorRef = useRef<HTMLDivElement | null>(null)
   const editorMirrorAlignedRef = useRef(true)
   const editorLayoutFrameRef = useRef<number | null>(null)
@@ -1767,6 +1771,35 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
     setMentionCandidates(nextMention && selectedId ? currentMentionCandidates(nextMention, selectedId, supportedTargetBackends, crossChatSupported) : [])
     setMentionIndex(0)
   }
+  const prepareDictation = () => {
+    const editor = textareaRef.current
+    const source = draftRef.current
+    const projection = projectTeamMessageComposer(source)
+    const from = editor?.selectionStart ?? projection.text.length
+    const to = editor?.selectionEnd ?? from
+    const start = composerDisplayToSource(projection, from, from === to ? 'nearest' : 'start')
+    const end = composerDisplayToSource(projection, to, from === to ? 'nearest' : 'end')
+    return (text: string) => {
+      if (!selectedId || !composerSessionIsCurrent(activeProfileId, profileGeneration, serverIdentity, selectedId, draftContextRef, mountedRef)) return
+      // A file reference or inbox append can change this draft during capture.
+      // Preserve it instead of replacing an obsolete selection.
+      const current = draftRef.current
+      const before = current === source ? current.slice(0, start) : current
+      const after = current === source ? current.slice(end) : ''
+      const prefix = before + (/[^\s(\[{]$/u.test(before) && /^[\p{L}\p{N}]/u.test(text) ? ' ' : '')
+      const suffix = /^[\p{L}\p{N}]/u.test(after) ? ' ' + after : after
+      const next = prefix + text + suffix
+      const caret = prefix.length + text.length
+      if (next === current) {
+        editor?.focus()
+        const offset = composerSourceToDisplay(projection, caret)
+        editor?.setSelectionRange(offset, offset)
+        return
+      }
+      pendingCaretRef.current = caret
+      updateComposerDraft(next, caret)
+    }
+  }
   const appendDraftRef = useRef<(text: string) => void>(() => {})
   appendDraftRef.current = text => {
     const existing = draftRef.current
@@ -2075,7 +2108,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
             ? allServersNativeUpdateRequired()
             : t('teamNetwork.mention.referenceInvalid')}</span>}
       </div>
-      <div className="composer-draft-region">
+      <div className="composer-draft-region" ref={voicePanelHost}>
       <div className={`composer-editor${hasInlineReferences ? ' has-inline-references' : ''}${hasMessageLinks ? ' has-message-links' : ''}`}>
         {(hasInlineReferences || hasMessageLinks) && <ComposerEditorMirror
           ref={editorMirrorRef}
@@ -2504,6 +2537,14 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
               {primarySteers ? <ListOrdered size={16} /> : <Send size={16} />}
             </button>
           </ShortcutTooltip>}
+          {!window.agentsDock.sharedChat && activeProfileId && !session.archived && <ComposerVoice
+            key={JSON.stringify([sendContext, connectionGeneration, serverInstanceId, session.backend, session.provider_account_id, session.codex_provider, session.provider_connection])}
+            scope={{ profileId: activeProfileId, profileGeneration, serverIdentity }}
+            sessionId={session.id} accountId={session.provider_account_id} provider={voiceProvider(session, health, catalog)}
+            connected={connected} focused={focusedSessionId === session.id} disabled={writeDisabled}
+            panelHost={voicePanelHost} prepareInsertion={prepareDictation}
+            focusEditor={() => textareaRef.current?.focus()}
+          />}
           <ShortcutTooltip shortcut={legacyFollowUp ? ['sendMessage', 'steerMessage'] : 'sendMessage'} label={sendTooltip}>
             <button type="button" className="send-button" aria-label={primaryLabel} disabled={!canSend} onClick={() => void send()}>
               {desktopCodexFollowUp && !primarySteers ? <ListOrdered size={17} /> : <Send size={17} />}
