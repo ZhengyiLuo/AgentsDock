@@ -99,6 +99,25 @@ fine). It cycles Servers -> Settings -> Appearance, verifies the selected theme
 after each tap, and finishes on System. Dismiss any simulator-only notification
 entitlement warning before running; do not mistake that overlay for this bug.
 
+## Voice calls and dictation
+
+Start a Codex or Gemini Live call from a supported chat. The call stays with
+its original chat when navigating elsewhere. Tap the call bar to return.
+A warm `://voice` link from the iOS Live Activity or Android notification
+resolves only the current call in memory. It never starts one. Android
+uses a microphone foreground service. iOS enables background audio and
+embeds a WidgetKit extension with the host bundle identifier plus
+`.VoiceActivity`. The extension requires its own signing profile for device
+distribution. Regenerate the native project before testing.
+
+Test on real devices by speaking, switching chats, locking the screen,
+muting and returning. Check both sides of the exchange in the original chat
+on a second device with the paired AgentsServer. Verify the indicator
+disappears and the microphone stops on hangup. Changing accounts or
+servers must never transfer the call. For dictation, use the microphone
+button and edit the text directly in the draft. Cancel restores the original
+draft. Dictating does not submit a message.
+
 ## Agents and app updates
 
 Mobile exposes OpenCode and Gemini only when the connected server advertises

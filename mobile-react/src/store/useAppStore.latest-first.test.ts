@@ -197,6 +197,33 @@ try {
   await syncing
   assert.equal(useAppStore.getState().snapshots[session.id], snapshotWhileLoading, 'a late response must not publish after switching chats')
   assert.equal(requests.length, 1, 'a retired semantic read must not launch a legacy fallback for the old chat')
+
+  // Cold selection has no RAM snapshot. The full tail does not depend on
+  // a cached cursor, so it can start while storage is still resolving.
+  await saveSnapshot('profile:uninitialized', { ...cached, events: [event(20_000)], latestSeq: 20_000,
+    queuedTurns: [{ queued_id: 'old', prompt: 'already sent', file_ids: [] }] })
+  useAppStore.setState({ snapshots: {}, sessions: [session] })
+  pendingPage = new Promise(resolve => { resolvePage = resolve })
+  requests.length = 0
+  const cold = useAppStore.getState().selectSession(session.id)
+  assert.equal(requests.length, 1, 'start the tail request immediately, without waiting for AsyncStorage')
+  assert.equal(useAppStore.getState().snapshots[session.id], undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  const painted = useAppStore.getState().snapshots[session.id]
+  assert.equal(painted.queuedTurns[0]?.queued_id, 'old', 'show disk history while awaiting the tail')
+  useAppStore.setState({ snapshots: { [session.id]: { ...painted, events: [...painted.events, event(20_001)] } } })
+  resolvePage(tail)
+  await cold
+  assert.deepEqual(useAppStore.getState().snapshots[session.id].queuedTurns, [], 'cache hydration is not a queue mutation')
+  assert.deepEqual(useAppStore.getState().snapshots[session.id].events.map(e => e.seq), [9_999, 10_000, 20_001],
+    'discard stale disk events without losing a concurrent send')
+  assert.equal(subscriptions.at(-1), 10_000)
+
+  useAppStore.setState({ selectedSessionId: 'other', snapshots: {} })
+  const switching = useAppStore.getState().selectSession(session.id)
+  useAppStore.setState({ selectedSessionId: 'other' })
+  await switching
+  assert.equal(useAppStore.getState().snapshots[session.id], undefined, 'a retired selection cannot hydrate a different screen')
   console.log('mobile latest-first selection, foreground, fallback and stale-response tests passed')
 } finally {
   appState.__emitAppState('background')

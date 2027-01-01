@@ -22,8 +22,10 @@ import { profileNamespace } from '../lib/server-profiles'
 import { displayedServerConnectionState } from '../lib/server-profile-ui'
 import { selectServerAddress } from '../lib/server-address-selection'
 import { useAppStore } from '../store/useAppStore'
+import { returnToVoiceChat } from '../store/liveVoiceCall'
 import { radius, usePalette } from '../theme'
 import { ChatScreen } from './ChatScreen'
+import { LiveVoiceBar } from './LiveVoiceCall'
 import { ChatNavigationShortcuts } from './ChatNavigationShortcuts'
 import { useChatWorkspaceNavigation, type WorkspacePage } from './ChatWorkspaceNavigation'
 import type { TimelineHandle } from './Timeline'
@@ -395,15 +397,18 @@ function AppShellContent() {
     })
     return () => subscription.remove()
   }, [closeMobileChat, compact, compactChatOpen])
+  const voiceReturn = useRef<() => void>(() => {})
   useEffect(() => {
     let disposed = false
-    const openDeepLink = ({ url }: { url: string }) => {
+    const openDeepLink = ({ url }: { url: string }, warm = false) => {
       if (/^[a-z][a-z0-9+.-]*:\/\/terminal(?:[/?#]|$)/i.test(url)) openInspectorAction('terminal')
+      // A cold launch cannot own the call advertised by a prior process.
+      if (warm && /^(?:com\.zhengyiluo\.ZenithDock|agentsdock-dev):\/\/voice\/?$/i.test(url)) voiceReturn.current()
     }
     const subscription = Linking.addEventListener('url', event => {
       initialDeepLinkHandled.current = true
       initialDeepLink.current = null
-      openDeepLink(event)
+      openDeepLink(event, true)
     })
     if (!initialDeepLinkHandled.current) {
       initialDeepLink.current ??= Linking.getInitialURL().catch(() => null)
@@ -421,11 +426,9 @@ function AppShellContent() {
     setupNextMode.current = null
     if (nextMode) setServers(nextMode)
   }, [])
-  useEffect(() => {
-    if (!profileGeneration) return
+  const dismissOverlays = useCallback(() => {
     clearInspectorFallback()
     dismissAppKeyboard()
-    setSidebarVisible(true)
     setSettings(false)
     settingsNextServerGeneration.current = null
     setTeamNetwork(false)
@@ -441,8 +444,20 @@ function AppShellContent() {
     pendingInspectorAction.current = null
     closeViewer()
     setPresentationBlocked(false)
+  }, [clearInspectorFallback, closeViewer, setPresentationBlocked])
+  useLayoutEffect(() => {
+    voiceReturn.current = () => returnToVoiceChat(id => {
+      dismissOverlays()
+      setServers(null)
+      chatWorkspaces.openChat(id)
+    })
+  }, [chatWorkspaces.openChat, dismissOverlays])
+  useEffect(() => {
+    if (!profileGeneration) return
+    dismissOverlays()
+    setSidebarVisible(true)
     setModalGeneration(profileGeneration)
-  }, [clearInspectorFallback, closeViewer, profileGeneration, setPresentationBlocked])
+  }, [dismissOverlays, profileGeneration])
   useEffect(() => {
     // A chat visible in a split window stays
     // the destination when folding/resizing returns to stacked navigation.
@@ -526,6 +541,7 @@ function AppShellContent() {
 
   return <View style={[styles.fill, { backgroundColor: colors.background }]}>
     <AndroidUpdateCoordinator />
+    <LiveVoiceBar visibleChat={compact && !compactChatOpen ? null : selectedId} openChat={chatWorkspaces.openChat} />
     {!showServerSetup && <WorkspaceSyncRecovery key={`resync:${connectionKey}:${selectedId ?? ''}`} onSettings={openSettings} />}
     {error && !showServerSetup ? <View testID="global-error-slot" style={styles.errorSlot}><View style={[styles.error, { backgroundColor: colors.surface, borderColor: colors.red }]}><AlertCircle size={17} color={colors.red} /><View style={styles.errorContent}><Text style={[styles.errorText, { color: colors.text }]} numberOfLines={canCancelPendingServerUpdate ? 4 : 3}>{error}</Text>{canCancelPendingServerUpdate ? <Pressable accessibilityRole="button" accessibilityLabel="Cancel scheduled server update" accessibilityHint="Cancels the pending update so messages can be sent again" accessibilityState={{ disabled: cancelingServerUpdate, busy: cancelingServerUpdate }} testID="error-cancel-server-update" disabled={cancelingServerUpdate} onPress={() => { void cancelCurrentServerUpdate() }} style={({ pressed }) => [styles.errorAction, { backgroundColor: colors.raised, borderColor: colors.border, opacity: cancelingServerUpdate ? 0.45 : pressed ? 0.68 : 1 }]}>{cancelingServerUpdate ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[styles.errorActionText, { color: colors.blue }]} localize>Cancel update</Text>}</Pressable> : null}</View>{!canCancelPendingServerUpdate ? <IconButton icon={Settings} size={15} onPress={openSettings} label="Settings" testID="error-settings" /> : null}<IconButton icon={X} size={15} onPress={clearError} disabled={cancelingServerUpdate} label="Dismiss" testID="error-dismiss" /></View></View> : null}
     <AdaptiveChatWorkspace compact={compact} chatOpen={compactChatOpen} sidebarVisible={showSidebar} sidebarWidth={sidebarWidth} inspectorWidth={chatLayout.inspectorWidth}

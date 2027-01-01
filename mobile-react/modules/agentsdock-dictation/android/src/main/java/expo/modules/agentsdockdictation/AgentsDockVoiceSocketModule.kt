@@ -1,5 +1,8 @@
 package expo.modules.agentsdockdictation
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import expo.modules.kotlin.functions.Queues
@@ -50,15 +53,22 @@ class AgentsDockVoiceSocketModule : Module() {
       val connection = active
       if (connection != null && connection.id == id) connection.send(text)
     }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setMuted") { id: String, muted: Boolean ->
+      active?.takeIf { it.id == id }?.call?.setMuted(muted)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("close") { id: String ->
       active?.takeIf { it.id == id }?.finish("closed", graceful = true)
     }.runOnQueue(Queues.MAIN)
 
-    OnActivityEntersForeground { background = false }
-    OnActivityEntersBackground {
-      background = true
-      active?.finish("closed")
+    OnActivityEntersForeground {
+      background = false
+      active?.let {
+        if (it.context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+          it.finish("error")
+        }
+      }
     }
+    OnActivityEntersBackground { background = true }
     OnActivityDestroys { active?.finish("closed") }
     OnStopObserving("onVoiceSocket") {
       val owner = active
@@ -82,6 +92,7 @@ class AgentsDockVoiceSocketModule : Module() {
     if (destroyed) return
     val activity = appContext.currentActivity
     if (active != null || background || activity == null || activity.isFinishing || activity.isDestroyed ||
+      activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
       id.isBlank() || protocols.size != 2 || protocols[0] != VOICE_PROTOCOL ||
       protocols[1].length > 8192 || !tokenProtocol.matches(protocols[1])) {
       return emit(id, "error")
@@ -94,8 +105,9 @@ class AgentsDockVoiceSocketModule : Module() {
         return emit(id, "error")
       }
       val request = Request.Builder().url(url).header(PROTOCOL_HEADER, protocols.joinToString(", ")).build()
-      val connection = Connection(id)
+      val connection = Connection(id, activity.applicationContext)
       active = connection
+      AgentsDockVoiceService.start(connection.context, connection.call)
       connection.socket = client.newWebSocket(request, connection)
     } catch (_: Exception) {
       // Parser and transport exceptions may echo a URL or a header.
@@ -103,7 +115,16 @@ class AgentsDockVoiceSocketModule : Module() {
     }
   }
 
-  private inner class Connection(val id: String) : WebSocketListener() {
+  private inner class Connection(val id: String, val context: Context) : WebSocketListener() {
+    private val endAfterDrain = Runnable { finish("closed", graceful = true) }
+    val call = VoiceCallOwner { state ->
+      if (state == "closed") {
+        // Let the existing End path stop the microphone immediately and flush
+        // pending captions. Still clean up if the JS runtime has gone away.
+        emit(id, "endRequested")
+        main.postDelayed(endAfterDrain, 2000)
+      } else finish(state)
+    }
     var socket: WebSocket? = null
     private var opened = false
 
@@ -114,6 +135,8 @@ class AgentsDockVoiceSocketModule : Module() {
     fun finish(state: String, graceful: Boolean = false) {
       if (active !== this) return
       active = null
+      main.removeCallbacks(endAfterDrain)
+      AgentsDockVoiceService.stop(context, call)
       val ws = socket
       socket = null
       if (ws != null && !(graceful && opened && ws.close(1000, null))) ws.cancel()

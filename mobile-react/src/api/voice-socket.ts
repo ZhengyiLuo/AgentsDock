@@ -1,12 +1,13 @@
 interface SocketEvent {
   id: string
-  state: 'open' | 'message' | 'closed' | 'error'
+  state: 'open' | 'message' | 'closed' | 'error' | 'endRequested'
   data?: string
   protocol?: string
 }
 
 export interface SocketModule {
   open(id: string, url: string, protocols: string[]): Promise<void>
+  setMuted?(id: string, muted: boolean): Promise<void>
   send(id: string, text: string): Promise<void>
   close(id: string): Promise<void>
   addListener(name: 'onVoiceSocket', handle: (event: SocketEvent) => void): { remove(): void }
@@ -18,8 +19,10 @@ export interface VoiceSocket {
   onopen?: () => void
   onmessage?: (event: { data: string }) => void
   onclose?: () => void
+  onEndRequested?: () => void
   onerror?: () => void
   onClosed(callback: () => void): void
+  setMuted?(muted: boolean): void
   send(text: string): void
   close(): void
 }
@@ -37,6 +40,9 @@ export function openVoiceSocket(url: string, protocols: string[], native: Socket
     readyState: 0,
     protocol: '',
     onClosed(callback) { unregister = callback },
+    setMuted(muted) {
+      if (socket.readyState === 1) void native.setMuted?.(id, muted).catch(() => {})
+    },
     send(text) {
       if (socket.readyState !== 1) throw new Error('Voice socket is not open.')
       void native.send(id, text).catch(() => finish(true))
@@ -65,6 +71,7 @@ export function openVoiceSocket(url: string, protocols: string[], native: Socket
         if (socket.readyState !== 1 || typeof event.data !== 'string') { finish(true); return }
         socket.onmessage?.({ data: event.data })
         break
+      case 'endRequested': socket.onEndRequested?.(); break
       case 'error': finish(true); break
       case 'closed': finish(false); break
     }

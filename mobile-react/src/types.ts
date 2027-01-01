@@ -928,6 +928,7 @@ export interface Event {
   id: string
   session_id: string
   type: string
+  voice_role?: 'user' | 'assistant'
   ts: string
   run_id?: string | null
   forked?: boolean | null

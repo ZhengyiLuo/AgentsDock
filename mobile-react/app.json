@@ -22,6 +22,7 @@
           "NSAllowsArbitraryLoads": true
         },
         "NSLocalNetworkUsageDescription": "AgentsDock connects to your private agent server on your LAN or Tailscale network.",
+        "UIBackgroundModes": ["audio"],
         "NSMicrophoneUsageDescription": "Use the microphone to dictate a draft or talk in a voice call you start.",
         "NSSpeechRecognitionUsageDescription": "Convert speech to editable text. Apple may process your speech online when on-device recognition is unavailable.",
         "UIRequiresFullScreen": false
@@ -57,6 +58,7 @@
     },
     "plugins": [
       "./plugins/withChatVoice.cjs",
+      "./plugins/withVoiceActivity.cjs",
       [
         "expo-build-properties",
         {

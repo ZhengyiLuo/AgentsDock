@@ -1,0 +1,7 @@
+<resources>
+  <string name="agentsdock_voice_channel">语音通话</string>
+  <string name="agentsdock_voice_active">语音通话中</string>
+  <string name="agentsdock_voice_muted">麦克风已静音</string>
+  <string name="agentsdock_voice_return">轻点返回通话</string>
+  <string name="agentsdock_voice_end">结束通话</string>
+</resources>

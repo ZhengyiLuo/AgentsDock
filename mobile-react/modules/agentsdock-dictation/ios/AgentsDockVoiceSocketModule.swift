@@ -18,11 +18,22 @@ public final class AgentsDockVoiceSocketModule: Module, @unchecked Sendable {
       if self.current?.id == id { self.current?.send(text) }
     }.runOnQueue(.main)
 
+    AsyncFunction("setMuted") { (id: String, muted: Bool) in
+      MainActor.assumeIsolated {
+        if self.current?.id == id { self.current?.activity.setMuted(muted) }
+      }
+    }.runOnQueue(.main)
+
     AsyncFunction("close") { (id: String) in
       if self.current?.id == id { self.current?.end() }
     }.runOnQueue(.main)
 
-    OnAppEntersBackground { DispatchQueue.main.async { self.current?.end() } }
+    OnCreate {
+      DispatchQueue.main.async {
+        if self.current == nil { VoiceActivityController.endOrphans() }
+      }
+    }
+    OnAppBecomesActive { DispatchQueue.main.async { self.current?.activity.presentIfNeeded() } }
     OnStopObserving("onVoiceSocket") { DispatchQueue.main.async { self.current?.end() } }
     OnDestroy { DispatchQueue.main.async { self.current?.end() } }
   }
@@ -50,6 +61,7 @@ public final class AgentsDockVoiceSocketModule: Module, @unchecked Sendable {
 private final class VoiceSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
   static let name = "agentsdock.voice.v1"
   let id: String
+  let activity = VoiceActivityController()
   private let emit: (String, String?) -> Void
   private var session: URLSession?
   private var task: URLSessionWebSocketTask?
@@ -106,6 +118,7 @@ private final class VoiceSocket: NSObject, URLSessionWebSocketDelegate, @uncheck
       DispatchQueue.main.async { [weak self] in
         guard let self, self.connected else { return }
         guard case .success(.string(let text)) = result else { return self.end(error: true) }
+        self.activity.received(text)
         self.emit("message", text)
         self.receive()
       }
@@ -116,6 +129,7 @@ private final class VoiceSocket: NSObject, URLSessionWebSocketDelegate, @uncheck
     guard let task else { return }
     self.task = nil
     connected = false
+    MainActor.assumeIsolated { activity.end() }
     task.cancel(with: .normalClosure, reason: nil)
     session?.invalidateAndCancel()
     session = nil

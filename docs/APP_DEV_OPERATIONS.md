@@ -4,6 +4,29 @@ Every feature must work for a person using the app, not just in a component
 test. The implementer owns hands-on verification before claiming it is ready.
 This applies to desktop, shared web views and changes requiring AgentsServer.
 
+## Match each provider’s app
+
+For every desktop and mobile change, follow the Codex app completely for
+Codex chats and the Gemini app completely for Gemini chats. Follow Claude’s
+native behavior for Claude chats. Check the corresponding app on the target
+platform independently. Use each app’s controls, defaults, timing, conversation
+context, history, interruption and recovery behavior as the acceptance criteria.
+Do not impose extra steps or restrictions that the provider does not require.
+
+Record the reference app, platform and version or dated first-party source.
+Repeat the same user journey in AgentsDock, including after a reload and from
+a second device. If an API or platform leaves a gap, document the actual
+difference and the missing check. Keep that item open until verified.
+A working API call alone cannot establish parity with an app.
+
+For voice, compare live captions, completed exchanges, switching back to text,
+interruption and reopening the original chat. Check delegation separately.
+Keep internal instructions out of the conversation. Verify that speech appears
+once under the right speaker without sending a second request. Respect history
+settings. Test dictation independently by speaking at the cursor in an existing
+draft, correcting the text, canceling and sending. The message box itself
+should show the transcription as speech arrives.
+
 ## 1. Establish the exact target
 
 - Identify the source repo, working tree, app version/build, connected server

@@ -1074,7 +1074,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       while (connectionIsCurrent(requestedScope) && requestedScope.client.isValidated && hasPendingSend(get())) await nextSendSettlement(requestedScope)
       if (!connectionIsCurrent(requestedScope) || NativeAppState.currentState !== 'active') return
       let scope = requestedScope
-      scope.client.revokeValidation()
+      scope.client.beginRevalidation()
       set(emptyAgentRouteState())
       if (!get().connected) stopSelectedStream()
       set(state => ({
@@ -1108,7 +1108,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (pauseReconnectForInactiveApp(scope, set)) return
       if (isStaleConnectionError(error, scope)) return
       const message = errorMessage(error)
-      forceValidationOffline(scope, message, set, !syncFailureIsTransient(error))
+      forceValidationOffline(scope, message, set, syncFailureIsTransient(error))
       return
     }
 
@@ -1421,7 +1421,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         healthFailureCount = validationFailure ? 2 : healthFailureCount + 1
         const offline = healthFailureCount >= 2
         if (offline) {
-          scope.client.revokeValidation()
+          if (!validationFailure && syncFailureIsTransient(error)) scope.client.beginRevalidation()
+          else scope.client.revokeValidation()
           stopSelectedStream()
           set(emptyAgentRouteState())
         }
@@ -1577,17 +1578,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       loadingSessionId: existing ? null : sessionId,
     })
     void saveCurrentWorkspace(get)
-    let snapshot: Snapshot | undefined = existing
-    if (!snapshot) {
-      snapshot = await loadSnapshot(scope.namespace, sessionId) ?? undefined
-      if (snapshot && connectionIsCurrent(scope) && epoch === selectionEpoch) set(state => ({
-        snapshots: snapshotMapWith(state.snapshots, sessionId, snapshot!),
-        syncStatus: 'cached',
-        loadingSessionId: null,
-      }))
+    if (!existing && (!get().connected || NativeAppState.currentState !== 'active')) {
+      // Offline and background selections may never start an HTTP sync.
+      await restoreSelectedSnapshot(scope, sessionId, epoch, get, set)
     }
-    if (!snapshot && connectionIsCurrent(scope) && epoch === selectionEpoch) set({ loadingSessionId: sessionId })
-    if (!connectionIsCurrent(scope) || epoch !== selectionEpoch) return
+    if (!connectionIsCurrent(scope) || epoch !== selectionEpoch || get().selectedSessionId !== sessionId) return
     await get().syncSelectedSession('selection')
   },
 
@@ -1610,8 +1605,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       const queueState = queueReconciliationState(scope, sessionId, get)
       const queueRevision = queueState.revision
       const sessionRead = sessionMutations.captureRead()
-      const existingAtStart = get().snapshots[sessionId]
-      const eventIdsAtStart = new Set(existingAtStart?.events.map(event => event.id) ?? [])
+      let existingAtStart: Snapshot | undefined = get().snapshots[sessionId]
+      // Full tails never use a cached cursor. Read both in parallel, painting
+      // the cache as it arrives. Keep it as the reconciliation baseline so
+      // disk rows cannot be mistaken for a concurrent send or queue change.
+      const restoring = reason === 'selection' && !existingAtStart
+        ? restoreSelectedSnapshot(scope, sessionId, epoch, get, set)
+        : undefined
       const supportsSemanticPaging = (get().health?.api_contract_version ?? 0) >= SEMANTIC_PAGING_API_CONTRACT
       const streamIsLive = get().liveConnected && hasSelectedStream(sessionId)
       // Open/recover at the latest page, not at a potentially ancient cached
@@ -1663,6 +1663,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         let page = fullTail
           ? await fetchFullTail()
           : await scope.client.sessionPage(sessionId, { after, limit: TAIL_LIMIT, tail: false, visible: true })
+        if (restoring) existingAtStart = await restoring
         if (NativeAppState.currentState !== 'active' || !connectionIsCurrent(scope) || epoch !== selectionEpoch || get().selectedSessionId !== sessionId) return
         let fetchedFullTail = fullTail
         if (!fullTail && ((page.events_omitted_after ?? 0) > 0 || (page.latest_seq ?? after) < after)) {
@@ -1686,6 +1687,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         // A send response can arrive while the tail request is pending. Keep
         // only new events beyond that page's boundary, not old stream replay.
         const incomingIds = new Set(incomingEvents.map(event => event.id))
+        const eventIdsAtStart = new Set(existingAtStart?.events.map(event => event.id) ?? [])
         const pageLatestSeq = page.latest_seq ?? incomingEvents.at(-1)?.seq ?? 0
         const concurrentEvents = replaceEvents
           ? (current?.events ?? []).filter(event => event.seq > pageLatestSeq && !eventIdsAtStart.has(event.id) && !incomingIds.has(event.id))
@@ -1744,6 +1746,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         else if (get().liveConnected) set({ syncStatus: 'live' })
         void get().markRead(sessionId)
       } catch (error) {
+        if (restoring) await restoring
         if (NativeAppState.currentState !== 'active') return
         if (!currentScope() || isStaleConnectionError(error, scope) || epoch !== selectionEpoch || get().selectedSessionId !== sessionId) return
         const message = errorMessage(error)
@@ -4513,7 +4516,7 @@ function pauseReconnectForInactiveApp(
   // A reconnect paused after identity validation may already have launched
   // authenticated fan-out requests. Invalidate that scope so those requests
   // abort, then force one complete reconnect when the app becomes active.
-  scope.client.revokeValidation()
+  scope.client.beginRevalidation()
   stopSelectedStream()
   set(state => ({
     ...emptyAgentRouteState(),
@@ -4534,11 +4537,12 @@ function forceValidationOffline(
   scope: ConnectionScope,
   message: string,
   set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
-  surfaceError = true,
+  transient = false,
 ): void {
   if (!connectionIsCurrent(scope)) return
   healthFailureCount = 2
-  scope.client.revokeValidation()
+  if (transient) scope.client.beginRevalidation()
+  else scope.client.revokeValidation()
   stopSelectedStream()
   set(state => ({
     ...emptyAgentRouteState(),
@@ -4546,12 +4550,12 @@ function forceValidationOffline(
     connecting: false,
     liveConnected: false,
     health: null,
-    error: surfaceError ? message : null,
+    error: transient ? null : message,
     pendingServerUpdate: null,
     cancelingServerUpdate: false,
     syncSessionId: state.selectedSessionId,
     syncStatus: state.selectedSessionId ? 'offline' : 'idle',
-    syncError: surfaceError && state.selectedSessionId ? message : null,
+    syncError: !transient && state.selectedSessionId ? message : null,
     profiles: updateProfileRuntime(state.profiles, scope.profileId, {
       connectionState: 'offline',
       lastConnectionError: message,
@@ -5447,6 +5451,25 @@ async function refreshQueueAfterSparseSnapshot(
   }
 }
 
+async function restoreSelectedSnapshot(
+  scope: ConnectionScope,
+  sessionId: string,
+  epoch: number,
+  get: () => AppState,
+  set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
+): Promise<Snapshot | undefined> {
+  const cached = await loadSnapshot(scope.namespace, sessionId)
+  if (!cached || !connectionIsCurrent(scope) || epoch !== selectionEpoch
+    || get().selectedSessionId !== sessionId || get().snapshots[sessionId]) return
+  set(state => ({
+    snapshots: snapshotMapWith(state.snapshots, sessionId, cached),
+    syncSessionId: sessionId,
+    syncStatus: state.connected ? 'cached' : 'offline',
+    loadingSessionId: null,
+  }))
+  return cached
+}
+
 async function repairSelectedSnapshotFromCache(
   get: () => AppState,
   set: (value: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
@@ -5456,14 +5479,7 @@ async function repairSelectedSnapshotFromCache(
   const repair = (async () => {
     const sessionId = get().selectedSessionId
     if (!sessionId || get().snapshots[sessionId]) return
-    const cached = await loadSnapshot(scope.namespace, sessionId)
-    if (!connectionIsCurrent(scope) || !cached || get().selectedSessionId !== sessionId || get().snapshots[sessionId]) return
-    set(state => ({
-      snapshots: snapshotMapWith(state.snapshots, sessionId, cached),
-      syncSessionId: sessionId,
-      syncStatus: state.connected ? 'cached' : 'offline',
-      loadingSessionId: null,
-    }))
+    await restoreSelectedSnapshot(scope, sessionId, selectionEpoch, get, set)
   })()
   foregroundRepairInFlight = repair
   try { await repair }

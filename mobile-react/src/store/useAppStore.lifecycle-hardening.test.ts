@@ -310,6 +310,13 @@ try {
   assert.equal(requests.length, requestsBeforeExplicitMarkRead)
   assert.strictEqual(useAppStore.getState().sessions, sessionsBeforeExplicitMarkRead)
 
+  const { client } = await import('./useAppStore')
+  const voiceLifetime = client.voiceLifetimeSignal
+  let closed = 0
+  client.voiceSocket(session.id, () => ({
+    readyState: 1, protocol: 'agentsdock.voice.v1',
+    send() {}, onClosed() {}, close() { closed++ },
+  }))
   appState.__emitAppState('background')
   socket.emitMessage({
     type: 'provider_runtime_changed',
@@ -363,6 +370,8 @@ try {
   heldSessions = null
   await reconnect
   assert.equal(FakeWebSocket.instances.length, streamsBeforeResume + 3, 'reconnect list completion must not restart the selected chat')
+  assert.equal(closed, 0, 'foreground refreshes and reconnects must not close an established voice socket')
+  assert.equal(client.voiceLifetimeSignal, voiceLifetime)
 
   heldHealth = deferred<Response>()
   const healthRequestsBefore = requests.filter(request => request.pathname === '/api/health').length
@@ -375,6 +384,8 @@ try {
   heldHealth.resolve(new Response(JSON.stringify({ detail: 'Invalid test token' }), { status: 401 }))
   heldHealth = null
   await waitFor(() => !useAppStore.getState().connected, 'authentication failure must disconnect')
+  assert.ok(voiceLifetime.aborted, 'actual credential rejection must revoke the voice session')
+  assert.equal(closed, 1)
   assert.equal(FakeWebSocket.instances.length, streamsBeforeResume + 3, 'rejected validation must not open a new stream')
   assert.equal(requests.filter(request => request.pathname === `/api/sessions/${session.id}`).length, tailsBeforeValidation)
 

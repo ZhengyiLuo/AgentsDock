@@ -494,6 +494,15 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
       }
       continue
     }
+    if (event.type === 'voice_transcript') {
+      if (!event.text?.trim() || (event.voice_role !== 'user' && event.voice_role !== 'assistant')) continue
+      const speech = createTurn(event, `event:${event.id}`)
+      if (event.voice_role === 'user') speech.user = event
+      else appendAssistant(speech, event, event.text, false)
+      speech.finishedAt = event.ts
+      speech.finishedSeq = event.seq
+      continue
+    }
     const jobAssignment = jobAssignments.get(event)
     if (jobAssignment) {
       const { jobId, groupKey } = jobAssignment
@@ -643,7 +652,7 @@ export function projectTimeline(events: Event[], knownFiles: AgentFile[]): Timel
 
   let currentTurn: Turn | null = null
   for (const item of items) {
-    if ('kind' in item) continue
+    if ('kind' in item || item.user?.type === 'voice_transcript' || item.assistant[0]?.type === 'voice_transcript') continue
     if (!currentTurn || item.seq >= currentTurn.seq) currentTurn = item
   }
 

@@ -68,6 +68,7 @@ function geminiCaption(event: VoicePacket): CaptionChange | undefined {
   if (typeof id !== 'string' || !id || id.length > 256) return
   switch (event.event_type) {
     case 'output.transcript.start':
+      if (event.source !== 'user' && event.source !== 'model' && event.source !== 'assistant') return
       return { id, kind: 'start', role: event.source === 'user' ? 'user' : 'assistant' }
     case 'output.transcript.delta':
       if (typeof event.text === 'string') return { id, kind: event.transcription_type === 'interim' ? 'interim' : 'delta', text: event.text }
@@ -77,7 +78,7 @@ function geminiCaption(event: VoicePacket): CaptionChange | undefined {
   }
 }
 
-// Caption text lives only for this call. Interim hypotheses replace each other.
+// The rolling preview lives only for this call. Interim hypotheses replace each other.
 // Final provider deltas append once, with ordering across overlapping speakers.
 export function mergeCaption(rows: Caption[], change: CaptionChange): Caption[] {
   const previous = rows.find(row => row.id === change.id)
@@ -87,7 +88,53 @@ export function mergeCaption(rows: Caption[], change: CaptionChange): Caption[] 
   if (change.kind === 'interim') next.preview = (change.text ?? '').slice(-4000)
   if (change.kind === 'final') {
     next.final = true
-    next.text = (change.text ?? (next.text || previous?.preview || '')).slice(-4000)
+    next.text = (change.text ?? next.text).slice(-4000)
   }
   return previous ? rows.map(row => row === previous ? next : row) : [...rows.slice(-11), next]
+}
+
+type VoiceTranscript = { type: 'transcript'; item_id: string; role: Caption['role']; text: string; final: true }
+
+// The visible captions are limited to recent text. Build history directly
+// from the provider's committed fragments, keeping overlapping speech in
+// start order. At hangup, unfinished hypotheses cannot strand later replies.
+export function geminiHistory(save: (line: VoiceTranscript) => void) {
+  const seen = new Set<string>()
+  const pending = new Map<string, Pick<Caption, 'role' | 'text' | 'final'>>()
+  function flush(ending = false) {
+    for (const [id, item] of pending) {
+      if (!item.final && !ending) break
+      pending.delete(id)
+      if (item.final && item.text.trim()) {
+        for (const frame of transcriptFrames({ ...item, type: 'transcript', item_id: id, final: true })) save(frame)
+      }
+    }
+  }
+  return {
+    accept(change: CaptionChange) {
+      const { id, kind, role } = change
+      if (kind === 'start' && role && !seen.has(id)) {
+        seen.add(id)
+        pending.set(id, { role, text: '', final: false })
+        return
+      }
+      const item = pending.get(id)
+      if (!item || item.final) return
+      if (kind === 'delta') item.text += change.text ?? ''
+      if (kind === 'final') {
+        item.final = true
+        flush()
+      }
+    },
+    finish() { flush(true); seen.clear() },
+  }
+}
+
+// The signaling socket accepts 64 KiB per frame. Split only oversized lines.
+// In Unicode mode each match keeps code points intact, even adjacent to newlines.
+// Each code point occupies at most six bytes of escaped JSON.
+function transcriptFrames(line: VoiceTranscript): VoiceTranscript[] {
+  if (new TextEncoder().encode(JSON.stringify(line)).length <= 64 * 1024) return [line]
+  const parts = line.text.match(/[\s\S]{1,10000}/gu) ?? []
+  return parts.map((text, i) => ({ ...line, text, item_id: line.item_id.slice(0, 228) + '_part_' + i }))
 }

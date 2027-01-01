@@ -15,6 +15,12 @@ const store = create(() => ({}))
 const fixture = { store, nativeClears: 0, nativeFocuses: 0, nativeBlurs: 0, keyboardDismisses: 0, alerts: [], reads: [], sends: [], routeReads: [], revokes: [], skips: [], width: 390, scheme: 'dark', client: { isValidated: true, validationRevision: 1 } }
 globalThis.__teamComposerFixture = fixture
 const mocks = {
+  '../api/voice-call': `export function startVoiceCall(_client, chat, _profile, current, update) {
+    const f = globalThis.__teamComposerFixture
+    f.callEnds = 0; f.owner = chat; f.callCurrent = current; f.callUpdate = update; f.callMutes = []
+    update({ state: 'connected' })
+    return { end() { f.callEnds++ }, mute(muted) { f.callMutes.push(muted) } }
+  }`,
   'expo-modules-core': `export const requireOptionalNativeModule = () => ({
     addListener(_, handle) { const f = globalThis.__teamComposerFixture; f.speech = handle; return { remove() { f.speech = null } } },
     async start(id) { globalThis.__teamComposerFixture.mic = id },
@@ -56,10 +62,11 @@ const mocks = {
   './FullscreenImageViewer': `export const SwipeDismissImage='SwipeDismissImage';`,
   './FullscreenMediaStage': `export const FullscreenMediaStage='FullscreenMediaStage', mediaOrientations=['portrait'];`,
 }
+mocks['./useAppStore'] = mocks['../store/useAppStore']
 const outfile = path.resolve('build/tmp', `team-composer-tests-${process.pid}.mjs`)
 await mkdir(path.dirname(outfile), { recursive: true })
 await build({
-  stdin: { contents: `export { Composer, ChatTargetPicker, QueueShelf } from './src/components/Composer'; export { TeamTargetPicker } from './src/components/TeamTargetPicker';`, resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: `export { Composer, ChatTargetPicker, QueueShelf } from './src/components/Composer'; export { TeamTargetPicker } from './src/components/TeamTargetPicker'; export { LiveVoiceBar } from './src/components/LiveVoiceCall'; export { returnToVoiceChat } from './src/store/liveVoiceCall';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile, bundle: true, format: 'esm', platform: 'node', packages: 'external', jsx: 'automatic', logLevel: 'silent', loader: { '.png': 'dataurl' },
   plugins: [{ name: 'team-composer-native-hosts', setup(context) {
     context.onResolve({ filter: /.*/ }, args => args.path === 'react' ? { path: args.path, external: true }
@@ -68,7 +75,7 @@ await build({
   } }],
 })
 after(async () => { await unlink(outfile); delete globalThis.__teamComposerFixture })
-const { Composer, ChatTargetPicker, QueueShelf, TeamTargetPicker } = await import(pathToFileURL(outfile).href)
+const { Composer, ChatTargetPicker, QueueShelf, TeamTargetPicker, LiveVoiceBar, returnToVoiceChat } = await import(pathToFileURL(outfile).href)
 
 function health() { return { ok: true, server_identity: 'local-server', server_instance_id: 'instance', capabilities: {
   agent_team_messages_v1: { available: true, version: 1, mention_sigil: '@@', send_requires_mention: true },
@@ -78,6 +85,7 @@ function reset(patch = {}) {
   fixture.nativeClears = 0
   fixture.nativeFocuses = 0; fixture.nativeBlurs = 0; fixture.keyboardDismisses = 0
   fixture.alerts.length=0; fixture.reads.length=0; fixture.sends.length=0; fixture.client.isValidated=true; fixture.client.validationRevision=1
+  fixture.client.voiceLifetimeSignal = new AbortController().signal
   fixture.routeReads.length=0;fixture.revokes.length=0;fixture.skips.length=0;fixture.width=390;fixture.scheme='dark'
   fixture.client.teamNetworkGet = async (base, endpoint) => {
     fixture.reads.push([base,endpoint])
@@ -1676,7 +1684,7 @@ test('expanding the queue with a short keyboard viewport keeps the first action 
   } finally { await act(async () => renderer.unmount()) }
 })
 
-for (const backend of ['claude', 'gemini']) {
+for (const backend of ['codex', 'claude', 'gemini']) {
   test(backend + ' dictation previews locally and inserts at the selection without sending', async () => {
     reset({ sessions: [{ id: 'chat', backend }], drafts: { chat: 'Review XXX today' } })
     const renderer = await render()
@@ -1688,9 +1696,15 @@ for (const backend of ['claude', 'gemini']) {
       const id = fixture.mic
       const emit = fixture.speech
       await act(async () => emit({ id, state: 'listening' }))
-      await act(async () => emit({ id, state: 'partial', text: 'the' }))
-      assert.equal(store.getState().drafts.chat, 'Review XXX today')
       assert.equal(button('chat-send').disabled, true)
+      await act(async () => emit({ id, state: 'partial', text: 'the' }))
+      assert.equal(byID(renderer, 'chat-voice-panel').length, 0)
+      assert.equal(button('chat-composer-input').value, 'Review the today')
+      await act(async () => emit({ id, state: 'partial', text: 'this' }))
+      assert.equal(button('chat-composer-input').value, 'Review this today')
+      assert.deepEqual(button('chat-composer-input').selection, { start: 11, end: 11 })
+      assert.equal(store.getState().drafts.chat, 'Review XXX today')
+      assert.equal(button('chat-send').disabled, false)
       await act(async () => button('chat-dictate-finish').onPress())
       assert.equal(fixture.stopped, id)
       await act(async () => emit({ id, state: 'final', text: 'the folder' }))
@@ -1699,6 +1713,118 @@ for (const backend of ['claude', 'gemini']) {
       assert.equal(byID(renderer, 'chat-voice-panel').length, 0)
       await act(async () => emit({ id, state: 'final', text: 'late' }))
       assert.equal(store.getState().drafts.chat, 'Review the folder today')
+    } finally { await act(async () => renderer.unmount()) }
+  })
+}
+
+for (const action of ['edit', 'send']) {
+  test('inline dictation accepts the visible draft exactly once on ' + action, async () => {
+    reset({ drafts: { chat: 'Review' } })
+    const renderer = await render()
+    try {
+      await click(renderer, 'chat-dictate')
+      const id = fixture.mic, emit = fixture.speech
+      await act(async () => emit({ id, state: 'listening' }))
+      await act(async () => emit({ id, state: 'partial', text: 'the file' }))
+      assert.equal(byID(renderer, 'chat-composer-input')[0].props.value, 'Review the file')
+      if (action === 'send') await click(renderer, 'chat-send')
+      else await type(renderer, 'Review the file!')
+      assert.equal(fixture.cancelled, id)
+      await act(async () => emit({ id, state: 'final', text: 'late recognition' }))
+      assert.equal(store.getState().drafts.chat, action === 'send' ? 'Review the file' : 'Review the file!')
+      assert.deepEqual(fixture.sends.map(args => args[3].admittedDraft), action === 'send' ? ['Review the file'] : [])
+    } finally { await act(async () => renderer.unmount()) }
+  })
+}
+
+test('a voice call survives foreground sync until the account changes', async () => {
+  reset({ health: { ...health(), capabilities: { codex_voice_v1: { available: true, version: 1 } } } })
+  const renderer = await render()
+  try {
+    await click(renderer, 'chat-call')
+    const initialHealth = store.getState().health
+    await act(async () => {
+      fixture.appState?.('background')
+      fixture.client.validationRevision++
+      fixture.client.isValidated = false
+      store.setState({ connected: false, connecting: true, health: null })
+    })
+    assert.equal(fixture.callEnds, 0)
+    assert.equal(byID(renderer, 'chat-call-end').length, 1)
+    await act(async () => {
+      fixture.appState?.('active')
+      fixture.client.isValidated = true
+      store.setState({ connected: true, connecting: false, health: initialHealth })
+    })
+    assert.equal(fixture.callEnds, 0)
+    assert.equal(byID(renderer, 'chat-call-end').length, 1)
+    await act(async () => store.setState({ sessions: [{ id: 'chat', backend: 'codex', provider_account_id: 'other' }] }))
+    assert.equal(fixture.callEnds, 1)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+test('voice stays on its original chat across composer unmounts and returns with mute and captions intact', async () => {
+  const sessions = [{ id: 'chat', title: 'Research', backend: 'codex' }, { id: 'other', title: 'Notes', backend: 'claude' }]
+  reset({ sessions, health: { ...health(), capabilities: { codex_voice_v1: { available: true, version: 1 } } } })
+  let renderer = await render()
+  try {
+    await click(renderer, 'chat-call')
+    const update = fixture.callUpdate
+    assert.equal(fixture.owner, 'chat')
+    await act(async () => {
+      store.setState({ selectedSessionId: 'other' })
+      renderer.unmount()
+    })
+    const opened = []
+    const page = visibleChat => React.createElement(React.Fragment, null,
+      React.createElement(LiveVoiceBar, { visibleChat, openChat: id => opened.push(id) }),
+      visibleChat && React.createElement(Composer, { key: visibleChat, sessionId: visibleChat, keyboardVisible: false, onSent() {}, onOpenMcp() {} }))
+    await act(async () => { renderer = TestRenderer.create(page('other')) })
+    await act(async () => update({ state: 'captions', captions: [{ id: '1', text: 'Private words', role: 'assistant', preview: '', final: true }] }))
+    assert.ok(fixture.callCurrent())
+    assert.match(texts(renderer), /Research/)
+    assert.doesNotMatch(texts(renderer), /Private words/)
+    assert.equal(byID(renderer, 'chat-call').length, 0)
+    await click(renderer, 'voice-bar-mute')
+    assert.deepEqual(fixture.callMutes, [true])
+    await click(renderer, 'voice-bar-return')
+    assert.deepEqual(opened, ['chat'])
+    returnToVoiceChat(id => opened.push(id))
+    assert.deepEqual(opened, ['chat', 'chat'])
+    await act(async () => { store.setState({ selectedSessionId: 'chat' }); renderer.update(page('chat')) })
+    assert.equal(byID(renderer, 'voice-bar').length, 0)
+    assert.match(texts(renderer), /Private words/)
+    assert.match(texts(renderer), /Muted/)
+    await click(renderer, 'chat-call-mute')
+    assert.deepEqual(fixture.callMutes, [true, false])
+    await act(async () => renderer.update(page(null)))
+    assert.equal(fixture.callEnds, 0)
+    await click(renderer, 'voice-bar-end')
+    returnToVoiceChat(id => opened.push(id))
+    assert.deepEqual(opened, ['chat', 'chat'], 'a stale notification cannot reopen an ended call')
+    assert.equal(fixture.callEnds, 1)
+    assert.equal(byID(renderer, 'voice-bar').length, 0)
+    await act(async () => update({ state: 'connected' }))
+    assert.equal(byID(renderer, 'voice-bar').length, 0)
+  } finally { await act(async () => renderer.unmount()) }
+})
+
+for (const reason of ['archive', 'delete', 'server', 'profile']) {
+  test('a background voice call ends on ' + reason + ' after navigating away', async () => {
+    reset({ health: { ...health(), capabilities: { codex_voice_v1: { available: true, version: 1 } } } })
+    const renderer = await render()
+    try {
+      await click(renderer, 'chat-call')
+      await act(async () => store.setState({ selectedSessionId: null }))
+      assert.equal(fixture.callEnds, 0)
+      await act(async () => {
+        if (reason === 'archive') store.setState({ sessions: [{ ...store.getState().sessions[0], archived: true }] })
+        if (reason === 'delete') store.setState({ sessions: [] })
+        if (reason === 'server') store.setState({ health: { ...store.getState().health, server_identity: 'next' } })
+        if (reason === 'profile') store.setState({ profileGeneration: 2 })
+      })
+      assert.equal(fixture.callEnds, 1)
+      assert.equal(fixture.callCurrent(), false)
     } finally { await act(async () => renderer.unmount()) }
   })
 }
@@ -1712,6 +1838,8 @@ for (const reason of ['server', 'account', 'chat', 'background', 'draft', 'cance
       await act(async () => byID(renderer, 'chat-dictate')[0].props.onPress())
       const emit = fixture.speech
       const id = fixture.mic
+      await act(async () => emit({ id, state: 'partial', text: 'not accepted' }))
+      assert.equal(byID(renderer, 'chat-composer-input')[0].props.value, 'Keep me not accepted')
       await act(async () => {
         if (reason === 'server') store.setState({ profileGeneration: 2 })
         if (reason === 'account') store.setState({ sessions: [{ ...session, provider_account_id: 'another' }] })

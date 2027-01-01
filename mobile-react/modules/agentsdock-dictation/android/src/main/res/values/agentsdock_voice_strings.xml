@@ -1,0 +1,7 @@
+<resources>
+  <string name="agentsdock_voice_channel">Voice calls</string>
+  <string name="agentsdock_voice_active">Voice call in progress</string>
+  <string name="agentsdock_voice_muted">Microphone muted</string>
+  <string name="agentsdock_voice_return">Tap to return to the call</string>
+  <string name="agentsdock_voice_end">End call</string>
+</resources>

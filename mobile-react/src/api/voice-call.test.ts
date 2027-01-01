@@ -116,7 +116,7 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
     mediaDevices: { async getUserMedia(request: unknown) { requests.push(request); await permission(); return media } },
     RTCPeerConnection: function () { return peer },
   } as unknown as typeof import('react-native-webrtc'))
-  const call = startVoiceCall({ lifetimeSignal: client.lifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC)
+  const call = startVoiceCall({ voiceLifetimeSignal: client.voiceLifetimeSignal, voiceSocket }, 'voice-chat', voice, () => current, event => updates.push(event), loadRTC)
   t.after(() => call.end())
   await flush()
   assert.deepEqual(requests, [{ audio: true, video: false }])
@@ -141,6 +141,32 @@ async function fixture(t: TestContext, permission: () => Promise<void> = async (
   }
   return { client, sockets, updates, track, media, peer, channel, call, offer, released, changeAccount: () => { current = false } }
 }
+
+test('ICE gathering overlaps signaling without sending before the socket is authenticated', async t => {
+  const { sockets, peer } = await fixture(t)
+  const socket = sockets[0]
+  assert.equal(peer.localDescription?.sdp, 'offer')
+  peer.localDescription = { sdp: 'gathered' }
+  peer.iceGatheringState = 'complete'
+  peer.onicegatheringstatechange?.()
+  assert.deepEqual(socket.sent, [])
+  socket.open()
+  peer.onicegatheringstatechange?.()
+  assert.deepEqual(socket.sent, [{ type: 'start', sdp: 'gathered' }])
+})
+
+test('a 1s signaling handshake overlaps the 1.5s ICE fallback instead of adding to it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { sockets } = await fixture(t)
+  const socket = sockets[0]
+  t.mock.timers.tick(1000)
+  socket.open()
+  await flush()
+  t.mock.timers.tick(499)
+  assert.deepEqual(socket.sent, [])
+  t.mock.timers.tick(1)
+  assert.deepEqual(socket.sent, [{ type: 'start', sdp: 'offer' }])
+})
 
 test('Codex joins the selected chat, consumes each caption once and releases the mic on disconnect', async t => {
   const voice = liveVoiceProfile({ backend: 'codex', provider_account_id: 'research' },
@@ -214,6 +240,85 @@ test('overlapping Gemini transcripts replace interim text by ID and keep finaliz
     { id: 'u', role: 'user', text: 'See you.', preview: '', final: true },
     { id: 'a', role: 'assistant', text: 'Good bye', preview: '', final: true },
   ])
+  assert.equal(socket.sent.length, 1)
+})
+
+test('Gemini sends final lines in start order before hanging up and never sends tentative text or duplicates', async t => {
+  const { channel, offer, call } = await fixture(t)
+  const socket = await offer()
+  socket.receive({ type: 'answer', sdp: 'accepted', transcript_history: true })
+  const send = (transcript_id: string, phase: string, extra = {}) =>
+    channel.receive({ event_type: 'output.transcript.' + phase, transcript_id, ...extra })
+  send('u', 'start', { source: 'user' })
+  send('u', 'delta', { text: 'tentative', transcription_type: 'interim' })
+  send('a', 'start', { source: 'model' })
+  send('a', 'delta', { text: 'Hello.' })
+  send('a', 'stop')
+  assert.equal(socket.sent.length, 1)
+  send('u', 'delta', { text: 'Hi' })
+  send('u', 'delta', { text: '!' })
+  send('u', 'stop')
+  send('u', 'stop')
+  send('a', 'start', { source: 'model' })
+  send('a', 'delta', { text: 'duplicate' })
+  send('a', 'stop')
+  send('open', 'start', { source: 'user' })
+  send('open', 'delta', { text: 'maybe', transcription_type: 'interim' })
+  send('last', 'start', { source: 'model' })
+  send('last', 'delta', { text: 'Bye.' })
+  send('last', 'stop')
+  assert.equal(socket.sent.length, 3)
+  call.end()
+  assert.deepEqual(socket.sent.slice(1), [
+    { type: 'transcript', item_id: 'u', role: 'user', text: 'Hi!', final: true },
+    { type: 'transcript', item_id: 'a', role: 'assistant', text: 'Hello.', final: true },
+    { type: 'transcript', item_id: 'last', role: 'assistant', text: 'Bye.', final: true },
+    { type: 'stop' },
+  ])
+})
+
+test('Gemini forwards full Unicode transcripts beyond the display buffer within the native frame budget', async t => {
+  const { channel, offer, changeAccount } = await fixture(t)
+  const socket = await offer()
+  socket.receive({ type: 'answer', sdp: 'accepted', transcript_history: true })
+  const send = (transcript_id: string, text: string) => {
+    for (const phase of ['start', 'delta', 'stop']) {
+      channel.receive({ event_type: 'output.transcript.' + phase, transcript_id, text, source: 'model' })
+    }
+  }
+  const text = 'Hi 🎙 \n学习'.repeat(7000)
+  send('a', text)
+  changeAccount()
+  send('b', 'stale')
+  const lines = socket.sent.slice(1) as { item_id: string; text: string }[]
+  assert.ok(lines.length > 1)
+  assert.equal(new Set(lines.map(line => line.item_id)).size, lines.length)
+  for (const line of lines) {
+    assert.ok(Buffer.byteLength(JSON.stringify(line)) <= 65536)
+    assert.equal(Buffer.from(line.text).toString(), line.text)
+  }
+  assert.equal(lines.map(line => line.text).join(''), text)
+})
+
+test('HTTP revalidation stops ordinary reads but keeps the active call until actual revocation', async t => {
+  const { client, sockets, offer, updates, released } = await fixture(t)
+  const socket = await offer()
+  const reads = client.lifetimeSignal
+  const call = client.voiceLifetimeSignal
+  client.beginRevalidation()
+  assert.ok(reads.aborted)
+  assert.equal(client.isValidated, false)
+  assert.equal(call.aborted, false)
+  assert.throws(() => client.voiceSocket('another'), AgentServerClientUnvalidatedError)
+  assert.equal(socket.readyState, 1)
+  assert.equal(sockets.length, 1)
+  client.markValidated()
+  assert.equal(client.voiceLifetimeSignal, call)
+  assert.deepEqual(updates, [])
+  client.beginRevalidation()
+  client.revokeValidation()
+  assert.ok(call.aborted)
+  released()
 })
 
 test('revoking server validation ends the call and ignores late signaling on the retired socket', async t => {

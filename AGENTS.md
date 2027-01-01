@@ -2,7 +2,9 @@
 
 - Preserve user work and keep changes scoped to the requested task.
 - Match each provider's native user-facing behavior: Codex chats must match
-  Codex, and Claude chats must match Claude. Verify the exposed thinking text,
+  Codex, Gemini chats must match Gemini, and Claude chats must match Claude.
+  Follow each app throughout the workflow as described in the operational
+  guide. Verify the exposed thinking text,
   live updates, chronological placement, and retention after completion or
   interruption against the corresponding native client. Do not infer Claude
   parity from Codex tests, or equate visibility improvements with content parity.

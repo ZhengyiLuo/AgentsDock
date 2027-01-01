@@ -602,11 +602,18 @@ test('discarded connection links cannot open a terminal through their embedded p
   assert.ok(handler)
   const js = ts.transpileModule(`const onURL = ${handler.getText(source)}`, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText
   const calls = []
-  const onURL = new Function('openInspectorAction', `${js}; return onURL`)(kind => calls.push(kind))
+  const onURL = new Function('openInspectorAction', 'voiceReturn', `${js}; return onURL`)(kind => calls.push(kind), { current: () => calls.push('voice') })
   for (const url of ['agentsdock://connect#url=http://terminal', 'com.zhengyiluo.ZenithDock://connect#url=http://terminal', 'https://example.com/?next=com.zhengyiluo.ZenithDock://terminal']) onURL({ url })
   assert.deepEqual(calls, [])
   onURL({ url: 'com.zhengyiluo.ZenithDock://terminal?session=fixture' })
   assert.deepEqual(calls, ['terminal'])
+  onURL({ url: 'com.zhengyiluo.ZenithDock://voice' })
+  onURL({ url: 'com.zhengyiluo.ZenithDock://voice?session=another' }, true)
+  onURL({ url: 'https://example.com/?next=agentsdock-dev://voice' }, true)
+  assert.deepEqual(calls, ['terminal'], 'ignore cold, nested or parameterized voice returns')
+  onURL({ url: 'com.zhengyiluo.ZenithDock://voice' }, true)
+  onURL({ url: 'agentsdock-dev://voice' }, true)
+  assert.deepEqual(calls, ['terminal', 'voice', 'voice'])
 })
 
 for (const outcome of ['match', 'mismatch', 'unreachable', 'dismissed']) {

@@ -1,0 +1,21 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Voice call": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "语音通话中" } }
+      }
+    },
+    "Microphone muted": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "麦克风已静音" } }
+      }
+    },
+    "Return to call": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "返回通话" } }
+      }
+    }
+  },
+  "version": "1.0"
+}

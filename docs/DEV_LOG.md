@@ -1,5 +1,11 @@
 # Public development log
 
+## 2027-01-01 — Keep mobile voice calls available while browsing
+
+- A live call stays with its original chat when you open another one. Tap the compact call bar to return, mute or end the call. The iPhone Lock Screen and Dynamic Island show elapsed time and microphone state. Android provides an ongoing call notification.
+- With a paired server, completed Codex and Gemini speech appears under each speaker in chat history. Dictation previews appear at the cursor and can be edited or canceled before sending.
+- The app starts voice signaling alongside WebRTC setup and fetches recent chat messages while reading the local cache. The checks covered chat switching, return from the background, reconnection and account changes with simulated providers. Physical-device audio and lock-screen behavior remain unverified.
+
 ## 2027-01-01 — Codex calls and dictation for all five mobile providers
 
 - Apple made [TestFlight 0.1.5 (240)](https://github.com/ZhengyiLuo/AgentsDock/commit/ef299ed9388a8519de093b8266bf5b60bd3f8f1a)

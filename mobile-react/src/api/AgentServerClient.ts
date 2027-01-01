@@ -230,6 +230,7 @@ export interface AgentServerClientOptions {
 export class AgentServerClient {
   private configuration: ClientConfiguration
   private scopeController = new AbortController()
+  private voiceController = new AbortController()
   private readonly transportStops = new Set<() => void>()
   private readonly sideChatListeners = new Set<(sessionId: string, revision: number, sideChatId?: string) => void>()
   private readonly validationRequired: boolean
@@ -266,6 +267,7 @@ export class AgentServerClient {
 
   get isDisposed(): boolean { return this.disposed }
   get lifetimeSignal(): AbortSignal { return this.scopeController.signal }
+  get voiceLifetimeSignal(): AbortSignal { return this.voiceController.signal }
   get isValidated(): boolean { return !this.disposed && this.validated }
   /** Monotonic epoch used to reject health results older than an invalidation. */
   get validationRevision(): number { return this.validationRevisionValue }
@@ -281,8 +283,15 @@ export class AgentServerClient {
     this.revokeDeliveries()
     if (this.navigationDisposed) return
     this.assertActive()
-    if (!this.validationRequired || !this.validated) return
     this.invalidateValidation()
+  }
+
+  // Pause new authenticated work and retire reads while rechecking health.
+  // A call already has an authenticated socket. An actual validation failure,
+  // new credentials or disposal must still close it during this window.
+  beginRevalidation(): void {
+    this.assertActive()
+    this.invalidateValidation(false, true)
   }
 
   dispose(): void {
@@ -1248,9 +1257,10 @@ export class AgentServerClient {
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     protocols.push('agentsdock-token.' + encoded)
     const socket = open(endpoint.toString(), protocols)
+    const lifetime = this.voiceLifetimeSignal
     const stop = () => socket.close()
-    this.transportStops.add(stop)
-    socket.onClosed(() => { this.transportStops.delete(stop) })
+    lifetime.addEventListener('abort', stop)
+    socket.onClosed(() => lifetime.removeEventListener('abort', stop))
     return socket
   }
 
@@ -1540,12 +1550,16 @@ export class AgentServerClient {
     if (!this.disposed) this.reportAuthorizationFailure(error)
   }
 
-  private invalidateValidation(alwaysAdvance = false): void {
+  private invalidateValidation(alwaysAdvance = false, rechecking = false): void {
     this.revokeDeliveries()
-    if (this.disposed || !this.validationRequired || (!this.validated && !alwaysAdvance)) return
+    if (this.disposed || !this.validationRequired) return
+    if (!this.validated && !alwaysAdvance) {
+      if (!rechecking) this.stopVoice()
+      return
+    }
     this.validated = false
     this.validationRevisionValue += 1
-    this.stopCurrentScope(new AgentServerClientUnvalidatedError())
+    this.stopCurrentScope(new AgentServerClientUnvalidatedError(), rechecking)
     this.scopeController = new AbortController()
   }
 
@@ -1565,8 +1579,14 @@ export class AgentServerClient {
     throw error
   }
 
-  private stopCurrentScope(reason?: unknown): void {
+  private stopVoice(): void {
+    this.voiceController.abort()
+    this.voiceController = new AbortController()
+  }
+
+  private stopCurrentScope(reason?: unknown, rechecking = false): void {
     try { this.scopeController.abort(reason) } catch { this.scopeController.abort() }
+    if (!rechecking) this.stopVoice()
     for (const stop of [...this.transportStops]) {
       try { stop() } catch { /* continue closing the remaining transports */ }
     }

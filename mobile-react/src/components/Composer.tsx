@@ -101,7 +101,6 @@ import { ComposerImagePaste, readClipboardImages, type ClipboardImageReceiver } 
 import { MentionText, MentionTextInput, setMentionCaret } from './MentionTextInput'
 import { TeamTargetPicker } from './TeamTargetPicker'
 import { useComposerVoice } from './useComposerVoice'
-import { insertDictation } from '../lib/chat-voice'
 
 const EMPTY_FILES: AgentFile[] = []
 const EMPTY_PENDING: UploadRef[] = []
@@ -128,7 +127,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   })), [locale])
   const insets = useSafeAreaInsets()
   const { width, height } = useWindowDimensions()
-  const draft = useAppStore(state => state.drafts[sessionId] ?? '')
+  const savedDraft = useAppStore(state => state.drafts[sessionId] ?? '')
   const uploads = useAppStore(state => state.uploads[sessionId]) ?? EMPTY_FILES
   const pending = useAppStore(state => state.uploadPending[sessionId]) ?? EMPTY_PENDING
   const failed = useAppStore(state => state.uploadFailed[sessionId]) ?? EMPTY_FAILED
@@ -214,11 +213,11 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   const [leadingActionsWidth, setLeadingActionsWidth] = useState(0)
   const inputRef = useRef<TextInput>(null)
   useImperativeHandle(composerRef, () => ({ focus: () => inputRef.current?.focus() }), [])
-  const draftRef = useRef(draft)
+  const draftRef = useRef(savedDraft)
   const referencesRef = useRef<ChatReference[]>(references)
   const teamReferencesRef = useRef<TeamReference[]>(teamReferences)
   const pickerTriggerRef = useRef<ComposerMentionTrigger | null>(pickerTrigger)
-  const selectionRef = useRef<ComposerSelection>({ start: draft.length, end: draft.length })
+  const selectionRef = useRef<ComposerSelection>({ start: savedDraft.length, end: savedDraft.length })
   const pendingCaretRef = useRef<number | null>(null)
   const dismissedMentionStartRef = useRef<number | null>(null)
   const attachmentSendGuardedRef = useRef(false)
@@ -257,22 +256,34 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   const teamReferencesSupported = teamReferences.every(reference => teamReferenceContractSupported(health, reference))
   const switching = Boolean(switchingProfileId) || workspaceAdopting
   const networkDisabled = !connected || connecting || switching || !client.isValidated
-  const hasReadyContent = Boolean(draft.trim()) || (!welcome && uploads.length > 0)
-  const mcpCommand = !welcome && isClaudeMcpCommand(draft)
-  const mailCommandSuggested = !welcome && isTeamMailCommandCandidate(draft)
+  const mailCommandSuggested = !welcome && isTeamMailCommandCandidate(savedDraft)
   const mcpCommandLabel = backend === 'claude' ? 'Open Claude MCP servers' : 'Run /mcp command'
   const voice = useComposerVoice(sessionId, welcome || switching || sending || admitting || !!pickerTrigger, networkDisabled, () => {
     const draft = draftRef.current
     const selection = selectionRef.current
-    return transcript => {
-      if (!composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId) || draftRef.current !== draft) return
-      const inserted = insertDictation(draft, selection, transcript)
-      updateComposerDraft(inserted.text)
-      placeCaret(inserted.caret, inserted.text)
+    const current = () => composerScopeIsCurrent(activeProfileId, profileGeneration, sessionId)
+      && draftRef.current === draft && (useAppStore.getState().drafts[sessionId] ?? '') === draft
+    return {
+      draft, selection,
+      commit(inserted) {
+        if (!current()) return false
+        updateComposerDraft(inserted.text)
+        placeCaret(inserted.caret, inserted.text)
+        return true
+      },
+      restoreSelection() {
+        requestAnimationFrame(() => {
+          if (current()) inputRef.current?.setSelection(selection.start, selection.end)
+        })
+      },
     }
   })
-  const sendDisabled = welcome ? false : (voice.dictating || networkDisabled || pending.length > 0 || failed.length > 0 || preparingImages > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
-  const effectiveSendDisabled = mcpCommand ? switching || admitting || voice.dictating : sendDisabled
+  const draft = voice.preview?.text ?? savedDraft
+  const awaitingSpeech = voice.dictating && !voice.preview
+  const hasReadyContent = Boolean(draft.trim()) || (!welcome && uploads.length > 0)
+  const mcpCommand = !welcome && isClaudeMcpCommand(draft)
+  const sendDisabled = welcome ? false : (awaitingSpeech || networkDisabled || pending.length > 0 || failed.length > 0 || preparingImages > 0 || sending || admitting || routeRevoking || attachmentSendGuarded || !referencesSupported || !teamReferencesSupported)
+  const effectiveSendDisabled = mcpCommand ? switching || admitting || awaitingSpeech : sendDisabled
   const effectiveSendBusy = !mcpCommand && (sending || admitting || preparingImages > 0)
   const attachmentDisabled = networkDisabled || pickingAttachment || admissionPreflight
   const quickMessageDisabled = networkDisabled || sending || admitting
@@ -311,7 +322,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   // Native TextInput can deliver multiple edits before React commits a render.
   // Keep authority-bearing spans synchronized with the latest native edit,
   // rather than with the render closure that happened to create the handler.
-  draftRef.current = draft
+  draftRef.current = savedDraft
   referencesRef.current = references
   teamReferencesRef.current = teamReferences
   pickerTriggerRef.current = pickerTrigger
@@ -319,7 +330,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
     setPreview(null)
     setPickerTrigger(null)
     pickerTriggerRef.current = null
-    selectionRef.current = { start: draft.length, end: draft.length }
+    selectionRef.current = { start: savedDraft.length, end: savedDraft.length }
     pendingCaretRef.current = null
     dismissedMentionStartRef.current = null
   }, [activeProfileId, profileGeneration, sessionId])
@@ -531,7 +542,7 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
   }, [discoverMention])
 
   const send = async (action: 'send' | 'queue' | 'send-now', promptOverride?: string, consumeComposer = true) => {
-    if (voice.dictating) return
+    if (consumeComposer && voice.dictating && !voice.acceptPreview()) return
     if (welcome) {
       if (!consumeComposer) return
       const text = (useAppStore.getState().drafts[sessionId] ?? draftRef.current).trim()
@@ -1070,16 +1081,21 @@ export function Composer({ sessionId, composerRef, keyboardVisible, inlineSideCh
           <ChatKeyboardShortcuts onSubmit={submitMessage}>
             <MentionTextInput
               ref={inputRef}
-              chatReferences={references}
-              teamReferences={teamReferences}
+              chatReferences={voice.preview ? reconcileChatReferences(savedDraft, draft, references) : references}
+              teamReferences={voice.preview ? reconcileTeamReferences(savedDraft, draft, teamReferences) : teamReferences}
               sourceSessionId={sessionId}
               testID="chat-composer-input"
               accessibilityLabel="Message"
               value={draft}
-              onChangeText={updateComposerDraft}
-              onSelectionChange={handleSelectionChange}
+              selection={voice.preview ? { start: voice.preview.caret, end: voice.preview.caret } : undefined}
+              onChangeText={voice.dictating ? text => {
+                if (text === draft) return
+                voice.edit()
+                updateComposerDraft(text)
+              } : updateComposerDraft}
+              onSelectionChange={voice.preview ? undefined : handleSelectionChange}
               onContentSizeChange={event => setInputHeight(measuredComposerInputHeight(event.nativeEvent.contentSize.height))}
-              placeholder={welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : primaryQueues ? 'Queue a follow-up…' : active ? 'Send a follow-up…' : 'Message'}
+              placeholder={voice.placeholder ?? (welcome ? 'Ask about setup…' : workspaceAdopting ? 'Preparing this server workspace…' : networkDisabled ? 'Server offline — drafts stay on this device' : primaryQueues ? 'Queue a follow-up…' : active ? 'Send a follow-up…' : 'Message')}
               placeholderTextColor={colors.muted}
               multiline
               editable={!switching && !admissionPreflight}

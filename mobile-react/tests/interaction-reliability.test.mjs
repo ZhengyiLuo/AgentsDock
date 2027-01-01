@@ -102,7 +102,7 @@ test('send, steer, and queued run-now controls retain touch-safe targets and dur
   assert.match(composer, /accessibilityLiveRegion="polite"/)
   assert.match(composer, /label="Dismiss queue status"/)
   assert.match(composer, /const hasReadyContent = Boolean\(draft\.trim\(\)\) \|\| \(!welcome && uploads\.length > 0\)/)
-  assert.match(composer, /const sendDisabled = welcome \? false : \(voice\.dictating \|\| networkDisabled \|\| pending\.length > 0 \|\| failed\.length > 0 \|\| preparingImages > 0 \|\| sending/)
+  assert.match(composer, /const sendDisabled = welcome \? false : \(awaitingSpeech \|\| networkDisabled \|\| pending\.length > 0 \|\| failed\.length > 0 \|\| preparingImages > 0 \|\| sending/)
   assert.match(composer, /state\.stoppingSessionIds\.has\(sessionId\)/)
   assert.match(composer, /accessibilityState=\{\{ disabled: networkDisabled \|\| stopping, busy: stopping \}\}/)
   assert.match(store, /uploadPending\[sessionId\]\?\.length/)
