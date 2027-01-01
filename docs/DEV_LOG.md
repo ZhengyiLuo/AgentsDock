@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-31 — Choose a provider account for a mobile chat
+
+- iPhone and iPad build **0.1.5 (238)** is available to **Zenith Tester**. Apple completed processing without warnings or errors. [Release source](https://github.com/ZhengyiLuo/AgentsDock/commit/5cc7b74e1fed30d4afce243f92ccfdd4f698c4d7)
+- With an AgentsServer that supports named accounts, open **Settings → My agents** and tap an account to create a chat. You can also select an account in **New chat defaults**. The chat keeps its account when you reopen it.
+- On an iOS 27 iPhone simulator, two disposable Codex profiles created separate chats with distinct account IDs. After relaunch, the first chat reopened with its original title and account. The signed device archive contained the same release JavaScript used in this test.
+
 ## 2026-12-30 — Quick reasoning effort and visible mobile replies
 
 - [TestFlight 0.1.5 (237)](https://github.com/ZhengyiLuo/AgentsDock/commit/c48a91aec2d79eea7b1458dd8e76ef5ab6e650b3)
