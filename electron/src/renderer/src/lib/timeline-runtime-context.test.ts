@@ -125,3 +125,32 @@ describe('goal-runtime timeline projection', () => {
     expect(next.rendered).toEqual(cachedTimelineProjection('chat-1:runtime-cold', events, []).rendered)
   })
 })
+
+describe('Codex voice delegation', () => {
+  const call = { backend: 'codex' as const, purpose: 'codex_voice', run_id: 'delegated' }
+
+  it.each([undefined, '', '  '])('keeps the delegated work without an empty user bubble for prompt %j', prompt => {
+    const events = [
+      event(1, 'turn_started', { ...call, prompt, file_ids: [] }),
+      event(2, 'reasoning_summary', { ...call, text: 'Checking the file.' }),
+      event(3, 'assistant_text', { ...call, text: 'Found the requested value.', phase: 'final_answer' }),
+      event(4, 'turn_finished', call)
+    ]
+    clearTimelineProjectionCache()
+    for (let length = 1; length <= events.length; length++) {
+      const slice = events.slice(0, length)
+      const live = cachedTimelineProjection('voice-call', slice, []).rendered
+      expect(live).toEqual(renderTimelineItems(projectTimeline(slice, [])))
+      expect(live.some(row => row.kind === 'message' && row.role === 'user')).toBe(false)
+    }
+    expect(renderTimelineItems(projectTimeline(events, [])).map(row => row.kind)).toEqual(['progress', 'message'])
+  })
+
+  it.each([{ prompt: 'Read this file.', provider_user_authored: true }, { prompt: '', file_ids: ['input'] }])(
+    'keeps genuine dictated text and attachment-only input', input => {
+      const start = event(1, 'turn_started', { ...call, ...input })
+      const rows = renderTimelineItems(projectTimeline([start], []))
+      expect(rows[0]).toMatchObject({ kind: 'message', role: 'user', event: start })
+    }
+  )
+})
