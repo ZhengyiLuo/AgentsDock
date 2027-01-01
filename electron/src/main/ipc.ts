@@ -11,6 +11,7 @@ import { LOCAL_SESSION_IMPORT_HARD_LIST_LIMIT, parseBulkImportSessionItems } fro
 import type { LanguageSettings } from './language'
 import { reportStorageError } from './storage-health'
 import { issueReportEnvironment } from './issue-report'
+import { VoiceConnections } from './voice-connections'
 import { CodeIntelligenceConnections } from './code-intelligence-connections'
 
 export interface RegisterIpcOptions {
@@ -28,7 +29,22 @@ export function registerIpc(
   const serverSetup = new ServerSetupManager()
   const artifactTextReads = new Map<string, AbortController>()
   const intelligence = new CodeIntelligenceConnections()
-  const intelligenceOwners = new Set<number>()
+  const voice = new VoiceConnections()
+  const socketOwners = new Set<number>()
+  function watchSocketOwner(sender: Electron.WebContents): void {
+    const owner = sender.id
+    if (socketOwners.has(owner)) return
+    socketOwners.add(owner)
+    const close = () => {
+      intelligence.closeOwner(owner)
+      voice.closeOwner(owner)
+    }
+    sender.once('destroyed', () => { close(); socketOwners.delete(owner) })
+    sender.on('render-process-gone', close)
+    sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) close()
+    })
+  }
   const handleWithEvent = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown): void => {
     ipcMain.removeHandler(channel)
     ipcMain.handle(channel, (event, ...args) => {
@@ -47,19 +63,27 @@ export function registerIpc(
   }
 
   handle('app:bootstrap', () => service.bootstrap())
+  handle('voice:settings', (scope, sessionId) => service.voiceSettings(scope, sessionId))
+  handle('voice:select', (scope, sessionId, voice) => {
+    if (typeof voice !== 'string' || !voice) throw new Error('Choose a voice.')
+    return service.voiceSettings(scope, sessionId, voice)
+  })
+  handleWithEvent('voice:connect', (event, scope, sessionId, connectionId, start) => {
+    const sender = event.sender
+    watchSocketOwner(sender)
+    return voice.connect(sender.id, scope, sessionId, connectionId, start,
+      () => service.voiceSocket(scope, sessionId),
+      packet => { if (!sender.isDestroyed()) sender.send('voice:event', packet) })
+  })
+  handleWithEvent('voice:disconnect', (event, scope, sessionId, connectionId) => {
+    voice.disconnect(event.sender.id, scope, sessionId, connectionId)
+  })
   handle('intelligence:read', (scope, sessionId, path) => service.workspaceIntelligenceRead(scope, sessionId, path))
   handle('intelligence:status', (scope, sessionId) => service.workspaceIntelligenceStatus(scope, sessionId))
   handle('intelligence:files', (scope, sessionId, query, limit) => service.workspaceIntelligenceFiles(scope, sessionId, query, limit))
   handleWithEvent('intelligence:connect', (event, scope, sessionId, connectionId, language) => {
     const sender = event.sender
-    if (!intelligenceOwners.has(sender.id)) {
-      intelligenceOwners.add(sender.id)
-      sender.once('destroyed', () => { intelligence.closeOwner(sender.id); intelligenceOwners.delete(sender.id) })
-      sender.on('render-process-gone', () => intelligence.closeOwner(sender.id))
-      sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) intelligence.closeOwner(sender.id)
-      })
-    }
+    watchSocketOwner(sender)
     return intelligence.connect(sender.id, scope, sessionId, connectionId, language,
       () => service.workspaceIntelligenceSocket(scope, sessionId, language),
       packet => { if (!sender.isDestroyed()) sender.send('intelligence:event', packet) })
@@ -588,7 +612,10 @@ function requireTrustedSender(event: SenderEvent, channel: string): void {
 function isTrustedSender(event: SenderEvent): boolean {
   const window = BrowserWindow.fromWebContents(event.sender)
   if (!window || window.isDestroyed() || event.senderFrame?.parent) return false
-  const value = event.senderFrame?.url || event.sender.getURL()
+  return isAppRendererURL(event.senderFrame?.url || event.sender.getURL())
+}
+
+export function isAppRendererURL(value: string): boolean {
   try {
     const url = new URL(value)
     if (app.isPackaged) {

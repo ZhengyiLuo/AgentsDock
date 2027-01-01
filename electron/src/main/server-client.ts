@@ -2,6 +2,7 @@ import { accountPath, parseAccountResult, providerAccountId, type AccountAction,
 import { parseWorkspaceSnapshot, type WorkspaceSnapshot, type WorkspaceDocument } from '../shared/workspace-layout'
 import { createReadStream, openAsBlob } from 'node:fs'
 import NativeWebSocket from 'ws'
+import { VOICE_PROTOCOL, type VoiceSettings } from '../shared/voice'
 import { CODE_INTELLIGENCE_PROTOCOL, codeIntelligenceLanguage, parseCodeIntelligenceStatus, type CodeIntelligenceLanguage, type CodeIntelligenceStatus } from '../shared/code-intelligence'
 import { parseProviderUsage, type ProviderUsageSnapshot, type UsageBackend } from '../shared/provider-usage'
 import { parseCodexAuthStatus } from '../shared/codex-auth'
@@ -2306,20 +2307,40 @@ export class AgentServerClient {
   }
 
   workspaceIntelligenceSocket(sessionId: string, language: CodeIntelligenceLanguage): WebSocket {
+    return this.nativeSessionSocket(sessionId, `workspace/intelligence/${codeIntelligenceLanguage(language)}`,
+      CODE_INTELLIGENCE_PROTOCOL, 'Code intelligence closed')
+  }
+
+  async voiceSettings(sessionId: string, voice?: string): Promise<VoiceSettings> {
+    const result = await this.privilegedNativeRequest<VoiceSettings>(
+      '/api/sessions/' + workspaceGitSessionId(sessionId) + '/voice/settings',
+      voice === undefined ? {} : { method: 'POST', body: JSON.stringify({ voice }) })
+    if (typeof result?.selected !== 'string' || !Array.isArray(result.voices)
+      || !result.voices.every(item => typeof item?.id === 'string' && typeof item.name === 'string')) {
+      throw new Error('The server returned invalid voice settings.')
+    }
+    return result
+  }
+
+  voiceSocket(sessionId: string): WebSocket {
+    return this.nativeSessionSocket(sessionId, 'voice/ws', VOICE_PROTOCOL, 'Voice call ended')
+  }
+
+  private nativeSessionSocket(sessionId: string, path: string, protocol: string, closeReason: string): WebSocket {
     const configuration = this.configuration
     const endpoint = new URL(configurationURL(configuration,
-      `/api/sessions/${encodeURIComponent(workspaceGitSessionId(sessionId))}/workspace/intelligence/${codeIntelligenceLanguage(language)}`))
+      `/api/sessions/${encodeURIComponent(workspaceGitSessionId(sessionId))}/${path}`))
     endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
     // Native authority must not carry Origin or Sec-Fetch-* browser metadata.
     // Node's built-in WebSocket adds Sec-Fetch-Mode: websocket automatically.
-    const socket = new NativeWebSocket(endpoint, [CODE_INTELLIGENCE_PROTOCOL, ...agentTokenWebSocketProtocols(configuration.token)],
+    const socket = new NativeWebSocket(endpoint, [protocol, ...agentTokenWebSocketProtocols(configuration.token)],
       { followRedirects: false, maxPayload: 0, handshakeTimeout: 15_000 })
     // A profile can retire before the IPC owner attaches its error listener.
     // Keep EventEmitter's unhandled-error behavior from crashing the main process.
     socket.on('error', () => {})
     const stop = (): void => {
       configuration.transports.delete(stop)
-      if (socket.readyState < 2) socket.close(1000, 'Code intelligence closed')
+      if (socket.readyState < 2) socket.close(1000, closeReason)
     }
     configuration.transports.add(stop)
     socket.addEventListener('close', () => configuration.transports.delete(stop))
@@ -3545,6 +3566,9 @@ function isPrivilegedNativeControlTarget(
   if (path === '/api/connection-addresses') return !target.search && method === 'GET'
   if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/claude\/goal$/.test(path)) {
     return !target.search && (method === 'PUT' || method === 'DELETE')
+  }
+  if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/voice\/settings$/.test(path)) {
+    return !target.search && (method === 'GET' || method === 'POST')
   }
   if (/^\/api\/sessions\/[A-Za-z0-9_-]{1,128}\/workspace\/intelligence$/.test(path)) {
     return !target.search && method === 'GET'
