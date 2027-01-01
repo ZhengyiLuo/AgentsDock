@@ -1,5 +1,28 @@
 # Public development log
 
+## 2027-01-01 — Desktop voice and dictation
+
+- Select the microphone to dictate into an editable draft in any chat. Confirm
+  to insert the text or cancel to keep the draft unchanged. The first use
+  downloads a verified 32 MB Whisper model. Transcription runs on the device.
+- The waveform starts a live call in a supported native Codex chat. The voice
+  menu changes the voice for the selected Codex account. A delegated task
+  stays in the chat after hang-up. The usual approvals and Stop still apply.
+- Chats connected directly to the Google Gemini API can start a separate
+  Gemini Live conversation. It uses that chat’s API account and can incur
+  provider charges. The call does not import the chat or control its tools.
+  The voice choice is saved locally. Claude Code and other providers have
+  editable dictation.
+- During a call, toggle captions, copy the transcript, mute or end the call.
+  Switching away closes the microphone. Captions belong to the live call.
+  The provider may retain its own history.
+- Verified in an isolated desktop app using synthetic microphone audio. A
+  signed-in Codex call returned a spoken answer and a delegated file read
+  left the spoken request and result in the timeline. The account exposed
+  41 voices. Claude draft insertion and cancellation used local speech
+  recognition. Gemini used a local WebRTC peer and simulated Google responses.
+  Physical microphones and live Google billing accounts were not exercised.
+
 ## 2026-12-31 — Named provider accounts
 
 - My Agents can keep multiple sign-ins or API connections for the same provider on a server. A chat keeps its account across restarts and uses that account for model discovery and new turns. Existing chats retain the server default.
