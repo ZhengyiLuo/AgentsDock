@@ -1,22 +1,29 @@
 # Public development log
 
-## Unreleased — Recover missing mobile notification previews
+## 2027-01-01 — Live calls and chat controls on iPhone and iPad
+
+- Apple made [TestFlight 0.1.5 (241)](https://github.com/ZhengyiLuo/AgentsDock/commit/412519afdf781334a7575d71fab254a3bf545836) available to **Zenith Tester**. Apple reported no processing errors or warnings.
+- Switch chats during a call and use the call bar to return, mute or hang up. The voice conversation stays in its original chat. On supported servers, completed speech appears in that chat's history.
+- All 753 mobile tests passed. The signed distribution package contained the Live Activity extension, background audio support and the same app code as the release archive. Checks covered both signatures and the production push entitlement.
+- Simulator checks used sample chats and simulated speech. Calls with a physical microphone, headset routing, audio while locked and notification delivery on a phone still need device testing.
+
+### Recover missing mobile notification previews
 
 - With message previews enabled, an incomplete cached reply now triggers a lookup for that exact event. Incoming cross-chat mail can show its public preview when the server confirms the recipient and unread message. Delivery status changes use short labels.
 - Tests covered opening a chat or disabling previews while a lookup is pending, mismatched events, unavailable content and private metadata. Actual notification display on a phone remains unverified.
 
-## Unreleased — Live call feedback and voice selection
+### Live call feedback and voice selection
 
 - A short cue plays once when audio connects, and the iPhone Live Activity starts at that point. The mute and hangup controls remain separate from the running chat's Stop action.
 - Tap the agent in the composer to change a supported Codex account's voice or a Gemini voice on this device.
 - A simulator test requested one cue per connected call and none after early cancellation. A separate server test used a simulated provider to check Codex account preferences. Headphone routing, background audio and provider latency on a physical phone remain unverified.
 
-## Unreleased — Choose a mobile chat model and reasoning effort
+### Choose a mobile chat model and reasoning effort
 
 - Tap the agent in the composer to see the current model and its effort levels. Tap the model name to browse alternatives. Server default follows future changes, while a named option pins it for this chat.
 - An iPhone simulator with sample conversations exercised model changes, Ultra, the server default, refresh, long labels and dismissal. A separate mobile client check verified saving and resetting selections on an isolated server, including rejection of an unsupported combination.
 
-## Unreleased — Dictate consecutive messages in the same draft
+### Dictate consecutive messages in the same draft
 
 - Confirming dictation keeps the text in the message box without opening the keyboard or sending the draft. Tap the text to edit. An already open keyboard stays open.
 - A second dictation starts with a space after sentence punctuation and preserves existing spaces and line breaks.
