@@ -97,6 +97,22 @@ Gemini CLI 0.64.0. It is built in without a feature flag in versions containing
 the integration; see [Gemini setup and supported features](docs/GEMINI_PROVIDER_PREVIEW.md).
 The npm package installs the server and CLI; the app is a separate download.
 
+### Use more than one provider account
+
+In desktop **Settings → My Agents**, open a provider and choose **Add account**.
+Give it a recognizable name, such as Work or Personal. For a native account,
+run the displayed sign-in command on the machine hosting that server. For an
+API account, enter and test its connection in the same panel. In each new chat,
+choose the account before sending the first message. Chats on the same server
+can use different accounts at the same time.
+
+Existing chats keep the server default. An established provider conversation
+keeps its original account when reopened or forked. To use another identity,
+start a new chat. On mobile, **Settings → My agents** can start a chat with a
+named account, and **New chat defaults** can remember an account for that server.
+Gemini accounts use API keys. Native Cursor and OpenCode sign-in use the CLI
+versions supported by AgentsServer.
+
 ### If setup did not finish
 
 | What happened | Next step |

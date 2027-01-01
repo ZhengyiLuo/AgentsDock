@@ -113,4 +113,3 @@ def native_status(backend: str, home: Path, executable: str | None, env: dict | 
         return {**result, **metadata, "status": "ready", "authenticated": True}
     except (OSError, subprocess.SubprocessError):
         return result
-
