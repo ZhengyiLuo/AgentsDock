@@ -62,7 +62,7 @@ class AgentsDockVoiceSocketModule : Module() {
     OnActivityDestroys { active?.finish("closed") }
     OnStopObserving("onVoiceSocket") {
       val owner = active
-      main.post { owner?.finish("closed") }
+      main.post { owner?.finish("closed", graceful = true) }
     }
     OnDestroy {
       destroyed = true
@@ -82,13 +82,14 @@ class AgentsDockVoiceSocketModule : Module() {
     if (destroyed) return
     val activity = appContext.currentActivity
     if (active != null || background || activity == null || activity.isFinishing || activity.isDestroyed ||
-      id.isBlank() || protocols.size != 2 || protocols[0] != VOICE_PROTOCOL || !tokenProtocol.matches(protocols[1])) {
+      id.isBlank() || protocols.size != 2 || protocols[0] != VOICE_PROTOCOL ||
+      protocols[1].length > 8192 || !tokenProtocol.matches(protocols[1])) {
       return emit(id, "error")
     }
     try {
       val uri = URI(url)
       if ((uri.scheme != "ws" && uri.scheme != "wss") || uri.host.isNullOrEmpty() ||
-        uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
+        (uri.port != -1 && uri.port !in 1..65535) || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
         !voicePath.matches(uri.rawPath.orEmpty()) || uri.normalize().rawPath != uri.rawPath) {
         return emit(id, "error")
       }
@@ -107,7 +108,7 @@ class AgentsDockVoiceSocketModule : Module() {
     private var opened = false
 
     fun send(text: String) {
-      if (!opened || socket?.send(text) != true) finish("error")
+      if (!opened || text.length > 65536 || text.toByteArray().size > 65536 || socket?.send(text) != true) finish("error")
     }
 
     fun finish(state: String, graceful: Boolean = false) {
@@ -130,7 +131,11 @@ class AgentsDockVoiceSocketModule : Module() {
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
-      main.post { if (active === this && opened) emit(id, "message", text) }
+      if (text.length > 131072 || text.toByteArray().size > 131072) {
+        main.post { finish("error") }
+      } else {
+        main.post { if (active === this && opened) emit(id, "message", text) }
+      }
     }
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -138,11 +143,11 @@ class AgentsDockVoiceSocketModule : Module() {
     }
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-      main.post { finish("closed", graceful = true) }
+      main.post { finish(if (code == 1000) "closed" else "error", graceful = true) }
     }
 
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-      main.post { finish("closed") }
+      main.post { finish(if (code == 1000) "closed" else "error") }
     }
 
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
