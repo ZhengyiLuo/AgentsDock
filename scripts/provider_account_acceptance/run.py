@@ -301,7 +301,7 @@ try:
         sys.exit(0)
     from endpoint import start
 
-    endpoints = {name: start(name) for name in ["North", "South"]}
+    endpoints = {"North": start("North", hold_response=True), "South": start("South")}
     for name, endpoint in endpoints.items():
         click(button("Add account", group))
         form = group + '.querySelector("input[maxlength]").closest("form")'
@@ -457,6 +457,7 @@ try:
         lambda: any(r[0] == "POST" for r in endpoints["South"].records),
         45,
     )
+    endpoints["North"].release.set()
     wait("South reply", lambda: shown("South endpoint answered"), 25)
 
     click(
@@ -533,6 +534,7 @@ except Exception as error:
     raise
 finally:
     for endpoint in globals().get("endpoints", {}).values():
+        endpoint.release.set()
         endpoint.shutdown()
         endpoint.server_close()
     if ws:

@@ -1,5 +1,5 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 import json, secrets, time, uuid
 
 
@@ -61,7 +61,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         if model != self.server.model:
             return self.respond(400, {"error": {"message": "fixture model mismatch"}})
-        time.sleep(7)
+        if not self.server.release.wait(timeout=60):
+            return self.respond(503, {"error": {"message": "second endpoint did not receive a request"}})
         out = [
             {
                 "type": "message",
@@ -110,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.completed.append(time.monotonic())
 
 
-def start(name):
+def start(name, *, hold_response=False):
     endpoint = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     endpoint.name = name
     endpoint.model = "model-" + name.lower()
@@ -118,5 +119,8 @@ def start(name):
     endpoint.revoked = False
     endpoint.records = []
     endpoint.completed = []
+    endpoint.release = Event()
+    if not hold_response:
+        endpoint.release.set()
     Thread(target=endpoint.serve_forever, daemon=True).start()
     return endpoint
