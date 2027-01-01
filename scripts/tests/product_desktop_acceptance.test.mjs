@@ -794,6 +794,8 @@ test('stable 1.0.14 preserves saved tracks and beta.13 server-before-app orderin
 })
 
 test('1.0.15 betas exercise the subscribed tracks and server-first install for their incumbents', () => {
+  assert.equal(parseDesktopAcceptanceArguments([...valid, '--scope', 'candidate', '--baseline-profile', 'beta1153'])['baseline-profile'], 'beta1153')
+  assert.throws(() => desktopJourney('1.0.15-beta.4', '1.0.15-beta.1', 'beta1153'))
   for (const [candidate, baseline, profile, initialTrack] of [
     ['1.0.15-beta.1', '1.0.14', 'stable114', 'stable'],
     ['1.0.15-beta.1', '1.0.12-beta.13', 'beta11213', 'beta'],
