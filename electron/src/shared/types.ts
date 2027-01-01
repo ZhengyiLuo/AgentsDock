@@ -1810,6 +1810,8 @@ export interface HealthCapabilities {
   provider_history_delete?: { backends: Backend[]; available?: boolean; version?: number }
   provider_usage?: { available: boolean; version: number; backends?: Backend[] }
   subagent_limit_v1?: { version: number; backends?: Backend[] }
+  codex_voice_v1?: { available?: boolean; version?: number; account_settings?: boolean }
+  gemini_voice_v1?: { available?: boolean; version?: number }
   codex_provider_v1?: { available?: boolean; version?: number; per_chat?: boolean; per_chat_models?: boolean; model_discovery?: boolean; model_compatibility?: boolean }
   provider_accounts_v1?: { version: number; available: boolean; modes: import('./named-provider-accounts').ProviderAccountModes }
   provider_connections_v1?: { available?: boolean; per_chat?: boolean; backends?: Backend[] }

@@ -4721,6 +4721,22 @@ export class AppService {
     return result
   }
 
+  async voiceSettings(expected: WorkspaceProfileScope, sessionId: string, voice?: string) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    const result = await scope.client.voiceSettings(sessionId, voice)
+    this.assertCurrentScope(scope)
+    return result
+  }
+
+  async voiceSocket(expected: WorkspaceProfileScope, sessionId: string): Promise<WebSocket> {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    return scope.client.voiceSocket(sessionId)
+  }
+
   async workspaceIntelligenceSocket(expected: WorkspaceProfileScope, sessionId: string, language: CodeIntelligenceLanguage): Promise<WebSocket> {
     const scope = this.requireWorkspaceScope(expected)
     await this.ensureValidatedScope(scope)

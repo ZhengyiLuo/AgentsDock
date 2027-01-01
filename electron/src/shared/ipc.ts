@@ -220,6 +220,7 @@ import type {
 } from './secure-peer'
 
 export interface AgentsDockAPI {
+  voice: import('./voice').VoiceAPI
   intelligence: import('./code-intelligence').CodeIntelligenceAPI
   /** Native operator-only controls, deliberately absent from shared-chat clients. */
   workspaceGit?: {
